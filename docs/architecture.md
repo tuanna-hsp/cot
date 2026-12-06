@@ -15,7 +15,7 @@ Twinbox is built around four deliberate architectural bets (informed by studying
 
 ```mermaid
 flowchart TB
-    subgraph Clients["Remote Clients (Anywhere over Tailscale)"]
+    subgraph Clients["Remote Clients (Teammates over Tailscale)"]
         WEB["Web / PWA Client\n(React + Vite)"]
         DESK["Desktop App\n(Tauri v2)"]
         CLI["twinbox CLI\n(Go)"]
@@ -23,23 +23,23 @@ flowchart TB
     end
 
     subgraph Host["Linux Dev Box (or macOS Lima/OrbStack Dev VM) + btrfs"]
-        TS["Tailscale Ingress\n(tailscale serve / tsnet)"]
+        TS["Tailscale Ingress\n(tailscale serve / tsnet\n+ Tailscale-User-Login)"]
 
         subgraph Daemon["twinboxd (Go Single Binary)"]
-            API["HTTP / WebSocket API\n+ Reverse Proxy (Port Previews)"]
+            API["HTTP / WebSocket API\n+ Auth Middleware & Port Proxy"]
             ORCH["Sandbox & Template\nOrchestrator"]
             SESS["Event-Sourced Session\nManager + SQLite (WAL)"]
-            SECR["Secrets & Bind-Mounted\nAuth Vault (v2: Proxy)"]
+            SECR["Shared Secrets + Per-User\nAuth Vaults (v2: Proxy)"]
             EXT["Future Extensions\n(Customize + Automations)"]
         end
 
         INCUS["Incus Daemon\n(btrfs CoW Pool + Nested Docker)"]
 
         subgraph Instances["Incus Instances"]
-            TMPL["Template Box: myapp\n(Mutable, Setup via PTY)\n└─ twinbox-agent"]
-            SNAP[("Immutable Snapshots\nmyapp@v1, myapp@v2")]
-            SBX1["Sandbox Clone #1\nfeat/auth (:3000, PG)\n└─ twinbox-agent\n   ├─ Claude Code (ACP)\n   └─ PTY Shell"]
-            SBX2["Sandbox Clone #2\nfix/billing (:3000, PG)\n└─ twinbox-agent\n   ├─ Codex (ACP)\n   └─ PTY Shell"]
+            TMPL["Shared Template: myapp\n(No personal auth mounted)\n└─ twinbox-agent"]
+            SNAP[("Shared Immutable Snapshots\nmyapp@v1, myapp@v2")]
+            SBX1["Alice's Sandbox #1\nfeat/auth (:3000, PG)\n+ Alice's Auth Vault\n└─ twinbox-agent (Claude ACP)"]
+            SBX2["Bob's Sandbox #2\nfix/billing (:3000, PG)\n+ Bob's Auth Vault\n└─ twinbox-agent (Codex ACP)"]
         end
     end
 
@@ -50,8 +50,8 @@ flowchart TB
     INCUS --- TMPL
     TMPL -.->|CoW Snapshot| SNAP
     SNAP -.->|Instant CoW Clone| SBX1 & SBX2
-    SESS <-->|Authenticated mTLS / vsock RPC| SBX1 & SBX2
-    SECR -.->|Inject Env / Auth| SBX1 & SBX2
+    SESS <-->|Authenticated mTLS RPC| SBX1 & SBX2
+    SECR -.->|Shared Env + Owner-Only Auth Mount| SBX1 & SBX2
 ```
 
 ---
@@ -74,13 +74,23 @@ Single static binary running as a `systemd` service on the Linux dev box.
 - **Sandbox Multiplexer & Port Proxy (`internal/proxy`):**
   - Maintains a persistent multiplexed RPC connection to each running `twinbox-agent`.
   - Exposes sandbox listening ports cleanly over authenticated preview URLs (e.g., `https://twinbox.<tailnet>.ts.net/preview/<sandbox-id>/<port>/` or subdomain routing `https://<port>-<sandbox>.twinbox.<tailnet>.ts.net`).
-- **Secrets & Auth Manager (`internal/secrets`):**
-  - **Runtime Env Secrets (v1):** Encrypts user-defined `.env` / secret bundles at rest (AES-256-GCM / age with host master key) and pushes them into `twinbox-agent` in memory on boot—never written into Template snapshots.
-  - **Bind-Mounted Subscription Auth Vault (v1):** Maintains a host-side auth directory (`/var/lib/twinbox/auth/<harness>`) mounted into Sandboxes as scoped Incus `disk` devices (`shift=true` for idmapped unprivileged containers; `virtiofs` automatically for KVM VMs):
-    - e.g., `claude` → `~/.claude` (RW so OAuth refresh tokens stay synced across clones), `codex` → `~/.codex` (RW), `opencode` → `~/.config/opencode` (RW), `gh` → `~/.config/gh` (RO by default).
-    - **Why bind-mount:** Log in once on the host (`twinbox auth login claude`) and every cloned sandbox inherits live credentials immediately; OAuth token refreshes persist across sandboxes; and **Incus snapshots automatically exclude attached host disk devices**, so credentials never leak into Snapshots.
-    - **Safety valve:** Each harness entry supports an optional `mode: copy-on-boot` flag if a specific CLI ever hits concurrent lockfile contention across parallel sandboxes.
-  - **Credential Injection Proxy (v2):** Adds a host-side HTTPS egress proxy (inspired by Paradev) so autonomous sandboxes see placeholder tokens and real keys never touch sandbox RAM/disk.
+- **Identity & Small-Team Auth (`internal/auth`):**
+  - Identifies every caller from Tailscale's verified identity headers (`Tailscale-User-Login`, `Tailscale-User-Name`, or `tsnet` `WhoIs`) against a host-configured teammate allowlist (`admin` vs. `member`).
+  - For local macOS dev VM testing without Tailscale, supports an explicit loopback-only `--dev-user` / `X-Twinbox-Dev-User` mode so multi-user isolation can be tested locally.
+  - **Shared vs. Private Access Rules:**
+    - *Shared across allowed teammates:* Templates, Snapshots, shared project Secret Sets, and host harness catalog.
+    - *Strictly scoped to `owner_user_id`:* Running/stopped Sandboxes, interactive PTY terminals, live ACP prompt/approval control, and port previews (preventing any teammate from entering a sandbox that holds another teammate's mounted AI OAuth tokens).
+    - *Optional safe sharing:* Read-only session transcripts can be shared from `twinboxd`'s SQLite event log without ever granting access to the Sandbox or its credentials.
+- **Secrets & Per-User Auth Vault (`internal/secrets`):**
+  - **Layered Runtime Env Secrets (v1):** Encrypts **shared** team/project `.env` sets and optional **per-user** overrides at rest (AES-256-GCM / age with host master key). On sandbox boot, `twinboxd` merges `shared → user override` + the owner's Git author identity (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_*`) and pushes them into `twinbox-agent` in memory—never written into Template snapshots.
+  - **Per-User Bind-Mounted Subscription Auth Vault (v1):** Maintains an isolated host directory per user (`/var/lib/twinbox/auth/<user_id>/<harness>`, `chmod 0700`) and mounts **only the sandbox owner's** scoped directories into their Sandboxes via Incus `disk` devices (`shift=true` for unprivileged containers; `virtiofs` for KVM VMs):
+    - e.g., `claude` → `~/.claude` (RW so OAuth refresh tokens stay synced across that user's clones), `codex` → `~/.codex` (RW), `opencode` → `~/.config/opencode` (RW), `gh` → `~/.config/gh` (RO by default).
+    - **Strict isolation invariants:**
+      1. `twinboxd` only ever attaches `/var/lib/twinbox/auth/<sandbox.owner_user_id>/...`—a teammate's Sandbox can never mount another user's vault.
+      2. **Shared Templates never mount any user's auth vault**, and Incus snapshots automatically exclude attached host disk devices, guaranteeing personal subscriptions never leak into shared Snapshots.
+      3. Optional per-harness `mode: copy-on-boot` fallback if a specific CLI ever hits concurrent lockfile contention across parallel sandboxes of the same user.
+  - **Self-Service Harness Login (No Host SSH Needed):** When a teammate runs `twinbox auth login <harness>` (or clicks **Connect** in the Web/Desktop UI), `twinboxd` launches a minimal ephemeral **Auth Helper** container with *only* that user's `/var/lib/twinbox/auth/<user_id>/<harness>` mounted and opens a PTY running the CLI's login flow (e.g., `claude auth login`, `codex login`, `gh auth login`). Once the user completes OAuth in their browser, the helper exits and the saved credentials are immediately available to all of that user's future Sandboxes.
+  - **Credential Injection Proxy (v2):** Adds a host-side HTTPS egress proxy (inspired by Paradev) keyed by `sandbox.owner_user_id` so autonomous sandboxes see placeholder tokens and real keys never touch sandbox RAM/disk.
 
 ### 3.2 In-Sandbox Agent (`twinbox-agent`) — Go
 A small, zero-dependency static Go binary injected into every Template and Sandbox (started via systemd inside the instance).
@@ -158,13 +168,14 @@ Because Twinbox's sandbox engine is Linux Incus, testing on macOS should feel ef
 ## 4. Data Model & Event-Sourced Protocol
 
 ### 4.1 Core SQLite Tables (on `twinboxd`)
-- `templates` (`id`, `name`, `instance_type [container|vm]`, `incus_name`, `startup_script`, `default_harness`, `network_policy`, `created_at`)
-- `snapshots` (`id`, `template_id`, `label`, `incus_snapshot_name`, `notes`, `created_at`)
-- `sandboxes` (`id`, `snapshot_id`, `name`, `incus_name`, `status`, `agent_token_hash`, `idle_timeout_sec`, `last_active_at`, `created_at`)
-- `sessions` (`id`, `sandbox_id`, `harness_id`, `provider_session_id`, `model`, `mode`, `status`, `title`, `created_at`)
-- `session_events` (`session_id`, `seq`, `ts`, `kind`, `payload_json`) — *append-only log*
-- `secret_sets` (`id`, `name`, `encrypted_blob`, `updated_at`)
-- *(v2)* `profiles` (rules, skills, hooks, MCP definitions) & `automations` + `automation_runs`
+- `users` (`id`, `tailscale_login`, `display_name`, `git_name`, `git_email`, `role [admin|member]`, `created_at`)
+- `templates` (`id`, `name`, `instance_type [container|vm]`, `incus_name`, `startup_script`, `default_harness`, `network_policy`, `created_by_user_id`, `created_at`)
+- `snapshots` (`id`, `template_id`, `label`, `incus_snapshot_name`, `notes`, `created_by_user_id`, `created_at`)
+- `sandboxes` (`id`, `snapshot_id`, `owner_user_id`, `name`, `incus_name`, `status`, `agent_token_hash`, `idle_timeout_sec`, `last_active_at`, `created_at`)
+- `sessions` (`id`, `sandbox_id`, `owner_user_id`, `harness_id`, `provider_session_id`, `model`, `mode`, `status`, `title`, `created_at`)
+- `session_events` (`session_id`, `seq`, `ts`, `actor_user_id`, `kind`, `payload_json`) — *append-only log*
+- `secret_sets` (`id`, `name`, `scope [shared|user]`, `owner_user_id`, `encrypted_blob`, `updated_at`)
+- *(v2)* `profiles` (shared team & personal rules, skills, hooks, MCP definitions) & `automations` + `automation_runs` (scoped to `owner_user_id` so automated runs bill/authenticate against the creator's own harness vault)
 
 ### 4.2 Normalized Session Event Stream (`kind`)
 Decoupling the UI from harness-specific formats keeps the UI simple and supports future harnesses cleanly:
@@ -222,6 +233,7 @@ twinbox/
 │   ├── twinbox-agent/      # Static binary injected into Incus templates & sandboxes
 │   └── twinbox/            # CLI client
 ├── internal/
+│   ├── auth/               # Tailscale identity middleware, user allowlist & ownership guards
 │   ├── incus/              # Incus client wrapper (templates, snapshots, CoW clones, ACLs)
 │   ├── acp/                # ACP JSON-RPC 2.0 client, harness registry & adapters
 │   ├── pty/                # PTY allocation, scrollback ring buffer, WebSocket bridge
@@ -253,8 +265,8 @@ twinbox/
   - `twinbox template create / shell / stop / rm` (with `security.nesting=true` + Docker support)
   - `twinbox snapshot create / ls / rm`
   - `twinbox sandbox clone / ls / shell / stop / rm`
-  - `twinbox auth` host vault setup + Incus idmapped (`shift=true`) bind-mounts into sandboxes.
-- Benchmark clone-to-shell speed (target < 2s) and validate **two cloned sandboxes running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently** with zero conflicts.
+  - `twinbox auth login <harness>` per-user host vault setup (via ephemeral Auth Helper container) + Incus idmapped (`shift=true`) bind-mounts into sandboxes.
+- Benchmark clone-to-shell speed (target < 2s) and validate **two cloned sandboxes (under two different users) running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently** with isolated per-user auth vaults and zero conflicts.
 
 ### Milestone 2 — `twinbox-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
@@ -289,6 +301,7 @@ twinbox/
 ## 9. Key Architectural Decisions (ADRs)
 
 1. **Nested-Docker Incus Containers on `btrfs` as default (KVM VM optional):** Enables `docker compose` inside every sandbox, captures pre-pulled Docker images in CoW snapshots, boots in ~1–2s, and runs identically on bare-metal/VPS Linux *and* inside a macOS Lima/OrbStack dev VM without needing nested `/dev/kvm` or ZFS kernel modules. KVM VMs remain a `--vm` flag on KVM-capable Linux hosts.
-2. **Scoped Host Auth Bind-Mounting (`shift=true` / `virtiofs`):** Mounts `/var/lib/twinbox/auth/<harness>` directly into sandboxes so OAuth token refreshes stay in sync across parallel clones and credentials are automatically excluded from Incus snapshots. Includes an optional per-harness `copy-on-boot` fallback if a CLI ever hits lockfile contention.
+2. **Scoped Per-User Host Auth Bind-Mounting (`shift=true` / `virtiofs`):** Mounts `/var/lib/twinbox/auth/<user_id>/<harness>` directly into that user's sandboxes so OAuth token refreshes stay in sync across parallel clones and credentials are automatically excluded from Incus snapshots. Includes an optional per-harness `copy-on-boot` fallback if a CLI ever hits lockfile contention.
 3. **Unified Host-to-Sandbox Transport (mTLS over Incus Private Bridge):** Using mTLS over Incus's internal bridge network (`incusbr0`) works identically for both system containers and KVM VMs, avoiding separate `vsock` vs. TCP code paths.
 4. **macOS Testing via Local Linux Dev VM:** Rather than maintaining a second macOS sandbox driver in v1, macOS developers run the real Linux `twinboxd` + Incus + btrfs stack in a local Lima/OrbStack VM while running `twinbox` CLI, Web UI, and Tauri Desktop natively on macOS.
+5. **Shared Dev Box, Isolated Per-User Credentials (Tailscale-Native Multi-User):** Templates, Snapshots, and team env sets are shared across teammates on the same Tailscale tailnet (`Tailscale-User-Login` + host allowlist), while each user owns an isolated `/var/lib/twinbox/auth/<user_id>/` vault (populated via a self-service ephemeral Auth Helper container—no host SSH needed), their own Git author identity, and strictly owner-scoped Sandboxes/terminals/previews. Templates never mount personal auth vaults.

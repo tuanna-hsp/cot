@@ -26,11 +26,12 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 | Concept | Definition |
 | --- | --- |
-| **Host** | Your always-on Linux dev box (VPS, homelab, dedicated box) running `twinboxd` + Incus. |
-| **Template** | A persistent, mutable sandbox you configure via terminal (repos, runtimes, DBs, tools, agent CLIs). |
-| **Snapshot** | An immutable, versioned copy-on-write capture of a Template (e.g., `myapp@v3`). |
-| **Sandbox** | A live, isolated environment cloned from a Snapshot. Can be paused/stopped (keeping disk) or destroyed. |
-| **Session (Thread)** | A persistent, event-sourced conversation with an agent harness inside a Sandbox. One Sandbox typically hosts one Session, with optional multi-session sharing inside the same Sandbox. |
+| **Host** | Your always-on Linux dev box (VPS, homelab, dedicated box) running `twinboxd` + Incus, optionally shared by a small team on the same Tailscale tailnet. |
+| **User** | A teammate authenticated via Tailscale identity (`Tailscale-User-Login`). Owns their own isolated AI subscription auth vault, Git identity, personal secret overrides, and Sandboxes/Sessions. |
+| **Template** | A **team-shared**, persistent, mutable sandbox configured via terminal (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials mounted). |
+| **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a Template (e.g., `myapp@v3`). Any teammate can clone Sandboxes from it. |
+| **Sandbox** | A **user-owned**, live, isolated environment cloned from a Snapshot, mounted with *only* that user's AI subscription auth vault and Git identity. Can be paused/stopped (keeping disk) or destroyed. |
+| **Session (Thread)** | A persistent, event-sourced conversation with an agent harness inside a Sandbox. Owned by the Sandbox's user (with optional read-only transcript sharing to teammates). |
 | **Harness** | An AI coding agent CLI (e.g., `claude`, `codex`, `opencode`, `cursor`) driven via ACP (preferred) or raw PTY fallback. |
 | **Profile / Customization** *(v2)* | Portable bundle of rules, skills, hooks, MCP servers, and env templates applied across Templates and Sandboxes. |
 | **Automation** *(v2)* | A trigger (cron, webhook, GitHub event, manual) that clones a Sandbox from a Snapshot, executes a prompt/workflow headlessly, and reports/opens a PR. |
@@ -67,6 +68,12 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 2. Sandbox and harness keep running on the Linux dev box; all ACP events are persisted to the host event log.
 3. User opens the Web PWA on their phone over Tailscale, sees full scrollback replayed cleanly at mobile width, approves a pending permission prompt or sends a steering message, and checks the resulting diff.
 
+### Journey E: Onboard a Teammate on the Same Tailnet
+1. Host owner adds a teammate's Tailscale login (e.g., `teammate@company.com`) to the dev box allowlist.
+2. Teammate opens the Twinbox Web/Desktop URL over Tailscale—automatically authenticated via Tailscale identity—and sets their Git name/email.
+3. Teammate clicks **Connect Harnesses** (Claude Code, Codex, OpenCode, Cursor, GitHub) and completes each CLI's login flow through an isolated browser terminal—stored in *their* private host auth vault without needing SSH access to the host.
+4. Teammate immediately sees all shared Templates and Snapshots (`myapp@v3`) and clicks **New Session**. Their cloned Sandbox boots with the shared dev environment + shared project secrets, bound exclusively to *their* AI subscriptions and Git identity.
+
 ---
 
 ## 5. Functional Requirements
@@ -91,10 +98,16 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **FR-3.4:** **Switch harness mid-sandbox:** Ability to start a new thread with a different harness (e.g., Claude Code → Codex review) inside the *same* Sandbox sharing its filesystem and services.
 - **FR-3.5:** **Interactive PTY Terminal** inside any Template or Sandbox (xterm.js in Web/Desktop + CLI attach), usable both for Template setup and as a fallback for non-ACP CLIs.
 
-### 5.4 Secrets, Subscriptions & Isolation (v1 → v2)
-- **FR-4.1 (v1):** Store user-managed environment variable sets (encrypted at rest on the host) and **bind-mount scoped host auth directories** (e.g., `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.config/gh` from a Twinbox-managed host auth vault) into Sandboxes via Incus idmapped mounts (`shift=true` / `virtiofs`). This keeps OAuth token refreshes in sync across clones while guaranteeing Incus snapshots never capture credentials. Provide an optional per-harness `copy-on-boot` fallback if any CLI exhibits concurrent lockfile contention.
-- **FR-4.2 (v1):** Optional outbound network allowlist / firewall profile per Template (via Incus network ACLs or host egress proxy) so autonomous/YOLO runs can be restricted.
-- **FR-4.3 (v2):** **Host-side Credential Injection Proxy** (inspired by Paradev): inject placeholder tokens inside Sandboxes and swap real API keys / GitHub tokens on outbound HTTPS requests so raw secrets never exist on sandbox disks.
+### 5.4 Secrets, Per-User Subscriptions & Shared Team Isolation (v1 → v2)
+- **FR-4.1 (v1) — Per-User Auth Vault:** Maintain a separate host auth directory per user (`/var/lib/twinbox/auth/<user_id>/<harness>`) and **bind-mount only the owning user's scoped auth directories** (`~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.config/gh`) into their Sandboxes via Incus idmapped mounts (`shift=true` / `virtiofs`). Keeps OAuth token refreshes in sync across a user's own clones while guaranteeing:
+  - One teammate's Sandbox can **never** mount or read another teammate's AI subscriptions or GitHub tokens.
+  - Shared **Templates never mount personal auth vaults**, and Incus snapshots automatically exclude attached host disk devices, so personal credentials can never leak into shared Snapshots.
+  - Provide an optional per-harness `copy-on-boot` fallback if any CLI exhibits concurrent lockfile contention.
+- **FR-4.2 (v1) — Self-Service Harness Login:** Teammates can authenticate their own AI subscription CLIs and `gh` directly from the Web/Desktop/CLI (via an ephemeral per-user Auth Helper sandbox) without requiring host SSH access.
+- **FR-4.3 (v1) — Layered Secrets (Shared + Personal):** Support **shared** encrypted environment variable sets (team/project defaults configured once) merged with optional **per-user** secret/env overrides and per-user Git author identity (`GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`).
+- **FR-4.4 (v1) — Small-Team Identity & Access Control:** Authenticate teammates via Tailscale identity (`Tailscale-User-Login` / `tsnet` WhoIs) against a configurable host allowlist (`admin` and `member` roles). Templates, Snapshots, and shared config are visible to all allowed teammates; live Sandboxes, terminals, and port previews are strictly scoped to their `owner_user_id` (with optional read-only transcript viewing via the host event log).
+- **FR-4.5 (v1) — Network Egress Control:** Optional outbound network allowlist / firewall profile per Template (via Incus network ACLs or host egress proxy) so autonomous/YOLO runs can be restricted.
+- **FR-4.6 (v2) — Host-Side Credential Injection Proxy:** (Inspired by Paradev) Inject placeholder tokens inside Sandboxes and swap each user's real API keys / GitHub tokens on outbound HTTPS requests so raw secrets never exist on sandbox disks.
 
 ### 5.5 Remote Clients, Local Mac Testing & Networking (v1 → v2)
 - **FR-5.1 (v1):** Responsive **Web App (PWA)** served by `twinboxd`, installable on mobile (iOS/Android Safari/Chrome) and desktop browsers, optimized for both widescreen review and one-thumb mobile approvals.
@@ -132,7 +145,7 @@ The architecture must keep clean extension seams for:
 ## 7. Explicit Non-Goals for v1
 
 To keep v1 focused, shippable, and fun to learn from:
-- Multi-tenant SaaS billing, org RBAC, or hosted cloud control plane.
+- Multi-tenant public SaaS billing, external OAuth/SSO providers (beyond Tailscale identity), or complex enterprise RBAC—v1 targets a **trusted small team sharing one dev box on a Tailscale tailnet** (with strict per-user credential and sandbox isolation).
 - A native macOS virtualization driver (e.g., Tart/Virtualization.framework) in v1—macOS development & testing runs the real Linux `twinboxd` + Incus stack inside a lightweight Lima/OrbStack Linux VM so there is only one sandbox engine to build and maintain.
 - Building a custom LLM agent loop from scratch (Twinbox orchestrates existing harnesses via ACP).
 - Custom distributed cluster scheduling across multiple hosts (single Linux dev box first; multi-host federation can come later).

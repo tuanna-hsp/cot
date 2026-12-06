@@ -10,6 +10,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 2. **Snapshot it** into an immutable golden image using copy-on-write storage (Incus + ZFS/btrfs).
 3. **Clone an exact, isolated sandbox** for every coding session in ~1–2 seconds—each with its own filesystem, ports, services, and Git state.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (rules/skills/hooks/MCP), and **Automations** designed in from day one.
+5. **Share one dev box with teammates on the same tailnet:** Templates, snapshots, and shared project config live once on the box, while each teammate plugs in their own AI subscriptions and Git identity—strictly isolated per user.
 
 ## Documentation
 
