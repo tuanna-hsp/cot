@@ -22,7 +22,8 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 | --- | --- |
 | Host daemon & CLI (`twinboxd`, `twinbox`) | Go (single static binary, native Incus Go client) |
 | In-sandbox runtime (`twinbox-agent`) | Go (static Linux binary: ACP bridge, PTY, Git/diff, port watch) |
-| Sandbox isolation & snapshots | Linux **Incus** (system containers & optional KVM VMs) + **ZFS / btrfs** CoW |
+| Sandbox isolation & snapshots | Linux **Incus** (nested-Docker system containers by default, optional KVM VMs) + **btrfs** CoW |
+| Local macOS dev & testing | **Lima / OrbStack** Linux dev VM hosting Incus + btrfs (clients run natively on macOS) |
 | Persistence | SQLite (WAL mode) — event-sourced session logs & metadata |
 | Agent protocol | **ACP** (Agent Client Protocol, JSON-RPC 2.0) + raw PTY fallback |
 | Web / PWA client | TypeScript, React, Vite |

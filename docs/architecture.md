@@ -4,7 +4,7 @@
 
 Twinbox is built around four deliberate architectural bets (informed by studying Boxes.dev, Paradev, Agnes, and T3 Code):
 
-1. **CoW Full-Environment Cloning over Worktrees:** Instead of sharing one OS and isolating only Git directories, every coding session runs in an **Incus** instance cloned instantaneously from a **ZFS/btrfs** snapshot of a user-configured Template.
+1. **CoW Full-Environment Cloning over Worktrees:** Instead of sharing one OS and isolating only Git directories, every coding session runs in an **Incus** instance cloned instantaneously from a **btrfs** (or ZFS) snapshot of a user-configured Template, with nested **Docker & Docker Compose** supported inside every clone.
 2. **Symmetric Control Boundary (`twinboxd` ↔ `twinbox-agent`):** A tiny, static Go binary (`twinbox-agent`) runs *inside* every Template and Sandbox. It owns local PTYs, ACP harness subprocesses, Git/diff queries, and port discovery. The host daemon (`twinboxd`) manages Incus lifecycle, snapshots, secrets, event-sourced persistence, and client APIs. Clients *only* talk to `twinboxd`.
 3. **Event-Sourced ACP Core:** All agent interactions are normalized from ACP JSON-RPC streams into an append-only event log in SQLite on `twinboxd`. UI clients (Web, Desktop, CLI, future Mobile) are thin reactive projections over this event stream—making disconnect/reconnect, multi-device viewing, and Automation run inspection trivial.
 4. **Tailscale-Native Remote First:** Rather than building a relay, TLS PKI, and auth service on day one, `twinboxd` leverages Tailscale (`tailscale serve` or embedded `tsnet`) for encrypted, authenticated, zero-port-forwarding access from any laptop or phone.
@@ -22,18 +22,18 @@ flowchart TB
         MOB["Future: Native Mobile\n(Expo / RN)"]
     end
 
-    subgraph Host["Linux Dev Box (Ubuntu/Debian + ZFS/btrfs)"]
+    subgraph Host["Linux Dev Box (or macOS Lima/OrbStack Dev VM) + btrfs"]
         TS["Tailscale Ingress\n(tailscale serve / tsnet)"]
 
         subgraph Daemon["twinboxd (Go Single Binary)"]
             API["HTTP / WebSocket API\n+ Reverse Proxy (Port Previews)"]
             ORCH["Sandbox & Template\nOrchestrator"]
             SESS["Event-Sourced Session\nManager + SQLite (WAL)"]
-            SECR["Secrets & Auth Store\n(v2: Credential Proxy)"]
+            SECR["Secrets & Bind-Mounted\nAuth Vault (v2: Proxy)"]
             EXT["Future Extensions\n(Customize + Automations)"]
         end
 
-        INCUS["Incus Daemon\n(ZFS / btrfs CoW Pool)"]
+        INCUS["Incus Daemon\n(btrfs CoW Pool + Nested Docker)"]
 
         subgraph Instances["Incus Instances"]
             TMPL["Template Box: myapp\n(Mutable, Setup via PTY)\n└─ twinbox-agent"]
@@ -75,9 +75,12 @@ Single static binary running as a `systemd` service on the Linux dev box.
   - Maintains a persistent multiplexed RPC connection to each running `twinbox-agent`.
   - Exposes sandbox listening ports cleanly over authenticated preview URLs (e.g., `https://twinbox.<tailnet>.ts.net/preview/<sandbox-id>/<port>/` or subdomain routing `https://<port>-<sandbox>.twinbox.<tailnet>.ts.net`).
 - **Secrets & Auth Manager (`internal/secrets`):**
-  - v1: Encrypts user-defined `.env` / secret bundles at rest (age / NaCl / AES-256-GCM with host master key) and pushes them into `twinbox-agent` in memory on boot (never committed to Template snapshots).
-  - v1: Supports controlled credential handoff/mounting for subscription-based CLIs (`~/.claude`, `~/.codex`, `~/.config/opencode`, `gh` auth) so you log in once on the host/vault and every clone inherits working auth.
-  - v2: Adds a host-side HTTPS **Credential Injection Proxy** (inspired by Paradev) so sandboxes receive placeholder tokens and real keys never touch sandbox RAM/disk.
+  - **Runtime Env Secrets (v1):** Encrypts user-defined `.env` / secret bundles at rest (AES-256-GCM / age with host master key) and pushes them into `twinbox-agent` in memory on boot—never written into Template snapshots.
+  - **Bind-Mounted Subscription Auth Vault (v1):** Maintains a host-side auth directory (`/var/lib/twinbox/auth/<harness>`) mounted into Sandboxes as scoped Incus `disk` devices (`shift=true` for idmapped unprivileged containers; `virtiofs` automatically for KVM VMs):
+    - e.g., `claude` → `~/.claude` (RW so OAuth refresh tokens stay synced across clones), `codex` → `~/.codex` (RW), `opencode` → `~/.config/opencode` (RW), `gh` → `~/.config/gh` (RO by default).
+    - **Why bind-mount:** Log in once on the host (`twinbox auth login claude`) and every cloned sandbox inherits live credentials immediately; OAuth token refreshes persist across sandboxes; and **Incus snapshots automatically exclude attached host disk devices**, so credentials never leak into Snapshots.
+    - **Safety valve:** Each harness entry supports an optional `mode: copy-on-boot` flag if a specific CLI ever hits concurrent lockfile contention across parallel sandboxes.
+  - **Credential Injection Proxy (v2):** Adds a host-side HTTPS egress proxy (inspired by Paradev) so autonomous sandboxes see placeholder tokens and real keys never touch sandbox RAM/disk.
 
 ### 3.2 In-Sandbox Agent (`twinbox-agent`) — Go
 A small, zero-dependency static Go binary injected into every Template and Sandbox (started via systemd inside the instance).
@@ -103,24 +106,42 @@ A small, zero-dependency static Go binary injected into every Template and Sandb
 - **Sandbox Authentication:**
   - On clone boot, `twinboxd` generates a unique ephemeral bearer/mTLS token for that Sandbox. `twinbox-agent` only accepts commands signed with that token and cannot call privileged `twinboxd` host APIs.
 
-### 3.3 Storage & Snapshot Mechanics (Incus + ZFS/btrfs)
+### 3.3 Storage, Nested Docker Compose & Snapshot Mechanics (Incus + btrfs)
 
 ```
 Template ("myapp")                     Snapshot ("myapp@v2")                 Sandbox Clone ("sbx-a1b2")
 ┌─────────────────────────┐            ┌─────────────────────────┐           ┌─────────────────────────┐
 │ Full Linux RootFS       │            │ Read-only CoW Snapshot  │           │ Writable CoW Clone      │
 │ - mise / Node / Go / Py │ ──snap──▶  │ (zero extra disk until  │ ──clone─▶ │ (~0 MB initial delta,   │
-│ - Postgres / Redis      │            │  blocks diverge)        │           │  boots in ~1–2 sec)     │
-│ - Agent CLIs installed  │            │                         │           │ + runtime env/auth      │
-│ - Git repo pre-warmed   │            │                         │           │ + startup hook runs     │
+│ - Docker + Compose      │            │  blocks diverge;        │           │  boots in ~1–2 sec)     │
+│ - Pre-pulled images     │            │  excludes bind mounts)  │           │ + auth bind mounts      │
+│ - Agent CLIs & repo     │            │                         │           │ + runtime env & hook    │
 └─────────────────────────┘            └─────────────────────────┘           └─────────────────────────┘
 ```
 
-- **Default mode — Incus System Containers:** Full systemd Linux environment (can run Postgres, Redis, Nginx, Playwright, cron, etc.), sub-2-second boot, tiny RAM overhead (~50–100 MB idle), instant ZFS/btrfs CoW cloning.
-- **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `twinbox-agent`! Adds hardware-level kernel isolation (ideal for running untrusted code in full autonomous mode or clean Docker-in-VM without host kernel quirks).
-- **Scrubbing on Snapshot:** Before taking a Snapshot, `twinboxd` pauses `twinbox-agent` session state and ensures ephemeral sandbox IDs/tokens are excluded so clones start with a clean identity.
+- **Default mode — Incus System Containers with Nested Docker (`btrfs` pool):**
+  - Every Template container is provisioned with `security.nesting=true`, `security.syscalls.intercept.mknod=true`, and `security.syscalls.intercept.setxattr=true`.
+  - **Why `btrfs` as the primary storage driver (with ZFS optional):**
+    1. **Docker Compose works cleanly inside every sandbox:** Each sandbox runs its own isolated Docker daemon, compose networks, volumes, and `:5432`/`:6379`/`:3000` ports without touching host Docker or colliding with sibling sandboxes. (On `btrfs` with modern Linux kernels, Docker's storage driver works cleanly inside unprivileged nested containers, avoiding ZFS's `overlay2` friction.)
+    2. **Pre-pulled Docker images are snapshotted:** Pull your `postgres`, `redis`, or app base images once in the Template, take a snapshot, and every cloned Sandbox runs `docker compose up -d` offline/instantly using CoW-shared image layers.
+    3. **Works identically on macOS dev VMs and Linux VPSs:** `btrfs` is built directly into the mainline Linux kernel (no out-of-tree DKMS kernel modules like ZFS), so it works seamlessly inside Lima/OrbStack Linux VMs on Apple Silicon Macs *and* on any Ubuntu/Debian VPS.
+- **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `twinbox-agent`. Available on KVM-enabled Linux hosts (`/dev/kvm`) when you want hardware-level kernel isolation for untrusted or fully autonomous runs.
+- **Scrubbing on Snapshot:** Before taking a Snapshot, `twinboxd` stops/flushes ephemeral `twinbox-agent` runtime state so clones boot with a clean identity, while Incus automatically excludes bind-mounted host auth devices from snapshots.
 
-### 3.4 Client Layer (Web PWA + Tauri Desktop + CLI)
+### 3.4 Local macOS Development & Testing Harness
+Because Twinbox's sandbox engine is Linux Incus, testing on macOS should feel effortless without building a separate macOS virtualization backend:
+
+- **Linux Dev VM on macOS (`scripts/dev-vm/`):** A reproducible **Lima** config (plus an **OrbStack** Linux machine option) provisions an Ubuntu ARM64 VM on Apple Silicon with:
+  - Incus initialized with a loopback `btrfs` CoW storage pool (e.g., 40 GB sparse file).
+  - The local `~/dev/twinbox` repo mounted into the VM via `virtiofs`.
+  - Port forwarding for `twinboxd` (e.g., `127.0.0.1:7700`) from the VM to macOS localhost.
+- **Fast Mac Dev Loop:**
+  - Edit Go + TypeScript code natively in Cursor on macOS.
+  - Cross-compile `twinboxd` and `twinbox-agent` for `linux/arm64` in ~1s (or run `go run` directly inside the VM over the shared mount).
+  - Run `twinbox` CLI, `apps/web` (`vite dev`), and `apps/desktop` (Tauri) **natively on macOS**, pointing at `http://127.0.0.1:7700` (local dev VM) or your remote Linux box over Tailscale.
+  - Because Incus system containers + nested Docker Compose do **not** require nested `/dev/kvm`, the full Template → Snapshot → Clone → `docker compose up` → ACP workflow runs natively at near-bare-metal speed on every Apple Silicon Mac (M1–M4).
+
+### 3.5 Client Layer (Web PWA + Tauri Desktop + CLI)
 - **Web App (`apps/web`) — TypeScript + React + Vite + Tailwind:**
   - Responsive layout: multi-pane workbench on desktop (Sidebar: Templates & Sandboxes | Center: ACP Thread Timeline or PTY Terminal | Right: Diff Viewer / Ports / Files), adaptive single-column mobile PWA layout (thumb-friendly thread view, floating permission approval sheet, diff tabs).
   - Streams events over a single multiplexed WebSocket connection to `twinboxd`.
@@ -183,7 +204,7 @@ Even though **Customize** and **Automations** are v2 features, two small design 
 | Component | Choice | Why This Choice |
 | --- | --- | --- |
 | **Daemon + Agent + CLI** | **Go 1.24+** | Single static binary deploys cleanly into *any* Linux distro inside Incus (zero Node/Python version conflicts in sandboxes). Native **Incus Go SDK** (`incus/v6/client`), rock-solid concurrency for multiplexing PTYs, ACP stdio streams, and TCP/HTTP reverse proxies. |
-| **Sandbox Engine** | **Incus + ZFS (or btrfs)** | Gives both sub-2s full Linux system containers *and* full KVM VMs behind one API, with native CoW snapshots/clones and network ACLs. Far closer to "real local machine" than stateless Docker containers. |
+| **Sandbox Engine** | **Incus + btrfs (ZFS optional)** | Gives both sub-2s nested-Docker system containers (works on Linux VPS *and* macOS Lima/OrbStack dev VMs with no nested KVM or ZFS kernel modules) *and* optional KVM VMs behind one API, with instant CoW snapshots/clones. |
 | **Database** | **SQLite (`modernc.org/sqlite` or `mattn/go-sqlite3`)** | Zero external infra; WAL mode handles concurrent event streaming + queries easily for single-host workloads; trivial backups. |
 | **API Schema Sharing** | **OpenAPI 3.1 (e.g., Huma or oapi-codegen) → `openapi-typescript`** | Keeps Go backend and TypeScript frontend strictly typed without heavyweight runtime frameworks. |
 | **Web / PWA UI** | **TypeScript + React 19 + Vite + Tailwind + Zustand/TanStack Query + xterm.js** | Fast iteration, great mobile PWA support, and clean separation so Tauri Desktop wraps the exact same bundle. |
@@ -216,21 +237,24 @@ twinbox/
 ├── docs/
 │   ├── requirements.md
 │   └── architecture.md
-└── scripts/                # Host bootstrap (Incus + ZFS setup helper), dev scripts
+└── scripts/
+    ├── dev-vm/             # Lima / OrbStack macOS local Linux dev VM (Incus + btrfs)
+    └── host-setup/         # Remote Linux dev box bootstrap (Incus + btrfs + Tailscale)
 ```
 
 ---
 
 ## 8. Phased Implementation Roadmap
 
-### Milestone 1 — Core Sandbox Engine (CLI-first MVP)
-*Goal: Prove the "your local, replicated" loop on your Linux box in ~1–2 weekends.*
-- Bootstrap script / guide for Linux + Incus + ZFS/btrfs.
-- `twinboxd` + `twinbox` CLI with Incus Go SDK:
-  - `twinbox template create / shell / stop / rm`
+### Milestone 1 — Core Sandbox Engine + Mac Dev Harness (CLI-first MVP)
+*Goal: Prove the "your local, replicated" loop locally on macOS (via Lima/OrbStack) and on Linux in ~1–2 weekends.*
+- `scripts/dev-vm/` Lima/OrbStack Linux VM setup with Incus + btrfs + nested Docker verified on macOS.
+- `twinboxd` + `twinbox` CLI with Incus Go SDK (`internal/incus`):
+  - `twinbox template create / shell / stop / rm` (with `security.nesting=true` + Docker support)
   - `twinbox snapshot create / ls / rm`
   - `twinbox sandbox clone / ls / shell / stop / rm`
-- Measure clone-to-shell speed (target < 2s) and validate local services (e.g., Postgres + dev server) running concurrently on the same ports in 2 cloned sandboxes.
+  - `twinbox auth` host vault setup + Incus idmapped (`shift=true`) bind-mounts into sandboxes.
+- Benchmark clone-to-shell speed (target < 2s) and validate **two cloned sandboxes running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently** with zero conflicts.
 
 ### Milestone 2 — `twinbox-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
@@ -262,8 +286,9 @@ twinbox/
 
 ---
 
-## 9. Open Decisions to Revisit Before Milestone 2
+## 9. Key Architectural Decisions (ADRs)
 
-1. **Container vs. VM default:** Start with Incus **system containers** (fastest boot & lowest RAM) and keep KVM VM as a per-template flag, or default to KVM VMs if you heavily use Docker Compose inside every project?
-2. **Host-to-sandbox transport:** TCP over Incus's private bridge network (mTLS) works identically for both containers and VMs, whereas `vsock` avoids networking entirely for VMs. Starting with **mTLS over the Incus private bridge** keeps container + VM paths 100% unified.
-3. **Auth handoff for subscription CLIs (v1):** Copying/syncing host auth files (`~/.claude`, `~/.codex`) on clone boot vs. bind-mounting a shared auth volume (bind-mount keeps OAuth token refreshes in sync across clones, with minor care for lockfiles).
+1. **Nested-Docker Incus Containers on `btrfs` as default (KVM VM optional):** Enables `docker compose` inside every sandbox, captures pre-pulled Docker images in CoW snapshots, boots in ~1–2s, and runs identically on bare-metal/VPS Linux *and* inside a macOS Lima/OrbStack dev VM without needing nested `/dev/kvm` or ZFS kernel modules. KVM VMs remain a `--vm` flag on KVM-capable Linux hosts.
+2. **Scoped Host Auth Bind-Mounting (`shift=true` / `virtiofs`):** Mounts `/var/lib/twinbox/auth/<harness>` directly into sandboxes so OAuth token refreshes stay in sync across parallel clones and credentials are automatically excluded from Incus snapshots. Includes an optional per-harness `copy-on-boot` fallback if a CLI ever hits lockfile contention.
+3. **Unified Host-to-Sandbox Transport (mTLS over Incus Private Bridge):** Using mTLS over Incus's internal bridge network (`incusbr0`) works identically for both system containers and KVM VMs, avoiding separate `vsock` vs. TCP code paths.
+4. **macOS Testing via Local Linux Dev VM:** Rather than maintaining a second macOS sandbox driver in v1, macOS developers run the real Linux `twinboxd` + Incus + btrfs stack in a local Lima/OrbStack VM while running `twinbox` CLI, Web UI, and Tauri Desktop natively on macOS.

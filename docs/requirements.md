@@ -72,10 +72,10 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 ## 5. Functional Requirements
 
 ### 5.1 Template & Snapshot Management (v1)
-- **FR-1.1:** Create, list, start, stop, shell into, and delete Templates backed by Incus (default: unprivileged system container; optional: KVM VM for nested Docker / full kernel isolation).
-- **FR-1.2:** Create named/versioned immutable Snapshots of a Template via CoW storage (ZFS/btrfs).
-- **FR-1.3:** Support an optional per-Template **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, start dev services).
-- **FR-1.4:** Prevent silent credential baking mistakes: clearly separate **Template disk state** from **Injected Runtime Secrets & Agent Auth** (host-managed encrypted secrets/auth mounts).
+- **FR-1.1:** Create, list, start, stop, shell into, and delete Templates backed by Incus. Default mode: unprivileged system container with **nested Docker & `docker compose` enabled out of the box** (`security.nesting=true` on a `btrfs` CoW pool) so every cloned sandbox runs its own isolated Docker daemon, compose stacks, networks, and ports. Optional mode: Incus KVM VM (`--vm`) on KVM-capable Linux hosts for full kernel isolation.
+- **FR-1.2:** Create named/versioned immutable Snapshots of a Template via CoW storage (`btrfs` primary, `zfs` supported), capturing toolchains, local services, and pre-pulled Docker images so clones start warm.
+- **FR-1.3:** Support an optional per-Template **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, `docker compose up -d`).
+- **FR-1.4:** Prevent silent credential baking mistakes: separate **Template disk state** from **Host-Mounted Agent Auth & Injected Runtime Secrets** so credentials are never captured inside Snapshots.
 
 ### 5.2 Sandbox Lifecycle (v1)
 - **FR-2.1:** Clone a Sandbox from any Snapshot in seconds (CoW clone).
@@ -92,16 +92,17 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **FR-3.5:** **Interactive PTY Terminal** inside any Template or Sandbox (xterm.js in Web/Desktop + CLI attach), usable both for Template setup and as a fallback for non-ACP CLIs.
 
 ### 5.4 Secrets, Subscriptions & Isolation (v1 → v2)
-- **FR-4.1 (v1):** Store user-managed environment variable sets (encrypted at rest on the host) and mount/replay host-authenticated agent CLI sessions (Claude, Codex, OpenCode, Cursor, `gh`) into Sandboxes cleanly without baking them into Snapshots.
+- **FR-4.1 (v1):** Store user-managed environment variable sets (encrypted at rest on the host) and **bind-mount scoped host auth directories** (e.g., `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.config/gh` from a Twinbox-managed host auth vault) into Sandboxes via Incus idmapped mounts (`shift=true` / `virtiofs`). This keeps OAuth token refreshes in sync across clones while guaranteeing Incus snapshots never capture credentials. Provide an optional per-harness `copy-on-boot` fallback if any CLI exhibits concurrent lockfile contention.
 - **FR-4.2 (v1):** Optional outbound network allowlist / firewall profile per Template (via Incus network ACLs or host egress proxy) so autonomous/YOLO runs can be restricted.
 - **FR-4.3 (v2):** **Host-side Credential Injection Proxy** (inspired by Paradev): inject placeholder tokens inside Sandboxes and swap real API keys / GitHub tokens on outbound HTTPS requests so raw secrets never exist on sandbox disks.
 
-### 5.5 Remote Clients & Networking (v1 → v2)
+### 5.5 Remote Clients, Local Mac Testing & Networking (v1 → v2)
 - **FR-5.1 (v1):** Responsive **Web App (PWA)** served by `twinboxd`, installable on mobile (iOS/Android Safari/Chrome) and desktop browsers, optimized for both widescreen review and one-thumb mobile approvals.
 - **FR-5.2 (v1):** **Desktop App (Tauri v2)** wrapping the Web UI with native window chrome, OS notifications, deep links, and fast multi-host switching.
 - **FR-5.3 (v1):** **CLI (`twinbox`)** for power users & scripting (`twinbox template`, `twinbox snapshot`, `twinbox new`, `twinbox shell`, `twinbox logs`, `--json` output).
 - **FR-5.4 (v1):** Remote access via **Tailscale** (`tailscale serve` or embedded `tsnet`) with Tailscale identity verification and/or device pairing tokens—zero open public ports.
-- **FR-5.5 (v2):** Dedicated native mobile app (Expo / React Native) with push notifications (APNs/FCM) + optional self-hosted E2E encrypted relay for non-Tailscale access.
+- **FR-5.5 (v1):** **First-class macOS local dev & test harness:** A one-command Lima/OrbStack Linux VM bootstrap (`scripts/dev-vm/`) running the exact same Linux `twinboxd` + Incus + btrfs + nested Docker stack locally on Apple Silicon Macs, so the entire system can be developed and tested end-to-end on macOS before deploying to a remote Linux dev box.
+- **FR-5.6 (v2):** Dedicated native mobile app (Expo / React Native) with push notifications (APNs/FCM) + optional self-hosted E2E encrypted relay for non-Tailscale access.
 
 ### 5.6 Future Platform Extensions: Customize & Automations (v2+, Designed-In)
 The architecture must keep clean extension seams for:
@@ -132,6 +133,6 @@ The architecture must keep clean extension seams for:
 
 To keep v1 focused, shippable, and fun to learn from:
 - Multi-tenant SaaS billing, org RBAC, or hosted cloud control plane.
-- macOS or Windows as the *host* running Incus (clients run on macOS/Windows/iOS/Android, host is Linux).
+- A native macOS virtualization driver (e.g., Tart/Virtualization.framework) in v1—macOS development & testing runs the real Linux `twinboxd` + Incus stack inside a lightweight Lima/OrbStack Linux VM so there is only one sandbox engine to build and maintain.
 - Building a custom LLM agent loop from scratch (Twinbox orchestrates existing harnesses via ACP).
 - Custom distributed cluster scheduling across multiple hosts (single Linux dev box first; multi-host federation can come later).
