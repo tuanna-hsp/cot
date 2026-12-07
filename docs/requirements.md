@@ -26,12 +26,13 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 | Concept | Definition |
 | --- | --- |
-| **Host** | Your always-on Linux dev box (VPS, homelab, dedicated box) running `twinboxd` + Incus, optionally shared by a small team on the same Tailscale tailnet. |
+| **Control Plane (`twinboxd`)** | The single lightweight server owning Tailscale identity, users, SQLite event logs, shared/personal secrets, scheduling, and client APIs. Ships with an **embedded local Runner** by default for single-box simplicity. |
+| **Runner (`twinbox-runner`)** | A compute node (Linux VPS, homelab GPU box, spare Mac mini) that joins the control plane outbound over Tailscale, advertises capability labels (`linux`, `amd64`, `gpu`, `macos`), and runs local Templates/Snapshots/Sandboxes via a pluggable driver (Incus in v1; Tart/cloud later). |
 | **User** | A teammate authenticated via Tailscale identity (`Tailscale-User-Login`). Owns their own isolated AI subscription auth vault, Git identity, personal secret overrides, and Sandboxes/Sessions. |
-| **Template** | A **team-shared**, persistent, mutable sandbox configured via terminal (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials mounted). |
-| **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a Template (e.g., `myapp@v3`). Any teammate can clone Sandboxes from it. |
-| **Sandbox** | A **user-owned**, live, isolated environment cloned from a Snapshot, mounted with *only* that user's AI subscription auth vault and Git identity. Can be paused/stopped (keeping disk) or destroyed. |
-| **Session (Thread)** | A persistent, event-sourced conversation with an agent harness inside a Sandbox. Owned by the Sandbox's user (with optional read-only transcript sharing to teammates). |
+| **Template** | A **team-shared**, persistent, mutable sandbox configured via terminal on an origin Runner (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials mounted). |
+| **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a Template (e.g., `myapp@v3`), optionally replicated lazily to other compatible Runners in the pool. |
+| **Sandbox** | A **user-owned**, live, isolated environment cloned from a Snapshot on a chosen Runner, mounted with *only* that user's AI subscription auth vault and Git identity. Affinity-bound to that Runner until destroyed. |
+| **Session (Thread)** | A persistent, event-sourced conversation with an agent harness inside a Sandbox. Owned by the Sandbox's user (with optional read-only transcript sharing to teammates); history remains readable in `twinboxd` even if the Runner goes offline. |
 | **Harness** | An AI coding agent CLI (e.g., `claude`, `codex`, `opencode`, `cursor`) driven via ACP (preferred) or raw PTY fallback. |
 | **Profile / Customization** *(v2)* | Portable bundle of rules, skills, hooks, MCP servers, and env templates applied across Templates and Sandboxes. |
 | **Automation** *(v2)* | A trigger (cron, webhook, GitHub event, manual) that clones a Sandbox from a Snapshot, executes a prompt/workflow headlessly, and reports/opens a PR. |
@@ -73,6 +74,12 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 2. Teammate opens the Twinbox Web/Desktop URL over Tailscale—automatically authenticated via Tailscale identity—and sets their Git name/email.
 3. Teammate clicks **Connect Harnesses** (Claude Code, Codex, OpenCode, Cursor, GitHub) and completes each CLI's login flow through an isolated browser terminal—stored in *their* private host auth vault without needing SSH access to the host.
 4. Teammate immediately sees all shared Templates and Snapshots (`myapp@v3`) and clicks **New Session**. Their cloned Sandbox boots with the shared dev environment + shared project secrets, bound exclusively to *their* AI subscriptions and Git identity.
+
+### Journey F: Scale Out With a Multi-Device Runner Pool *(v1.5 / v2)*
+1. Team outgrows one dev box—or wants GPU tasks on a homelab PC and iOS builds on a Mac mini.
+2. Owner runs `twinbox-runner join --server https://twinbox.<tailnet>.ts.net --labels linux,amd64,gpu` on the new box. The runner connects outbound over Tailscale (no inbound ports needed) and appears in the pool with its available CPU/RAM/disk.
+3. When starting a Session or Automation, Twinbox automatically schedules the Sandbox onto an online Runner matching the Template's labels (preferring runners that already have the Snapshot cached warm and free capacity), or lets the user pick a specific Runner explicitly.
+4. If a spare device sleeps or disconnects, its Sandboxes show as `unreachable` while all past session history stays readable in the UI; once it reconnects, the Sandboxes resume cleanly.
 
 ---
 
@@ -117,9 +124,14 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **FR-5.5 (v1):** **First-class macOS local dev & test harness:** A one-command Lima/OrbStack Linux VM bootstrap (`scripts/dev-vm/`) running the exact same Linux `twinboxd` + Incus + btrfs + nested Docker stack locally on Apple Silicon Macs, so the entire system can be developed and tested end-to-end on macOS before deploying to a remote Linux dev box.
 - **FR-5.6 (v2):** Dedicated native mobile app (Expo / React Native) with push notifications (APNs/FCM) + optional self-hosted E2E encrypted relay for non-Tailscale access.
 
-### 5.6 Future Platform Extensions: Customize & Automations (v2+, Designed-In)
-The architecture must keep clean extension seams for:
+### 5.6 Future Platform Extensions: Runner Pool, Customize & Automations (Designed-In)
+The architecture must keep clean extension seams from v1 for:
 
+- **Multi-Device Runner Pool:**
+  - **Runner Abstraction (v1 seam):** `twinboxd` talks to all sandboxes exclusively through an explicit `Runner` interface (shipping with an embedded local Incus runner in v1 so single-box setup remains zero-config).
+  - **Remote Runners & Label Scheduling (v1.5/v2):** Standalone `twinbox-runner` nodes join outbound over Tailscale, advertise OS/arch/hardware labels (`linux`, `amd64`, `gpu`, `macos`, `xcode`) and live capacity, and tunnel ACP/PTY/port-preview traffic back to `twinboxd`.
+  - **Snapshot Replication & Pluggable Drivers (v2):** Lazy incremental snapshot sync between compatible Incus runners (over Tailscale or object storage), plus additional drivers such as **Tart** (APFS CoW macOS VMs) or cloud-burst sandboxes.
+  - **Cross-Runner Auth & Offline Resilience (v2):** Sync encrypted per-user auth bundles from `twinboxd` to target runners (with user-runner affinity to avoid OAuth refresh races, graduating to the Credential Injection Proxy); keep session transcripts readable when a runner goes offline.
 - **Customize (Cursor-inspired):**
   - **Rules & Instructions:** Global and per-Template instruction bundles synced/projected into the right harness conventions (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, etc.).
   - **Skills:** Reusable task playbooks mounted into every Sandbox.
@@ -145,7 +157,7 @@ The architecture must keep clean extension seams for:
 ## 7. Explicit Non-Goals for v1
 
 To keep v1 focused, shippable, and fun to learn from:
-- Multi-tenant public SaaS billing, external OAuth/SSO providers (beyond Tailscale identity), or complex enterprise RBAC—v1 targets a **trusted small team sharing one dev box on a Tailscale tailnet** (with strict per-user credential and sandbox isolation).
-- A native macOS virtualization driver (e.g., Tart/Virtualization.framework) in v1—macOS development & testing runs the real Linux `twinboxd` + Incus stack inside a lightweight Lima/OrbStack Linux VM so there is only one sandbox engine to build and maintain.
+- Multi-tenant public SaaS billing, external OAuth/SSO providers (beyond Tailscale identity), or complex enterprise RBAC—v1 targets a **trusted small team sharing dev box(es) on a Tailscale tailnet** (with strict per-user credential and sandbox isolation).
+- Multi-node remote runner networking, cross-host snapshot replication, and non-Linux runner drivers (e.g., macOS Tart) in Milestone 1–3—**however**, the `Runner` interface and runner-aware SQLite schema are built in from Day 1 (with an embedded local Incus runner as default) so adding a multi-device Runner Pool later requires no re-architecture.
+- Live migration of running sandboxes between hosts (a Sandbox stays affinity-bound to the Runner where it was created).
 - Building a custom LLM agent loop from scratch (Twinbox orchestrates existing harnesses via ACP).
-- Custom distributed cluster scheduling across multiple hosts (single Linux dev box first; multi-host federation can come later).
