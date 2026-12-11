@@ -11,17 +11,19 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 3. **Clone an exact, isolated sandbox** for every coding session in ~1–2 seconds—each with its own filesystem, ports, services, and Git state.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (rules/skills/hooks/MCP), and **Automations** designed in from day one.
 5. **Share one dev box with teammates on the same tailnet:** Templates, snapshots, and shared project config live once on the box, while each teammate plugs in their own AI subscriptions and Git identity—strictly isolated per user.
+6. **Scale out to a multi-device Runner Pool:** The control plane (`twinboxd`) is cleanly abstracted from compute (`twinbox-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
 
 ## Documentation
 
-- **[Requirements (`docs/requirements.md`)](docs/requirements.md)** — Vision, user journeys, v1 functional & non-functional requirements, and v2+ roadmap (Customize & Automations).
-- **[Architecture & Tech Stack (`docs/architecture.md`)](docs/architecture.md)** — System topology, Incus CoW lifecycle, `twinboxd` / `twinbox-agent` split, ACP event-sourced session engine, security model, stack rationale, and phased build plan.
+- **[Requirements (`docs/requirements.md`)](docs/requirements.md)** — Vision, user journeys, v1 functional & non-functional requirements, and v2+ roadmap (Runner Pool, Customize & Automations).
+- **[Architecture & Tech Stack (`docs/architecture.md`)](docs/architecture.md)** — Control-plane / runner-pool / sandbox-agent topology, Incus CoW lifecycle, ACP event-sourced session engine, security model, stack rationale, and phased build plan.
 
 ## Planned Stack
 
 | Layer | Technology |
 | --- | --- |
-| Host daemon & CLI (`twinboxd`, `twinbox`) | Go (single static binary, native Incus Go client) |
+| Control plane & CLI (`twinboxd`, `twinbox`) | Go (single static binary, ships with embedded local runner by default) |
+| Compute node (`twinbox-runner`) | Go (pluggable drivers: Incus Linux in v1; Tart macOS / GPU / cloud burst later) |
 | In-sandbox runtime (`twinbox-agent`) | Go (static Linux binary: ACP bridge, PTY, Git/diff, port watch) |
 | Sandbox isolation & snapshots | Linux **Incus** (nested-Docker system containers by default, optional KVM VMs) + **btrfs** CoW |
 | Local macOS dev & testing | **Lima / OrbStack** Linux dev VM hosting Incus + btrfs (clients run natively on macOS) |
