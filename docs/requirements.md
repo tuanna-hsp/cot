@@ -107,7 +107,7 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **FR-2.3:** Auto-stop / idle timeout policy (configurable per Sandbox or globally). A turn that is actively executing is never interrupted; a turn blocked on a permission prompt counts as idle after a separate, longer timeout (default 4h) and the prompt survives the stop.
 - **FR-2.4:** Guard against accidental work loss: warn/require confirmation before destroying a Sandbox with unpushed commits or uncommitted changes.
 - **FR-2.5 — Resource Limits & Quotas:** Every Sandbox gets default CPU, memory, and disk limits (overridable per Template within admin-set bounds). Each user has a cap on concurrently running Sandboxes. The host reserves headroom on the storage pool and refuses new clones (with a clear error) before the pool fills.
-- **FR-2.6 — Network Isolation (mandatory):** Sandboxes cannot reach each other, the host's own addresses (including its Tailscale IP), or any tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). The only host endpoint a Sandbox can reach is its runner's agent endpoint. General internet egress is allowed unless an egress profile (FR-4.5) restricts it.
+- **FR-2.6 — Network Isolation (mandatory):** Sandboxes cannot reach each other, the host's own addresses (including its Tailscale IP), or any tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Sandboxes have no network path to the host at all: the runner reaches `twinbox-agent` through a host-side Unix socket (containers) or vsock (VMs). General internet egress is allowed unless an egress profile (FR-4.5) restricts it.
 
 ### 5.3 Multi-Harness Agent Runtime & ACP (v1)
 - **FR-3.1:** Unified **Harness Registry** supporting ACP-native harnesses and ACP-bridged harnesses (initial targets: **Claude Code**, **Codex**, **OpenCode**, **Cursor CLI**, plus user-registered custom ACP commands). Each entry includes its Credential Adapter (FR-4.1) and whether it supports ACP session resume (`session/load`).
@@ -120,7 +120,7 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 ### 5.4 Identity, Authorization & Per-User Credentials (v1 → v2)
 - **FR-4.1 (v1) — Per-User Auth Vault & Credential Adapters:** Maintain a separate host vault per user (`/var/lib/twinbox/auth/<user_id>/<harness>`, owned by that user's isolated uid range, `0700`). Each harness declares a Credential Adapter that picks one delivery strategy:
   - `env_token` *(preferred)*: long-lived token (e.g., `GH_TOKEN`, a CLI-issued long-lived OAuth token, or an API key) injected into the harness's environment in memory—no mounts, no refresh races.
-  - `dir_mount_rw`: the user's vault directory is mounted at a neutral path (`/run/twinbox/auth/<harness>`) and the CLI is pointed at it via its config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …) so the Template's own `$HOME` dotfiles are never shadowed and OAuth refreshes stay shared across the user's clones.
+  - `dir_mount_rw`: the user's vault directory is mounted at a neutral path (`/opt/twinbox/auth/<harness>`) and the CLI is pointed at it via its config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …) so the Template's own `$HOME` dotfiles are never shadowed and OAuth refreshes stay shared across the user's clones.
   - `copy_in_writeback`: credentials are copied in at boot and written back to the vault (newest-wins) on stop—for CLIs that misbehave with concurrently shared files.
 
   The supported strategy per harness is validated in the Milestone 1 spike, not assumed. Invariants:
@@ -178,9 +178,10 @@ The architecture must keep clean extension seams from v1 for:
 
 ## 6. Non-Functional Requirements
 
-- **Clone latency:** Snapshot → Sandbox with `twinbox-agent` reachable in **< 3 seconds** (container mode on btrfs) and **< 15 seconds** (KVM VM mode), excluding user startup hooks and harness startup.
+- **Clone latency:** Snapshot → Sandbox with `twinbox-agent` reachable in **< 3 seconds** (container mode on btrfs) and **< 15 seconds** (KVM VM mode), excluding user startup hooks and harness startup. The PoC measured 2.4–2.6 s p50 for single clones (outliers to 3.3 s) on a 4-vCPU host, rising to ~3.5 s for 8 concurrent clones, so bursts are served from an optional **warm pool** of pre-started, ownerless sandboxes that receive their owner's credentials on claim (~0.1 s).
 - **Reliability:** Closing clients, dropping mobile connections, or restarting `twinboxd`/the runner must never kill an agent turn or lose output. The agent outbox plus client cursors guarantee gap-free, deterministic replay.
 - **Fairness on a shared box:** Per-sandbox resource limits and per-user running-sandbox caps prevent one user from exhausting CPU, memory, or the storage pool.
+- **Host prerequisites:** Incus ≥ 6.0.7 LTS with working idmapped mounts, checked by a runner preflight at startup (see [`poc/FINDINGS.md`](../poc/FINDINGS.md) §2.1).
 - **Low operational footprint:** Single Go binary for `twinboxd` + single static Go binary for `twinbox-agent`; embedded SQLite (no external Postgres/Redis required for single-host self-hosting).
 - **Observability:** Structured JSON logs, per-sandbox CPU/RAM/disk usage metrics, storage-pool usage alerts, and full raw ACP protocol trace toggle for debugging harness quirks.
 - **Security:** `twinboxd` listens only on loopback (CLI Unix socket) and its `tsnet` interface; Sandboxes are network-isolated per FR-2.6; sandbox-to-runner communication is authenticated per Sandbox and scoped so a compromised Sandbox cannot control the host daemon or other Sandboxes; each Sandbox runs in its own isolated host uid range (`security.idmap.isolated`).

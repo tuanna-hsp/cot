@@ -62,7 +62,7 @@ flowchart TB
     TMPL -.->|Pause + Scan + CoW Snapshot| SNAP
     SNAP -.->|Instant CoW Clone| SBX1 & SBX2
     SNAP -.->|Incremental Sync| R2D
-    R1D <-->|mTLS over isolated incusbr0\n(only allowed sandbox→host flow)| SBX1 & SBX2
+    R1D <-->|Host Unix socket via Incus proxy device\n(containers) or vsock (VMs)| SBX1 & SBX2
     SBX1 x--x SBX2
 ```
 
@@ -123,10 +123,10 @@ Single lightweight binary running as a `systemd` service (either co-located on y
     | Strategy | Delivery | Refresh behavior | Use when |
     | --- | --- | --- | --- |
     | `env_token` *(preferred)* | Token from vault injected into harness env in memory | None needed (long-lived) | CLI supports a long-lived token or API key |
-    | `dir_mount_rw` | Vault dir mounted at `/run/twinbox/auth/<harness>`; CLI pointed at it via `config_dir_env` | Shared live across the user's clones | CLI needs a refreshable OAuth session and tolerates shared files |
+    | `dir_mount_rw` | Vault dir mounted at `/opt/twinbox/auth/<harness>` (`shift=true`); CLI pointed at it via `config_dir_env` | Shared live across the user's clones | CLI needs a refreshable OAuth session and tolerates shared files |
     | `copy_in_writeback` | Copied in at boot; newest copy written back to vault on stop | Per-sandbox; last writer wins | CLI corrupts or locks shared credential files |
 
-    Mounting at a neutral path instead of `$HOME/.claude` etc. means Template-installed dotfiles are never shadowed and config files that live outside the directory (e.g., `~/.claude.json`) don't need special cases. The strategy per harness—and whether each CLI honours its config-dir variable—is an explicit Milestone 1 spike output.
+    Mounting at a neutral path instead of `$HOME/.claude` etc. means Template-installed dotfiles are never shadowed. The mount point must not be under `/run` or `/tmp`: systemd mounts a fresh tmpfs there at boot, hiding the device. The PoC verified that `CODEX_HOME`, `GH_CONFIG_DIR`, and `CLAUDE_CONFIG_DIR` are honoured (with `CLAUDE_CONFIG_DIR`, `.claude.json` also lives inside the config dir), and that `CLAUDE_CODE_OAUTH_TOKEN` and `GH_TOKEN` work as `env_token`s. Recommended defaults: Claude Code and `gh` → `env_token`; Codex → `env_token` (`OPENAI_API_KEY`) or `dir_mount_rw` for ChatGPT logins (Codex also writes helper binaries and session data into `CODEX_HOME`). See [`poc/FINDINGS.md`](../poc/FINDINGS.md) §3.4.
   - **Auth Connections & Self-Service Login:** `twinbox auth login <harness>` (or **Connect** in the UI) asks the runner to start an **Auth Helper**:
     - a minimal dedicated image (not a Template), in the user's isolated uid range;
     - mounting only `vault/<user_id>/<harness>`;
@@ -190,7 +190,7 @@ A small, zero-dependency static Go binary injected into every Template and Sandb
 - Avoids spawning hundreds of short-lived `incus exec` processes.
 - Keeps ACP harness subprocesses alive across control-plane or runner restarts.
 - Enables reliable PTY resize/reconnect, durable event buffering, and uniform Git/file inspection inside both containers and VMs (and across future non-Incus drivers like Tart).
-- Connects to its local `twinbox-runner` over the isolated `incusbr0` bridge (mTLS); the runner tunnels frames up to `twinboxd` over `OpenAgentTunnel`.
+- Listens on **loopback only** inside the sandbox. The runner reaches it through an Incus `proxy` device that publishes it as a host Unix socket (`/run/twinbox/agents/<sandbox>.sock`, `bind=host`, `mode=0600`) for containers, or over vsock for KVM VMs. The runner tunnels frames up to `twinboxd` over `OpenAgentTunnel`. The sandbox therefore needs no network route to the host at all.
 
 **Responsibilities:**
 - **Harness / ACP Runner (`internal/acp`):**
@@ -208,7 +208,7 @@ A small, zero-dependency static Go binary injected into every Template and Sandb
 - **Workspace & Git Inspector (`internal/git`):**
   - Fast `git status`, `git diff`, branch/commit listing, unpushed-work detection (for safe destroy warnings), and file reading for the UI diff/file viewer.
 - **Sandbox Authentication:**
-  - On clone generalization, the runner issues a unique per-sandbox mTLS client certificate/token. `twinbox-agent` only accepts commands signed for that sandbox and cannot call any `twinboxd` API—it can only stream events and answer RPCs on its own tunnel.
+  - The agent has no network-facing listener. Only the runner (root, owner of the `0600` host socket) can reach it, so the runner ↔ agent hop needs no per-sandbox certificates. `twinbox-agent` cannot call any `twinboxd` API—it can only stream events and answer RPCs on its own socket.
 
 ### 3.4 Storage, Nested Docker Compose & Snapshot Mechanics (Incus + btrfs)
 
@@ -225,31 +225,35 @@ Template ("myapp")                     Snapshot ("myapp@v2")                 San
 
 - **Default mode — Incus System Containers with Nested Docker (`btrfs` pool):**
   - Every Template container is provisioned with `security.nesting=true`, `security.syscalls.intercept.mknod=true`, and `security.syscalls.intercept.setxattr=true`.
-  - Every Sandbox and Auth Helper runs with **`security.idmap.isolated=true`**, giving it a unique host uid/gid range. Vault directories are owned by the owning user's mapped range, so an escape from Alice's container lands as a host uid with no access to Bob's sandboxes or vault.
+  - Every Sandbox and Auth Helper runs with **`security.idmap.isolated=true`**, giving it a unique host uid/gid range, so an escape from Alice's container lands as a host uid with no access to Bob's sandboxes.
+  - **Vault ownership with idmapped mounts:** vault files are owned on the host by the *unshifted* in-sandbox uid (1000), whatever each sandbox's isolated range; `shift=true` maps them into every sandbox of that user. Isolation comes from the `0700 root` parent (`/var/lib/twinbox/auth`), which shifted/escaped uids cannot traverse, plus the runner mounting only `<owner>/<harness>`. (Verified in the PoC.)
+  - **Host requirements:** working idmapped mounts and Incus **≥ 6.0.7 LTS** (Zabbly packages). Ubuntu 24.04's packaged 6.0.0 failed its idmap probe on a 6.18 kernel, which refuses `shift=true` mounts and makes every isolated clone chown-remap the whole rootfs (+~3 s). The runner runs a real idmapped-mount **preflight** at startup instead of trusting Incus' `kernel_features` flag. Templates must be stored *unshifted* on disk (created on a capable host), or every isolated clone pays the remap.
   - **Why `btrfs` as the primary storage driver (with ZFS optional):**
     1. **Docker Compose works inside every sandbox:** Each sandbox runs its own isolated Docker daemon, compose networks, volumes, and `:5432`/`:6379`/`:3000` ports without touching host Docker or colliding with sibling sandboxes.
     2. **Pre-pulled Docker images are snapshotted:** Pull your `postgres`, `redis`, or app base images once in the Template, take a snapshot, and every cloned Sandbox runs `docker compose up -d` offline/instantly using CoW-shared image layers.
     3. **Works identically on macOS dev VMs and Linux VPSs:** `btrfs` is in the mainline kernel (no out-of-tree DKMS modules like ZFS), so it works inside a Lima Linux VM on Apple Silicon *and* on any Ubuntu/Debian VPS.
     4. **Independent clones:** On btrfs a clone does not depend on its origin snapshot, so old snapshots can be deleted freely. (On ZFS, clones depend on their origin snapshot; `DeleteSnapshot` must refuse or promote.)
-  - **To verify in the Milestone 1 spike:** which Docker storage driver runs inside the nested container (overlayfs in a user namespace on kernel ≥ 5.11 vs. Docker's btrfs driver), and—if Docker creates nested btrfs subvolumes—that Incus snapshots and copies include them.
+  - **Verified in the PoC:** Docker 29 inside the sandbox uses the containerd **overlayfs** snapshotter (not Docker's btrfs driver), so nested btrfs subvolumes don't arise. Pre-pulled images are captured in the snapshot, and a fresh clone adds ~8 MiB of exclusive data.
+  - **Registry rate limits:** every sandbox on a box shares one public IP, and anonymous Docker Hub pulls hit HTTP 429 quickly. Templates should configure a registry mirror (`registry-mirrors`), or the runner should provide a pull-through cache reachable through an explicit ACL allow rule.
 - **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `twinbox-agent`. Available on KVM-enabled Linux hosts (`/dev/kvm`) when you want hardware-level kernel isolation for untrusted or fully autonomous runs. `dir_mount_rw` credentials use `virtiofs` here.
 - **Snapshot procedure (`Runner.Snapshot`):**
   1. Verify the caller holds the Template's edit lock.
-  2. Pause (or stop, per Template setting) the Template so Postgres/Docker state is consistent.
-  3. Run the **credential scan** via `Exec` over known paths: `**/.claude/.credentials.json`, `**/.codex/auth.json`, `**/.config/gh/hosts.yml`, `~/.ssh/id_*`, `~/.docker/config.json`, `~/.git-credentials`, `~/.netrc`, shell history files, plus any patterns added by admins. A hit aborts with the list of paths unless an admin records an audited per-path override.
-  4. Stop/flush `twinbox-agent` runtime state (outbox, tokens).
-  5. Take the CoW snapshot, resume the Template, release the edit lock.
-- **Clone generalization (first boot of every Sandbox):** regenerate `/etc/machine-id`, SSH host keys, Docker's engine ID, and the agent's identity/certificate.
+  2. Stop/flush `twinbox-agent` runtime state (outbox, tokens).
+  3. **Freeze** the Template (`incus pause`; ~10 ms), take the CoW snapshot (~80 ms), and **unfreeze** it. A frozen snapshot is crash-consistent; the PoC's Postgres recovered cleanly in every clone, so stopping is optional per Template.
+  4. Run the **credential scan on the runner host against the immutable snapshot rootfs** (`…/containers-snapshots/<template>/<snapshot>/rootfs`): `.claude/.credentials.json`, `.codex/auth.json`, `.config/gh/hosts.yml` with tokens, `.ssh/id_*`, `.docker/config.json` with auths, `.git-credentials`, `.netrc`, `.npmrc` tokens, cloud CLI credentials, shell history files, plus any patterns added by admins. Exec-based scanning is not possible (Incus refuses exec into a frozen instance), and scanning the snapshot itself removes the scan/snapshot race.
+  5. On a hit, delete the snapshot and return the list of paths (unless an admin records an audited per-path override); otherwise mark it published and release the edit lock.
+- **Clone generalization (before first boot):** the runner uses the Incus file API on the *stopped* clone to empty `/etc/machine-id` (systemd mints a new one) and drop a `/etc/twinbox/firstboot` marker. A oneshot unit shipped in Templates regenerates SSH host keys and Docker's engine ID before those services start. Verified unique per clone in the PoC (~60 ms).
+- **Warm pool (for bursts):** one clone reaches its agent in ~2.4–2.6 s p50 on a 4-vCPU host (outliers to 3.3 s), but 8 concurrent clones took ~3.5 s. The runner can keep N pre-started, **ownerless** sandboxes per hot snapshot. Claiming one hot-adds the owner's credential devices (measured 0.12 s), sets `user.twinbox.owner`, and pushes secrets. Unclaimed sandboxes never held credentials. Hot-removing devices (0.1 s) also gives instant credential revocation on offboarding.
 - **Resource limits:** Each Sandbox gets `limits.cpu`, `limits.memory`, and a root disk quota from Template defaults bounded by admin policy. The runner refuses new clones when the storage pool's free space falls below a reserved headroom (default 15%) and alerts admins—btrfs pools that hit 100% are painful to recover.
 
 ### 3.5 Sandbox Networking & Isolation
 
-All Sandboxes and Auth Helpers attach to the runner's `incusbr0` with Incus network ACLs and NIC port isolation:
+All Sandboxes and Auth Helpers attach to a **dedicated sandbox bridge** (`twbxbr0`) that carries the Incus network ACL, with NIC port isolation on every sandbox NIC. Templates stay on the normal `incusbr0` so maintainers keep ordinary access while editing. (Network-level ACLs work on every Incus 6.0.x; NIC-level `security.acls` is rejected by 6.0.0.) The bridge's own DHCP/DNS keeps working while all host addresses are denied.
 
 | Flow | Default |
 | --- | --- |
 | Sandbox → another Sandbox on the same bridge | **Denied** (`security.port_isolation=true`) |
-| Sandbox → host addresses (bridge gateway, LAN IP, Tailscale IP) | **Denied**, except the runner's agent mTLS endpoint |
+| Sandbox → host addresses (bridge gateways, LAN IP, Tailscale IP) | **Denied**, no exceptions (the agent is reached via a host Unix socket, not the network). The ACL's address list is refreshed on netlink address changes, backed by a static nftables input rule dropping non-DHCP/DNS traffic from `twbxbr0` |
 | Sandbox → tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) | **Denied** (prevents acting with the dev box's tailnet identity) |
 | Sandbox → internet | Allowed, or restricted to a Template egress profile (FR-4.5) |
 | Auth Helper → internet | Only the adapter's `login_egress` domains |
@@ -347,8 +351,8 @@ Even though **Customize** and **Automations** are v2 features, two small design 
 
 | Component | Choice | Why This Choice |
 | --- | --- | --- |
-| **Daemon + Agent + CLI** | **Go 1.24+** | Single static binary deploys cleanly into *any* Linux distro inside Incus (zero Node/Python version conflicts in sandboxes). Native **Incus Go SDK** (`incus/v6/client`), embedded **`tsnet`**, rock-solid concurrency for multiplexing PTYs and ACP stdio streams. |
-| **Sandbox Engine** | **Incus + btrfs (ZFS optional)** | Nested-Docker system containers (works on Linux VPS *and* macOS Lima dev VMs with no nested KVM or ZFS kernel modules) *and* optional KVM VMs behind one API, with instant CoW snapshots/clones, isolated idmaps, and network ACLs. |
+| **Daemon + Agent + CLI** | **Go 1.25+** (required by the Incus Go SDK) | Single static binary deploys cleanly into *any* Linux distro inside Incus (zero Node/Python version conflicts in sandboxes). Native **Incus Go SDK** (`incus/v6/client`), embedded **`tsnet`**, rock-solid concurrency for multiplexing PTYs and ACP stdio streams. |
+| **Sandbox Engine** | **Incus ≥ 6.0.7 LTS (Zabbly packages) + btrfs (ZFS optional)** | Nested-Docker system containers (works on Linux VPS *and* macOS Lima dev VMs with no nested KVM or ZFS kernel modules) *and* optional KVM VMs behind one API, with instant CoW snapshots/clones, isolated idmaps, and network ACLs. |
 | **Database** | **SQLite (`modernc.org/sqlite` or `mattn/go-sqlite3`)** | Zero external infra; WAL mode handles concurrent event streaming + queries easily for single-host workloads; trivial backups. |
 | **Secrets at rest** | **age / AES-256-GCM, master key via systemd credentials or TPM** | Keeps the key off the data disk so a copied DB or vault backup alone is useless. |
 | **API Schema Sharing** | **OpenAPI 3.1 (e.g., Huma or oapi-codegen) → `openapi-typescript`** | Keeps Go backend and TypeScript frontend strictly typed without heavyweight runtime frameworks. |
@@ -433,12 +437,12 @@ twinbox/
 - Templates: maintainers, edit lock, pause → credential scan → snapshot, clone generalization.
 - Credentials: per-user vault, runner-derived paths, Credential Adapter registry, `twinbox auth login/status <harness>` via Auth Helper (CLI PTY), `auth_connections`.
 - CLI: `twinbox template create / shell / lock / stop / rm`, `twinbox snapshot create / ls / rm`, `twinbox sandbox clone / ls / shell / stop / rm`, `twinbox auth login / status`, `twinbox user add / rm`.
-- **Spikes (documented results):** credential strategy per harness and config-dir variable support; Docker storage driver inside nested containers and snapshot inclusion of nested subvolumes; clone → agent-reachable latency (< 3s target).
+- **Spikes:** ✅ done in [`poc/`](../poc/README.md). Results are in [`poc/RESULTS.md`](../poc/RESULTS.md), and findings and design changes in [`poc/FINDINGS.md`](../poc/FINDINGS.md). Remaining: real OAuth refresh races with real accounts, KVM/vsock, Lima on Apple Silicon.
 - Validation: two users' sandboxes running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently, unable to reach each other, the tailnet, or each other's credentials.
 
 ### Milestone 2 — `twinbox-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
-- `twinbox-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel with per-sandbox mTLS.
+- `twinbox-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.
 - Layered secrets (shared → template → personal) & per-user Git (credential helper + author env).
@@ -481,7 +485,7 @@ twinbox/
 1. **Nested-Docker Incus Containers on `btrfs` as default (KVM VM optional):** Enables `docker compose` inside every sandbox, captures pre-pulled Docker images in CoW snapshots, boots fast, and runs identically on bare-metal/VPS Linux *and* inside a macOS Lima dev VM without needing nested `/dev/kvm` or ZFS kernel modules. KVM VMs remain a `--vm` flag on KVM-capable Linux hosts.
 2. **Per-Harness Credential Adapters over Home-Directory Mounts:** Credentials are delivered by strategy (`env_token` preferred, `dir_mount_rw` at a neutral path via config-dir variables, or `copy_in_writeback`) chosen per harness from spike results. Avoids shadowing Template dotfiles, sidesteps files outside config dirs, and minimizes OAuth refresh races.
 3. **Runner-Derived Vault Paths & Isolated Idmaps:** The runner computes vault paths from `owner_user_id` and gives every Sandbox its own host uid range, so neither an API bug nor a container escape crosses user boundaries.
-4. **Unified Runner-to-Sandbox Transport (mTLS over an Isolated Incus Bridge):** mTLS over `incusbr0` works identically for containers and KVM VMs; port isolation and ACLs make the runner's agent endpoint the only host service a Sandbox can reach.
+4. **Runner-to-Sandbox Transport without a Network Path:** The agent listens on sandbox loopback only. Containers expose it as a `0600` host Unix socket through an Incus proxy device; KVM VMs use vsock. Sandboxes have no route to any host address, no per-sandbox certificates are needed, and the protocol stays transport-agnostic. *(Replaces the earlier mTLS-over-`incusbr0` design after the PoC.)*
 5. **`tsnet` WhoIs as the Only Identity Source:** One embedded listener gives HTTPS, per-request user identity, and tag-based runner identity; avoids trusting forwarded headers and keeps the control plane unreachable from Sandboxes.
 6. **Centralized Authorization (`authz.Can`) with Owner-Only Sandboxes:** Templates/Snapshots are shared, Template editing is limited to maintainers with an edit lock, and Sandboxes/PTYs/sessions are owner-only with no admin break-glass in v1, because entering a Sandbox means holding its owner's live credentials.
 7. **Credential-Free Snapshots by Scan, Not Convention:** Every snapshot is preceded by a pause and a credential scan; overrides are explicit and audited.
