@@ -1040,6 +1040,17 @@ func execEnv(uid uint32, env map[string]string) map[string]string {
 	return out
 }
 
+// dropTo runs cmd as uid with its supplementary groups (e.g. docker). Incus
+// exec sets only uid/gid, so non-root commands start as root and drop
+// privileges with setpriv --init-groups, like a login would.
+func dropTo(uid uint32, cmd []string) []string {
+	if uid == 0 {
+		return cmd
+	}
+	u := strconv.FormatUint(uint64(uid), 10)
+	return append([]string{"setpriv", "--reuid=" + u, "--regid=" + u, "--init-groups", "--"}, cmd...)
+}
+
 func exitCode(op incus.Operation) int {
 	if v, ok := op.Get().Metadata["return"].(float64); ok {
 		return int(v)
@@ -1052,8 +1063,8 @@ func (d *Driver) Exec(ctx context.Context, ref string, req runner.ExecReq) (runn
 	var stdout, stderr bytes.Buffer
 	done := make(chan bool)
 	op, err := d.c.ExecInstance(ref, api.InstanceExecPost{
-		Command: req.Command, WaitForWS: true, Environment: execEnv(req.UID, req.Env),
-		User: req.UID, Group: req.UID, Cwd: req.Cwd,
+		Command: dropTo(req.UID, req.Command), WaitForWS: true, Environment: execEnv(req.UID, req.Env),
+		Cwd: req.Cwd,
 	}, &incus.InstanceExecArgs{Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: &stderr, DataDone: done})
 	if err != nil {
 		return runner.ExecResult{}, d.wrapNotFound(err)
@@ -1074,8 +1085,8 @@ func (d *Driver) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 	}
 	done := make(chan bool)
 	op, err := d.c.ExecInstance(ref, api.InstanceExecPost{
-		Command: req.Command, WaitForWS: true, Interactive: true, Environment: env,
-		Width: req.Width, Height: req.Height, User: req.UID, Group: req.UID, Cwd: req.Cwd,
+		Command: dropTo(req.UID, req.Command), WaitForWS: true, Interactive: true, Environment: env,
+		Width: req.Width, Height: req.Height, Cwd: req.Cwd,
 	}, &incus.InstanceExecArgs{Stdin: io.NopCloser(stream), Stdout: stream, Stderr: stream, DataDone: done})
 	if err != nil {
 		return -1, d.wrapNotFound(err)

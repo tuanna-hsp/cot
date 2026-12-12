@@ -19,3 +19,19 @@ func TestParseVersion(t *testing.T) {
 		t.Error("versionLess wrong")
 	}
 }
+
+func TestDropTo(t *testing.T) {
+	if got := dropTo(0, []string{"id"}); len(got) != 1 {
+		t.Errorf("root: %v", got)
+	}
+	got := dropTo(1000, []string{"id", "-G"})
+	want := []string{"setpriv", "--reuid=1000", "--regid=1000", "--init-groups", "--", "id", "-G"}
+	if len(got) != len(want) {
+		t.Fatalf("dropTo = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("dropTo = %v", got)
+		}
+	}
+}

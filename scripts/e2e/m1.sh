@@ -6,12 +6,14 @@
 #
 # Needs root on a host prepared with scripts/host-setup/host-setup.sh and
 # `make build`. Creates host users alice (2001) and bob (2002) if missing.
+# It stops any running twinboxd and uses its own state in $DATA.
 # Usage: sudo scripts/e2e/m1.sh   (TRUST_BUNDLE=/path/ca.pem behind a TLS proxy)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 TPL=${TPL:-e2e}
-DATA=${DATA:-/var/lib/twinbox}
+# A fresh state directory per run (not the production /var/lib/twinbox).
+DATA=${DATA:-/var/lib/twinbox-e2e}
 SOCK=/run/twinbox/twinboxd.sock
 LOG=${LOG:-/tmp/twinboxd-e2e.log}
 pass=0 fail=0
@@ -36,6 +38,8 @@ as() { local u=$1; shift; runuser -u "$u" -- twinbox "$@"; }
 echo "==> starting twinboxd"
 pkill -x twinboxd 2>/dev/null || true
 sleep 1
+rm -rf "$DATA"
+incus delete -f "tpl-$TPL" >/dev/null 2>&1 || true
 twinboxd --bootstrap-admin root:0 --data-dir "$DATA" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >"$LOG" 2>&1 &
 for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
 twinbox whoami
@@ -109,14 +113,18 @@ sx alice sh -c 'echo alice-login > $CODEX_HOME/auth.json'
 refuse "bob's sandbox does not see alice's codex login" sx bob test -e /opt/twinbox/auth/codex/auth.json
 
 echo "==> concurrent compose on the same ports"
-for u in alice bob; do sx "$u" sh -c 'cd /srv/app && docker compose up -d --quiet-pull' >/dev/null 2>&1 & done; wait
+pids=()
+for u in alice bob; do sx "$u" sh -c 'cd /srv/app && docker compose up -d --quiet-pull' >/dev/null 2>&1 & pids+=($!); done
+wait "${pids[@]}"
 sleep 3
 check "alice :3000" sx alice curl -fsS -m 5 http://localhost:3000/
 check "bob :3000" sx bob curl -fsS -m 5 http://localhost:3000/
 check "alice postgres :5432" sx alice sh -c 'cd /srv/app && docker compose exec -T db pg_isready -q'
 
 echo "==> isolation"
-bob_ip=$(sx bob hostname -I | awk '{print $1}')
+# eth0 on the sandbox bridge (hostname -I also lists the sandbox's own docker0).
+bob_ip=$(sx bob hostname -I | tr ' ' '\n' | grep '^10\.78\.' | head -1)
+[ -n "$bob_ip" ] || bad "bob has an address on the sandbox bridge"
 refuse "alice cannot reach bob's :3000 ($bob_ip)" sx alice curl -fsS -m 3 "http://$bob_ip:3000/"
 refuse "alice cannot reach the sandbox gateway" sx alice curl -fsS -m 3 http://10.78.0.1:22/
 host_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
@@ -138,7 +146,7 @@ twinbox audit --limit 200 | awk 'NR>1 {print $3}' | sort | uniq -c | sort -rn | 
 
 echo "==> cleanup"
 as bob sandbox rm work
-[ -n "${KEEP:-}" ] || twinbox template rm "$TPL"
+[ -n "${KEEP:-}" ] || { twinbox template rm "$TPL"; pkill -x twinboxd || true; }
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
