@@ -73,6 +73,18 @@ twinbox sandbox clone myapp --name feature-x
 twinbox sandbox shell feature-x
 ```
 
+### macOS (Lima VM)
+
+Sandboxes need Linux, so on a Mac `twinboxd` and Incus run in a Lima VM and you use the UI in your browser:
+
+```bash
+brew install lima            # plus Node 22+ for the UI build
+scripts/dev-vm/dev-vm.sh up  # first run downloads Ubuntu and Incus (~10 min)
+open http://localhost:7780
+```
+
+After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`, `logs`, `stop`, `delete`. Inside the VM use `sudo twinbox ...`; you are the same admin user as in the browser. The UI is signed in as the uid that owns the connection, and Lima's port forward arrives as root, so the first admin is mapped to uid 0. Anything else running as root in that VM would act as that admin too, so treat the VM as a single-user dev box.
+
 ### Web UI
 
 `twinboxd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.

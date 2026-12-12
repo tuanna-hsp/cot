@@ -1,0 +1,37 @@
+# Lima VM for developing and trying Twinbox on macOS: the real Linux stack
+# (Incus + btrfs + twinboxd) runs in the VM; the browser stays on the Mac.
+# Used by scripts/dev-vm/dev-vm.sh, which replaces __REPO__ with the checkout.
+vmType: vz
+cpus: 4
+memory: 8GiB
+disk: 60GiB
+images:
+  - location: https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img
+    arch: aarch64
+  - location: https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img
+    arch: x86_64
+# The checkout is mounted read-only; builds go to /var/tmp/twinbox-build.
+mounts:
+  - location: "__REPO__"
+    writable: false
+containerd:
+  system: false
+  user: false
+portForwards:
+  - guestIP: 127.0.0.1
+    guestPort: 7780
+    hostIP: 127.0.0.1
+    hostPort: 7780
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq make git curl ca-certificates >/dev/null
+      if ! [ -x /usr/local/go/bin/go ]; then
+        arch=$(dpkg --print-architecture)
+        curl -fsSL "https://go.dev/dl/go1.25.6.linux-${arch}.tar.gz" | tar -C /usr/local -xz
+      fi
+      "__REPO__/scripts/host-setup/host-setup.sh" 30GiB
