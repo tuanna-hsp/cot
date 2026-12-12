@@ -20,7 +20,7 @@ const SandboxUID = 1000
 
 var ident = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-// Vault is rooted at e.g. /var/lib/twinbox/auth.
+// Vault is rooted at e.g. /var/lib/cot/auth.
 type Vault struct{ Root string }
 
 // Path returns the vault directory for one user's harness credentials.

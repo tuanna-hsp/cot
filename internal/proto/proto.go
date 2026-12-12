@@ -1,12 +1,12 @@
-// Package proto is the contract between twinboxd and twinbox-agent.
+// Package proto is the contract between cotd and cot-agent.
 //
-// twinboxd reaches the agent over the sandbox's host Unix socket (an Incus
+// cotd reaches the agent over the sandbox's host Unix socket (an Incus
 // proxy device to 127.0.0.1:7701 inside the sandbox). Every call except
 // /healthz carries the per-sandbox agent token as a bearer token.
 //
 // Sessions: the agent runs an ACP harness per session and normalizes its
 // output into Events (architecture §4.2). Durable events get a strictly
-// increasing per-session Seq and stay in the agent's outbox until twinboxd
+// increasing per-session Seq and stay in the agent's outbox until cotd
 // acknowledges them; ephemeral events (Seq 0, e.g. agent.delta) are only
 // streamed live.
 package proto
@@ -14,7 +14,7 @@ package proto
 import "encoding/json"
 
 // AgentTokenPath is the root-only file holding the per-sandbox agent token.
-const AgentTokenPath = "/etc/twinbox/agent-token"
+const AgentTokenPath = "/etc/cot/agent-token"
 
 // Event kinds (architecture §4.2).
 const (

@@ -25,7 +25,7 @@ type Rule struct {
 	Why      string
 }
 
-// DefaultRules covers the harnesses and tools Twinbox knows about.
+// DefaultRules covers the harnesses and tools Cot knows about.
 var DefaultRules = []Rule{
 	{Glob: ".claude/.credentials.json", Why: "Claude Code OAuth credentials"},
 	{Glob: ".codex/auth.json", Why: "Codex credentials"},

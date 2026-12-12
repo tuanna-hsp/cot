@@ -1,4 +1,4 @@
-// Package client talks to twinboxd over its Unix socket.
+// Package client talks to cotd over its Unix socket.
 package client
 
 import (
@@ -16,13 +16,13 @@ import (
 	"github.com/sugetek/twinbox/internal/api"
 )
 
-// DefaultSocket is twinboxd's default socket path.
-const DefaultSocket = "/run/twinbox/twinboxd.sock"
+// DefaultSocket is cotd's default socket path.
+const DefaultSocket = "/run/cot/cotd.sock"
 
 // Client is an API client.
 type Client struct {
 	Socket  string
-	DevUser string // honored only by dev builds of twinboxd
+	DevUser string // honored only by dev builds of cotd
 	http    *http.Client
 }
 
@@ -56,7 +56,7 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://twinboxd"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://cotd"+path, body)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach twinboxd at %s: %w", c.Socket, err)
+		return fmt.Errorf("cannot reach cotd at %s: %w", c.Socket, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -89,13 +89,13 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 func (c *Client) Attach(ctx context.Context, path string, q url.Values) (net.Conn, *bufio.Reader, error) {
 	conn, err := c.dial(ctx, "", "")
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot reach twinboxd at %s: %w", c.Socket, err)
+		return nil, nil, fmt.Errorf("cannot reach cotd at %s: %w", c.Socket, err)
 	}
 	u := path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://twinboxd"+u, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://cotd"+u, nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", api.UpgradeProto)
 	if c.DevUser != "" {

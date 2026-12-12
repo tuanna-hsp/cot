@@ -16,7 +16,7 @@ function AddUserModal({ onClose }: { onClose: () => void }) {
     <Modal title="Add user" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <Field label="User id"><input className={inputCls} value={f.id} onChange={set("id")} autoFocus /></Field>
-        <Field label="Unix uid" hint="Their account on this machine (id -u). Twinbox identifies them by it."><input className={inputCls} value={f.unix_uid} onChange={set("unix_uid")} inputMode="numeric" /></Field>
+        <Field label="Unix uid" hint="Their account on this machine (id -u). Cot identifies them by it."><input className={inputCls} value={f.unix_uid} onChange={set("unix_uid")} inputMode="numeric" /></Field>
         <Field label="Display name"><input className={inputCls} value={f.display_name} onChange={set("display_name")} /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Git name"><input className={inputCls} value={f.git_name} onChange={set("git_name")} /></Field>
@@ -53,7 +53,7 @@ export function UsersPage() {
   });
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Users" subtitle="People who can use this Twinbox." actions={<Button variant="primary" onClick={() => setOpen(true)}>Add user</Button>} />
+      <PageHeader title="Users" subtitle="People who can use this Cot." actions={<Button variant="primary" onClick={() => setOpen(true)}>Add user</Button>} />
       <div className="p-6">
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error} />

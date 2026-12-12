@@ -6,16 +6,16 @@
 #
 # Needs root on a host prepared with scripts/host-setup/host-setup.sh and
 # `make build`. Creates host users alice (2001) and bob (2002) if missing.
-# It stops any running twinboxd and uses its own state in $DATA.
+# It stops any running cotd and uses its own state in $DATA.
 # Usage: sudo scripts/e2e/m1.sh   (TRUST_BUNDLE=/path/ca.pem behind a TLS proxy)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 TPL=${TPL:-e2e}
-# A fresh state directory per run (not the production /var/lib/twinbox).
-DATA=${DATA:-/var/lib/twinbox-e2e}
-SOCK=/run/twinbox/twinboxd.sock
-LOG=${LOG:-/tmp/twinboxd-e2e.log}
+# A fresh state directory per run (not the production /var/lib/cot).
+DATA=${DATA:-/var/lib/cot-e2e}
+SOCK=/run/cot/cotd.sock
+LOG=${LOG:-/tmp/cotd-e2e.log}
 pass=0 fail=0
 ok()  { echo "PASS  $*"; pass=$((pass+1)); }
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
@@ -27,36 +27,36 @@ refuse_with() {
   if out=$("$@" 2>&1); then bad "$d (succeeded)"; elif grep -q "$p" <<<"$out"; then ok "$d"; else bad "$d: $out"; fi
 }
 
-install -m0755 bin/twinbox bin/twinboxd /usr/local/bin/
-install -D -m0755 bin/twinbox-agent /usr/lib/twinbox/twinbox-agent
+install -m0755 bin/cot bin/cotd /usr/local/bin/
+install -D -m0755 bin/cot-agent /usr/lib/cot/cot-agent
 
 for u in alice:2001 bob:2002; do
   id "${u%%:*}" >/dev/null 2>&1 || useradd -m -u "${u##*:}" "${u%%:*}"
 done
-as() { local u=$1; shift; runuser -u "$u" -- twinbox "$@"; }
+as() { local u=$1; shift; runuser -u "$u" -- cot "$@"; }
 
-echo "==> starting twinboxd"
-pkill -x twinboxd 2>/dev/null || true
+echo "==> starting cotd"
+pkill -x cotd 2>/dev/null || true
 sleep 1
 rm -rf "$DATA"
 incus delete -f "tpl-$TPL" >/dev/null 2>&1 || true
-twinboxd --bootstrap-admin root:0 --data-dir "$DATA" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >"$LOG" 2>&1 &
+cotd --bootstrap-admin root:0 --data-dir "$DATA" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >"$LOG" 2>&1 &
 for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
-twinbox whoami
+cot whoami
 
 echo "==> users"
-twinbox user add alice --unix-uid 2001 --git-name Alice --git-email alice@example.com 2>/dev/null || true
-twinbox user add bob --unix-uid 2002 2>/dev/null || true
+cot user add alice --unix-uid 2001 --git-name Alice --git-email alice@example.com 2>/dev/null || true
+cot user add bob --unix-uid 2002 2>/dev/null || true
 check "alice authenticates by uid" as alice whoami
-refuse_with "unmapped uid (nobody) is rejected" "not mapped to an active twinbox user" runuser -u nobody -- twinbox whoami
+refuse_with "unmapped uid (nobody) is rejected" "not mapped to an active cot user" runuser -u nobody -- cot whoami
 refuse_with "member cannot add users" "permission denied: admin only" as alice user add mallory --unix-uid 2003
 
 echo "==> template $TPL"
-if ! twinbox template show "$TPL" >/dev/null 2>&1; then
+if ! cot template show "$TPL" >/dev/null 2>&1; then
   t0=$(date +%s)
-  twinbox template create "$TPL" --image debian/12
+  cot template create "$TPL" --image debian/12
   echo "    created in $(( $(date +%s) - t0 ))s"
-  twinbox template shell "$TPL" -- bash -euo pipefail -c '
+  cot template shell "$TPL" -- bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq && apt-get install -y -qq ca-certificates curl git >/dev/null
     install -m0755 -d /etc/apt/keyrings
@@ -78,16 +78,16 @@ EOC
     cd /srv/app && docker compose pull -q
     echo template-ready' | tail -1
 fi
-twinbox template maintainer add "$TPL" alice >/dev/null
+cot template maintainer add "$TPL" alice >/dev/null
 
 echo "==> credential scan"
-twinbox template shell "$TPL" -- sh -c 'mkdir -p /home/dev/.codex && echo "{\"tokens\":1}" > /home/dev/.codex/auth.json' >/dev/null
-refuse_with "snapshot with ~/.codex/auth.json is blocked" "/home/dev/.codex/auth.json" twinbox snapshot create "$TPL" --label dirty
+cot template shell "$TPL" -- sh -c 'mkdir -p /home/dev/.codex && echo "{\"tokens\":1}" > /home/dev/.codex/auth.json' >/dev/null
+refuse_with "snapshot with ~/.codex/auth.json is blocked" "/home/dev/.codex/auth.json" cot snapshot create "$TPL" --label dirty
 refuse_with "member cannot override the scan" "admin only" as alice snapshot create "$TPL" --label dirty --allow-path /home/dev/.codex/auth.json --reason x
-twinbox template shell "$TPL" -- rm -rf /home/dev/.codex >/dev/null
+cot template shell "$TPL" -- rm -rf /home/dev/.codex >/dev/null
 refuse_with "bob (not a maintainer) cannot snapshot" "maintainers" as bob snapshot create "$TPL"
-check "clean snapshot passes and releases the lock" twinbox snapshot create "$TPL"
-[ -z "$(twinbox --json template show "$TPL" | sed -n 's/.*"lock_holder": "\(.*\)".*/\1/p')" ] && ok "lock released" || bad "lock released"
+check "clean snapshot passes and releases the lock" cot snapshot create "$TPL"
+[ -z "$(cot --json template show "$TPL" | sed -n 's/.*"lock_holder": "\(.*\)".*/\1/p')" ] && ok "lock released" || bad "lock released"
 
 echo "==> credentials"
 echo ghp_alice_token | as alice auth set-token gh --label alice >/dev/null
@@ -110,7 +110,7 @@ check "dev is uid 1000 in docker group" sx alice sh -c 'id | grep -q "uid=1000(d
 echo "==> codex vault (dir_mount_rw)"
 sx alice sh -c 'echo alice-login > $CODEX_HOME/auth.json'
 [ "$(cat "$DATA/auth/alice/codex/auth.json" 2>/dev/null)" = alice-login ] && ok "codex login persisted to alice's vault" || bad "codex vault persistence"
-refuse "bob's sandbox does not see alice's codex login" sx bob test -e /opt/twinbox/auth/codex/auth.json
+refuse "bob's sandbox does not see alice's codex login" sx bob test -e /opt/cot/auth/codex/auth.json
 
 echo "==> concurrent compose on the same ports"
 pids=()
@@ -135,18 +135,18 @@ check "DNS works" sx alice getent hosts deb.debian.org
 
 echo "==> offboarding alice"
 alice_ref=$(as alice --json sandbox show work | sed -n 's/.*"driver_ref": "\(.*\)".*/\1/p')
-twinbox user rm alice
+cot user rm alice
 refuse "alice's sandbox instance is gone" incus info "$alice_ref"
 refuse "alice's vault is wiped" test -e "$DATA/auth/alice"
 refuse_with "alice can no longer authenticate" "not mapped" as alice whoami
 check "bob is unaffected" sx bob curl -fsS -m 5 http://localhost:3000/
 
 echo "==> audit"
-twinbox audit --limit 200 | awk 'NR>1 {print $3}' | sort | uniq -c | sort -rn | head -20
+cot audit --limit 200 | awk 'NR>1 {print $3}' | sort | uniq -c | sort -rn | head -20
 
 echo "==> cleanup"
 as bob sandbox rm work
-[ -n "${KEEP:-}" ] || { twinbox template rm "$TPL"; pkill -x twinboxd || true; }
+[ -n "${KEEP:-}" ] || { cot template rm "$TPL"; pkill -x cotd || true; }
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

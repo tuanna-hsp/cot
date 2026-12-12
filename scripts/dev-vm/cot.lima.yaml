@@ -1,5 +1,5 @@
-# Lima VM for developing and trying Twinbox on macOS: the real Linux stack
-# (Incus + btrfs + twinboxd) runs in the VM; the browser stays on the Mac.
+# Lima VM for developing and trying Cot on macOS: the real Linux stack
+# (Incus + btrfs + cotd) runs in the VM; the browser stays on the Mac.
 # Used by scripts/dev-vm/dev-vm.sh, which replaces __REPO__ with the checkout.
 vmType: vz
 cpus: 4
@@ -10,7 +10,7 @@ images:
     arch: aarch64
   - location: https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img
     arch: x86_64
-# The checkout is mounted read-only; builds go to /var/tmp/twinbox-build.
+# The checkout is mounted read-only; builds go to /var/tmp/cot-build.
 mounts:
   - location: "__REPO__"
     writable: false

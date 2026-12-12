@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { terminalURL } from "../lib/api";
 import { Button } from "./ui";
 
-// A browser terminal over twinboxd's WebSocket PTY bridge.
+// A browser terminal over cotd's WebSocket PTY bridge.
 export function Terminal({ kind, name, root }: { kind: "sessions" | "templates"; name: string; root?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");

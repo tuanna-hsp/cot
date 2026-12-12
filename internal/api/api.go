@@ -1,4 +1,4 @@
-// Package api is twinboxd's HTTP/JSON transport. Handlers resolve the caller,
+// Package api is cotd's HTTP/JSON transport. Handlers resolve the caller,
 // decode input and call the service, which performs every authorization check.
 package api
 
@@ -21,9 +21,9 @@ import (
 )
 
 // UpgradeProto is the Upgrade token for raw PTY streams.
-const UpgradeProto = "twinbox-pty"
+const UpgradeProto = "cot-pty"
 
-// DevHeader selects a user in dev builds of twinboxd only.
+// DevHeader selects a user in dev builds of cotd only.
 const DevHeader = auth.DevUserHeader
 
 // ErrorBody is the JSON error shape.

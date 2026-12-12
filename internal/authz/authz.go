@@ -1,4 +1,4 @@
-// Package authz is the single authorization policy of twinboxd (FR-4.4).
+// Package authz is the single authorization policy of cotd (FR-4.4).
 //
 // Every API handler calls Can before it touches the store or a runner. The
 // policy is deliberately small and table-tested (authz_test.go enumerates

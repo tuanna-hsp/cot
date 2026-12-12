@@ -2,10 +2,10 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// `npm run dev` proxies the API to a local twinboxd web listener. twinboxd
+// `npm run dev` proxies the API to a local cotd web listener. cotd
 // identifies callers by the uid owning the connecting socket, so the dev
 // server acts as whoever runs it.
-const target = process.env.TWINBOX_URL ?? "http://127.0.0.1:7780";
+const target = process.env.COT_URL ?? "http://127.0.0.1:7780";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

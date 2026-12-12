@@ -1,9 +1,9 @@
-// Package echo is a tiny ACP agent used to test Twinbox end to end without an
+// Package echo is a tiny ACP agent used to test Cot end to end without an
 // AI subscription. Each prompt produces a short thought, a plan, a file-edit
 // tool call that asks for permission (skipped in "yolo" mode), a diff, an
 // optional shell command (prompts containing "run"), and a streamed reply.
 //
-// Run it with `twinbox-agent acp-echo`; it speaks ACP on stdin/stdout.
+// Run it with `cot-agent acp-echo`; it speaks ACP on stdin/stdout.
 package echo
 
 import (
@@ -65,7 +65,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		return map[string]any{
 			"protocolVersion":   acp.ProtocolVersion,
 			"agentCapabilities": map[string]any{"loadSession": false, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}},
-			"agentInfo":         map[string]string{"name": "twinbox-echo", "version": "1"},
+			"agentInfo":         map[string]string{"name": "cot-echo", "version": "1"},
 			"authMethods":       []any{},
 		}, nil
 	case "session/new":

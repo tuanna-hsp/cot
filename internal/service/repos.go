@@ -118,7 +118,7 @@ func branchName(title, suffix string) string {
 	if s == "" {
 		s = "session"
 	}
-	return "twinbox/" + s + "-" + suffix
+	return "cot/" + s + "-" + suffix
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +319,7 @@ if [ -e "$dir/.git" ]; then
     [ -n "$base" ] || base=$(git symbolic-ref -q --short HEAD) || true
   fi
 else
-  tmp=$(mktemp -d /var/tmp/twinbox-clone.XXXXXX)
+  tmp=$(mktemp -d /var/tmp/cot-clone.XXXXXX)
   trap 'rm -rf "$tmp"' EXIT
   if [ -n "$base" ]; then git clone -q -b "$base" -- "$url" "$tmp/repo"; else git clone -q -- "$url" "$tmp/repo"; fi
   [ ! -e "$dir" ] || { echo "$dir already exists" >&2; exit 1; }

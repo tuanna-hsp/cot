@@ -6,7 +6,7 @@ import (
 )
 
 func TestPathRejectsTraversalAndPaths(t *testing.T) {
-	v := Vault{Root: "/var/lib/twinbox/auth"}
+	v := Vault{Root: "/var/lib/cot/auth"}
 	bad := [][2]string{
 		{"../bob", "claude"},
 		{"alice/../bob", "claude"},
@@ -25,12 +25,12 @@ func TestPathRejectsTraversalAndPaths(t *testing.T) {
 }
 
 func TestPathDerivation(t *testing.T) {
-	v := Vault{Root: "/var/lib/twinbox/auth"}
+	v := Vault{Root: "/var/lib/cot/auth"}
 	p, err := v.Path("alice", "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join("/var/lib/twinbox/auth", "alice", "codex"); p != want {
+	if want := filepath.Join("/var/lib/cot/auth", "alice", "codex"); p != want {
 		t.Fatalf("got %q want %q", p, want)
 	}
 }

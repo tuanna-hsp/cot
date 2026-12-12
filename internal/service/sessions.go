@@ -96,7 +96,7 @@ func (s *Service) publish(sessionID string, ev *store.SessionEvent) {
 	}
 }
 
-// record stores a twinboxd-originated event and publishes it.
+// record stores a cotd-originated event and publishes it.
 func (s *Service) record(ctx context.Context, sessionID, kind string, payload any) {
 	b, _ := json.Marshal(payload)
 	ev := &store.SessionEvent{Kind: kind, Payload: b}
@@ -467,7 +467,7 @@ func (s *Service) endSessions(ctx context.Context, x *store.Sandbox, reason stri
 }
 
 // resumePumps restarts pumps for a running sandbox's live sessions (after a
-// twinboxd restart).
+// cotd restart).
 func (s *Service) resumePumps(ctx context.Context, x *store.Sandbox) {
 	sessions, err := s.Store.ListSessions(ctx, x.ID)
 	if err != nil {
@@ -485,7 +485,7 @@ func (s *Service) resumePumps(ctx context.Context, x *store.Sandbox) {
 	}
 }
 
-// Shutdown stops all pumps (twinboxd exit). Sessions keep running in their
+// Shutdown stops all pumps (cotd exit). Sessions keep running in their
 // sandboxes and are picked up again by Reconcile.
 func (s *Service) Shutdown() {
 	l := s.state()

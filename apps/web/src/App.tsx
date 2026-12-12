@@ -18,7 +18,7 @@ function Logo() {
         <rect x="6" y="9" width="9" height="14" rx="2" fill="#34d399" />
         <rect x="17" y="9" width="9" height="14" rx="2" fill="#38bdf8" />
       </svg>
-      <span className="text-[15px] font-semibold tracking-tight">Twinbox</span>
+      <span className="text-[15px] font-semibold tracking-tight">Cot</span>
     </div>
   );
 }
@@ -76,10 +76,10 @@ export function App() {
       <div className="flex h-full items-center justify-center p-6">
         <div className="max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-6">
           <Logo />
-          <h1 className="mt-2 text-base font-semibold">You are not signed in to this Twinbox</h1>
+          <h1 className="mt-2 text-base font-semibold">You are not signed in to this Cot</h1>
           <p className="mt-2 text-sm text-slate-400">{me.error.message}</p>
           <p className="mt-3 text-sm text-slate-400">
-            Twinbox recognizes you by your account on this machine. Open the UI from a browser running as your user, or
+            Cot recognizes you by your account on this machine. Open the UI from a browser running as your user, or
             tunnel it: <code className="rounded bg-slate-800 px-1">ssh -L 7780:127.0.0.1:7780 you@host</code>.
           </p>
           <DevSwitcher />

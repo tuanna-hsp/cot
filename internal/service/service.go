@@ -1,4 +1,4 @@
-// Package service implements twinboxd's use cases. Every exported method
+// Package service implements cotd's use cases. Every exported method
 // takes the acting user, checks authz.Can first, and records security-relevant
 // changes in the audit log. The API layer is a thin transport over it.
 package service
@@ -122,7 +122,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for _, x := range sbxs {
 		st, ok := seen[x.DriverRef]
 		if x.Managed {
-			// twinboxd stopped between creating a sandbox and its session.
+			// cotd stopped between creating a sandbox and its session.
 			if es, err := s.Store.ListSessions(ctx, x.ID); err == nil && len(es) == 0 {
 				s.discardSandbox(ctx, x)
 				continue
@@ -721,7 +721,7 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 	}
 	sn, err := s.Store.GetSnapshot(ctx, t.ID, req.Label)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot of %s: %w (take one with `twinbox snapshot create %s`)", t.Name, err, t.Name)
+		return nil, fmt.Errorf("snapshot of %s: %w (take one with `cot snapshot create %s`)", t.Name, err, t.Name)
 	}
 	if req.Name == "" {
 		req.Name = t.Name + "-" + ident.Random(2)

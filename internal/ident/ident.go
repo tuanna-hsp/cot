@@ -1,4 +1,4 @@
-// Package ident validates the identifiers Twinbox accepts from clients.
+// Package ident validates the identifiers Cot accepts from clients.
 //
 // Every user, template, snapshot label, sandbox and harness name ends up in an
 // Incus instance name, a filesystem path or both, so they are restricted to a

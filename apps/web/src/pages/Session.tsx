@@ -37,7 +37,7 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
         {work.isFetching ? (
           <p className="flex items-center gap-2 text-slate-400"><Spinner className="size-3.5" /> Checking for unsaved work…</p>
         ) : work.data && !work.data.known ? (
-          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-amber-200">Twinbox could not check for unsaved work. Anything not pushed will be lost.</p>
+          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-amber-200">Cot could not check for unsaved work. Anything not pushed will be lost.</p>
         ) : unsaved ? (
           <div className="rounded-md bg-amber-500/10 px-3 py-2 text-amber-200" data-testid="unsaved-work">
             <p className="font-medium">This work is not pushed anywhere and will be lost:</p>

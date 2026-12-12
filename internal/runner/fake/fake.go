@@ -129,7 +129,7 @@ func (r *Runner) stopAgent(ref string) {
 	}
 }
 
-// DialAgent serves an in-process twinbox-agent for the sandbox.
+// DialAgent serves an in-process cot-agent for the sandbox.
 func (r *Runner) DialAgent(ctx context.Context, ref string) (net.Conn, error) {
 	r.mu.Lock()
 	i, err := r.get(ref)

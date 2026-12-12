@@ -218,7 +218,7 @@ func TestCredentialsReachOnlyTheirOwner(t *testing.T) {
 	if got := e.fr.LastEnv["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-ant-oat01-alice" {
 		t.Fatalf("alice's token in her sandbox = %q", got)
 	}
-	if e.fr.LastEnv["GIT_AUTHOR_EMAIL"] != "alice@example.com" || e.fr.LastEnv["CODEX_HOME"] != "/opt/twinbox/auth/codex" {
+	if e.fr.LastEnv["GIT_AUTHOR_EMAIL"] != "alice@example.com" || e.fr.LastEnv["CODEX_HOME"] != "/opt/cot/auth/codex" {
 		t.Fatalf("env: %v", e.fr.LastEnv)
 	}
 	if _, err := e.svc.SandboxExec(ctx, e.bob, "s", ExecReq{Command: []string{"env"}}); err != nil {

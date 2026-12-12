@@ -2,5 +2,5 @@
 
 package auth
 
-// devBuild enables X-Twinbox-Dev-User for multi-user testing (FR-5.5).
+// devBuild enables X-Cot-Dev-User for multi-user testing (FR-5.5).
 const devBuild = true

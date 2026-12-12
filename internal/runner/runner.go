@@ -1,6 +1,6 @@
 // Package runner defines the seam between the control plane and compute.
 //
-// twinboxd never talks to Incus directly: every Template, Snapshot and
+// cotd never talks to Incus directly: every Template, Snapshot and
 // Sandbox operation goes through Runner. Milestone 1 ships one implementation,
 // the embedded local Incus driver (internal/driver/incus). Remote runners
 // (Milestone 5) implement the same interface over a tunnel.
@@ -31,7 +31,7 @@ type Runner interface {
 	// EnsureNetworkPolicy (re)creates the sandbox bridge, its ACL and the
 	// host input guard.
 	EnsureNetworkPolicy(ctx context.Context) error
-	// ListInstances reports every Twinbox-managed instance, to reconcile the
+	// ListInstances reports every Cot-managed instance, to reconcile the
 	// store with reality.
 	ListInstances(ctx context.Context) ([]InstanceState, error)
 
@@ -70,7 +70,7 @@ type Runner interface {
 	// Attach runs an interactive command on a PTY wired to stream.
 	Attach(ctx context.Context, ref string, req AttachReq, stream io.ReadWriter) (int, error)
 
-	// DialAgent connects to the twinbox-agent HTTP API of a running Sandbox.
+	// DialAgent connects to the cot-agent HTTP API of a running Sandbox.
 	DialAgent(ctx context.Context, ref string) (net.Conn, error)
 }
 

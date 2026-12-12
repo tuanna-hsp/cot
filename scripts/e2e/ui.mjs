@@ -2,7 +2,7 @@
 // UI identifies the browser by the uid owning its loopback connection.
 //   node ui.mjs <phase> <url> <shots dir>
 // Phases: "create" (start a session, approve, terminal), "resume" (after a
-// twinboxd restart: history is intact and a new turn works), "repos" (pick
+// cotd restart: history is intact and a new turn works), "repos" (pick
 // repositories, see the changes, commit, open a pull request) and "paused"
 // (after the idle timeout: a message resumes it; then delete it).
 import { createRequire } from "node:module";
@@ -83,9 +83,9 @@ try {
     const sessionURL = readFileSync(`${shots}/session-url`, "utf8");
     await page.goto(sessionURL);
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 2, null, { timeout: 20000 });
-    step("history survived the twinboxd restart");
+    step("history survived the cotd restart");
     const box = page.getByLabel("Message", { exact: true });
-    await box.fill("Third turn after restarting twinboxd");
+    await box.fill("Third turn after restarting cotd");
     await box.press("Enter");
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=agent-message]").length >= 3, null, { timeout: 30000 });
     step("new turn streamed after the restart");

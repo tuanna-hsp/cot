@@ -1,4 +1,4 @@
--- Session-first: a session owns a private sandbox that twinboxd creates,
+-- Session-first: a session owns a private sandbox that cotd creates,
 -- pauses, resumes and deletes with it. managed=1 marks those sandboxes.
 ALTER TABLE sandboxes ADD COLUMN managed INTEGER NOT NULL DEFAULT 0;
 

@@ -1,4 +1,4 @@
-// Command twinboxd is the Twinbox control plane with an embedded local Incus
+// Command cotd is the Cot control plane with an embedded local Incus
 // runner. In Milestone 1 it serves the API on a local Unix socket; callers are
 // identified by their kernel-verified uid. tsnet (remote access) comes next.
 package main
@@ -35,12 +35,12 @@ import (
 func main() {
 	var (
 		socket      = flag.String("socket", client.DefaultSocket, "API Unix socket")
-		dataDir     = flag.String("data-dir", "/var/lib/twinbox", "state directory (database, vault)")
+		dataDir     = flag.String("data-dir", "/var/lib/cot", "state directory (database, vault)")
 		pool        = flag.String("pool", "default", "Incus storage pool (btrfs or zfs)")
 		tplNet      = flag.String("template-network", "incusbr0", "bridge for Templates")
 		sbxBridge   = flag.String("sandbox-bridge", "twbxbr0", "dedicated bridge for Sandboxes (created)")
 		sbxCIDR     = flag.String("sandbox-cidr", "10.78.0.1/24", "gateway address of the sandbox bridge")
-		agentBin    = flag.String("agent-binary", "/usr/lib/twinbox/twinbox-agent", "static twinbox-agent binary installed into Templates")
+		agentBin    = flag.String("agent-binary", "/usr/lib/cot/cot-agent", "static cot-agent binary installed into Templates")
 		trust       = flag.String("trust-bundle", "", "PEM CA bundle installed into Templates (TLS-intercepting proxies)")
 		mirror      = flag.String("registry-mirror", "https://mirror.gcr.io", "Docker registry mirror configured in Templates (empty: none)")
 		imageServer = flag.String("image-server", "https://images.linuxcontainers.org", "simplestreams image server for Template base images")
@@ -68,7 +68,7 @@ func main() {
 		},
 		defaults: service.Defaults{Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}, MaxRunning: *maxRunning, IdleTimeout: *idle},
 	}); err != nil {
-		log.Error("twinboxd failed", "err", err)
+		log.Error("cotd failed", "err", err)
 		os.Exit(1)
 	}
 }
@@ -98,7 +98,7 @@ func run(log *slog.Logger, cfg config) error {
 	if err := os.MkdirAll(cfg.dataDir, 0o700); err != nil {
 		return err
 	}
-	st, err := store.Open(filepath.Join(cfg.dataDir, "twinbox.db"))
+	st, err := store.Open(filepath.Join(cfg.dataDir, "cot.db"))
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
@@ -124,7 +124,7 @@ func run(log *slog.Logger, cfg config) error {
 		Store: st, Runner: drv, RunnerID: "local", Harnesses: harness.Builtin(),
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log,
 		// Overridden only by the end-to-end tests.
-		GitHub: github.Client{BaseURL: os.Getenv("TWINBOX_GITHUB_API")},
+		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
 	if err := svc.RegisterRunner(ctx); err != nil {
 		return fmt.Errorf("register runner: %w", err)
@@ -234,7 +234,7 @@ func run(log *slog.Logger, cfg config) error {
 		}
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("twinboxd listening", "socket", cfg.socket)
+	log.Info("cotd listening", "socket", cfg.socket)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

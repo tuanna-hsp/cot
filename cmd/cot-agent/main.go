@@ -1,13 +1,13 @@
-// Command twinbox-agent runs inside every Template and Sandbox. It listens on
+// Command cot-agent runs inside every Template and Sandbox. It listens on
 // loopback only (127.0.0.1:7701) so the sandbox exposes no network service;
 // the runner reaches it through an Incus proxy device that publishes it as a
 // Unix socket on the host.
 //
 // It reports health and, in sandboxes, runs ACP harness sessions (package
 // agentd). Every call except /healthz needs the per-sandbox bearer token
-// from proto.AgentTokenPath, which twinboxd writes before the first boot.
+// from proto.AgentTokenPath, which cotd writes before the first boot.
 //
-// `twinbox-agent acp-echo` runs a scripted ACP agent for tests and demos.
+// `cot-agent acp-echo` runs a scripted ACP agent for tests and demos.
 package main
 
 import (
@@ -42,7 +42,7 @@ func readTrim(p string) string {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "acp-echo" {
 		delay := 40 * time.Millisecond
-		if d, err := time.ParseDuration(os.Getenv("TWINBOX_ECHO_DELAY")); err == nil {
+		if d, err := time.ParseDuration(os.Getenv("COT_ECHO_DELAY")); err == nil {
 			delay = d
 		}
 		if err := echo.Serve(os.Stdin, os.Stdout, delay); err != nil {
@@ -51,13 +51,13 @@ func main() {
 		return
 	}
 
-	addr := os.Getenv("TWINBOX_AGENT_ADDR")
+	addr := os.Getenv("COT_AGENT_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:7701"
 	}
-	dir := os.Getenv("TWINBOX_AGENT_STATE")
+	dir := os.Getenv("COT_AGENT_STATE")
 	if dir == "" {
-		dir = "/var/lib/twinbox-agent/sessions"
+		dir = "/var/lib/cot-agent/sessions"
 	}
 	mgr, err := agentd.NewManager(dir)
 	if err != nil {
@@ -95,7 +95,7 @@ func main() {
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
-	log.Printf("twinbox-agent %s listening on %s", version, addr)
+	log.Printf("cot-agent %s listening on %s", version, addr)
 	if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

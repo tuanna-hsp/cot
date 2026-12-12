@@ -1,4 +1,4 @@
-// Thin client for twinboxd's /api/v1. Identity comes from the connection
+// Thin client for cotd's /api/v1. Identity comes from the connection
 // (the browser's local uid); dev builds can impersonate users for testing.
 
 export type User = {
@@ -150,16 +150,16 @@ export class ApiError extends Error {
   }
 }
 
-const DEV_KEY = "twinbox.devUser";
+const DEV_KEY = "cot.devUser";
 export const devUser = {
   get: () => localStorage.getItem(DEV_KEY) ?? "",
   set: (u: string) => (u ? localStorage.setItem(DEV_KEY, u) : localStorage.removeItem(DEV_KEY)),
 };
 
 function headers(extra?: Record<string, string>): Record<string, string> {
-  const h: Record<string, string> = { "X-Twinbox-Request": "1", ...extra };
+  const h: Record<string, string> = { "X-Cot-Request": "1", ...extra };
   const d = devUser.get();
-  if (d) h["X-Twinbox-Dev-User"] = d;
+  if (d) h["X-Cot-Dev-User"] = d;
   return h;
 }
 

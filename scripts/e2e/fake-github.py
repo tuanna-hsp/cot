@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The few GitHub API calls Twinbox makes, for scripts/e2e/m2.sh.
+"""The few GitHub API calls Cot makes, for scripts/e2e/m2.sh.
 
 Usage: fake-github.py PORT TOKEN
 """

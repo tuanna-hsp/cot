@@ -1,7 +1,7 @@
 // Package acp implements the Agent Client Protocol transport: JSON-RPC 2.0
 // messages, one per line, over a harness's stdin/stdout. Both sides can send
 // requests and notifications; Conn is symmetric and used by the client
-// (twinbox-agent driving a harness) and by the built-in echo agent.
+// (cot-agent driving a harness) and by the built-in echo agent.
 package acp
 
 import (

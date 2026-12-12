@@ -1,5 +1,5 @@
-// Command twinbox is the Twinbox CLI. It talks to twinboxd over its Unix
-// socket; twinboxd identifies you by your Unix uid.
+// Command cot is the Cot CLI. It talks to cotd over its Unix
+// socket; cotd identifies you by your Unix uid.
 package main
 
 import (
@@ -25,9 +25,9 @@ import (
 	"github.com/sugetek/twinbox/internal/store"
 )
 
-const usage = `twinbox: drive isolated, replicated dev environments
+const usage = `cot: drive isolated, replicated dev environments
 
-Usage: twinbox [--socket PATH] [--json] <command> ...
+Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
   template  create <name> [--image debian/12] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
@@ -54,10 +54,10 @@ type cli struct {
 }
 
 func main() {
-	gfs := flag.NewFlagSet("twinbox", flag.ContinueOnError)
-	socket := gfs.String("socket", envOr("TWINBOX_SOCKET", client.DefaultSocket), "twinboxd socket")
+	gfs := flag.NewFlagSet("cot", flag.ContinueOnError)
+	socket := gfs.String("socket", envOr("COT_SOCKET", client.DefaultSocket), "cotd socket")
 	asJSON := gfs.Bool("json", false, "print JSON")
-	devUser := gfs.String("dev-user", os.Getenv("TWINBOX_DEV_USER"), "act as this user (dev builds of twinboxd only)")
+	devUser := gfs.String("dev-user", os.Getenv("COT_DEV_USER"), "act as this user (dev builds of cotd only)")
 	gfs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if err := gfs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -213,7 +213,7 @@ func (a *cli) run(args []string) (int, error) {
 		fmt.Fprint(a.out, usage)
 		return 0, nil
 	}
-	return 2, fmt.Errorf("unknown command %q (see twinbox help)", group)
+	return 2, fmt.Errorf("unknown command %q (see cot help)", group)
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@ func (a *cli) template(sub string, args []string) error {
 	}
 	switch sub {
 	case "create":
-		if err := need(pos, 1, "twinbox template create <name> [--image debian/12]"); err != nil {
+		if err := need(pos, 1, "cot template create <name> [--image debian/12]"); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "creating template %s from %s (first use downloads the image)...\n", pos[0], *image)
@@ -258,7 +258,7 @@ func (a *cli) template(sub string, args []string) error {
 		}
 		return printTemplates(a, ts)
 	case "show":
-		if err := need(pos, 1, "twinbox template show <name>"); err != nil {
+		if err := need(pos, 1, "cot template show <name>"); err != nil {
 			return err
 		}
 		if err := a.do("GET", base+"/"+pos[0], nil, &t); err != nil {
@@ -266,23 +266,23 @@ func (a *cli) template(sub string, args []string) error {
 		}
 		return a.print(t, nil)
 	case "lock", "start", "stop":
-		if err := need(pos, 1, "twinbox template "+sub+" <name>"); err != nil {
+		if err := need(pos, 1, "cot template "+sub+" <name>"); err != nil {
 			return err
 		}
 		return one(a.do("POST", base+"/"+pos[0]+"/"+sub, nil, &t))
 	case "unlock":
-		if err := need(pos, 1, "twinbox template unlock <name> [--force]"); err != nil {
+		if err := need(pos, 1, "cot template unlock <name> [--force]"); err != nil {
 			return err
 		}
 		return one(a.do("POST", base+"/"+pos[0]+"/unlock?force="+strconv.FormatBool(*force), nil, &t))
 	case "rm", "delete":
-		if err := need(pos, 1, "twinbox template rm <name>"); err != nil {
+		if err := need(pos, 1, "cot template rm <name>"); err != nil {
 			return err
 		}
 		return a.do("DELETE", base+"/"+pos[0], nil, nil)
 	case "maintainer", "maintainers":
 		if len(pos) != 3 || (pos[0] != "add" && pos[0] != "rm") {
-			return errors.New("usage: twinbox template maintainer add|rm <template> <user>")
+			return errors.New("usage: cot template maintainer add|rm <template> <user>")
 		}
 		m := "PUT"
 		if pos[0] == "rm" {
@@ -290,10 +290,10 @@ func (a *cli) template(sub string, args []string) error {
 		}
 		return one(a.do(m, base+"/"+pos[1]+"/maintainers/"+pos[2], nil, &t))
 	case "shell":
-		if err := need(pos, 1, "twinbox template shell <name> [--user dev]"); err != nil {
+		if err := need(pos, 1, "cot template shell <name> [--user dev]"); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "editing template %s (you hold its edit lock; `twinbox snapshot create %s` releases it)\n", pos[0], pos[0])
+		fmt.Fprintf(os.Stderr, "editing template %s (you hold its edit lock; `cot snapshot create %s` releases it)\n", pos[0], pos[0])
 		_, err := a.shell(base+"/"+pos[0]+"/shell", *user != "dev", rest)
 		return err
 	}
@@ -313,7 +313,7 @@ func (a *cli) snapshot(sub string, args []string) error {
 	}
 	switch sub {
 	case "create", "take":
-		if err := need(pos, 1, "twinbox snapshot create <template> [--label L]"); err != nil {
+		if err := need(pos, 1, "cot snapshot create <template> [--label L]"); err != nil {
 			return err
 		}
 		var sn store.Snapshot
@@ -340,7 +340,7 @@ func (a *cli) snapshot(sub string, args []string) error {
 		})
 	case "rm", "delete":
 		if len(pos) != 1 || !strings.Contains(pos[0], "@") {
-			return errors.New("usage: twinbox snapshot rm <template>@<label>")
+			return errors.New("usage: cot snapshot rm <template>@<label>")
 		}
 		tpl, l, _ := strings.Cut(pos[0], "@")
 		return a.do("DELETE", "/api/v1/snapshots/"+tpl+"/"+l, nil, nil)
@@ -378,7 +378,7 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 	}
 	switch sub {
 	case "clone", "new", "create":
-		if err := need(pos, 1, "twinbox sandbox clone <template>[@label] [--name N]"); err != nil {
+		if err := need(pos, 1, "cot sandbox clone <template>[@label] [--name N]"); err != nil {
 			return 2, err
 		}
 		tpl, label, _ := strings.Cut(pos[0], "@")
@@ -391,7 +391,7 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 		}
 		return 0, printSandboxes(a, xs)
 	case "show":
-		if err := need(pos, 1, "twinbox sandbox show <name>"); err != nil {
+		if err := need(pos, 1, "cot sandbox show <name>"); err != nil {
 			return 2, err
 		}
 		if err := a.do("GET", base+"/"+pos[0], nil, &x); err != nil {
@@ -399,18 +399,18 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 		}
 		return 0, a.print(x, nil)
 	case "start", "stop":
-		if err := need(pos, 1, "twinbox sandbox "+sub+" <name>"); err != nil {
+		if err := need(pos, 1, "cot sandbox "+sub+" <name>"); err != nil {
 			return 2, err
 		}
 		return one(a.do("POST", base+"/"+pos[0]+"/"+sub, nil, &x))
 	case "rm", "delete", "destroy":
-		if err := need(pos, 1, "twinbox sandbox rm <name>"); err != nil {
+		if err := need(pos, 1, "cot sandbox rm <name>"); err != nil {
 			return 2, err
 		}
 		return 0, a.do("DELETE", base+"/"+pos[0], nil, nil)
 	case "exec":
 		if len(pos) != 1 || len(rest) == 0 {
-			return 2, errors.New("usage: twinbox sandbox exec <name> [--root] -- <cmd...>")
+			return 2, errors.New("usage: cot sandbox exec <name> [--root] -- <cmd...>")
 		}
 		var res runner.ExecResult
 		if err := a.do("POST", base+"/"+pos[0]+"/exec", service.ExecReq{Command: rest, Root: *root}, &res); err != nil {
@@ -423,7 +423,7 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 		fmt.Fprint(os.Stderr, res.Stderr)
 		return res.Exit, nil
 	case "shell":
-		if err := need(pos, 1, "twinbox sandbox shell <name> [--root]"); err != nil {
+		if err := need(pos, 1, "cot sandbox shell <name> [--root]"); err != nil {
 			return 2, err
 		}
 		return a.shell(base+"/"+pos[0]+"/shell", *root, rest)
@@ -455,7 +455,7 @@ func (a *cli) auth(sub string, args []string) error {
 			}
 		})
 	case "set-token":
-		if err := need(pos, 1, "twinbox auth set-token <harness> [--label L] < token"); err != nil {
+		if err := need(pos, 1, "cot auth set-token <harness> [--label L] < token"); err != nil {
 			return err
 		}
 		var tok []byte
@@ -475,7 +475,7 @@ func (a *cli) auth(sub string, args []string) error {
 		}
 		return a.print(c, func(w *tabwriter.Writer) { fmt.Fprintf(w, "%s credentials saved to your vault\n", c.HarnessID) })
 	case "rm", "logout":
-		if err := need(pos, 1, "twinbox auth rm <harness>"); err != nil {
+		if err := need(pos, 1, "cot auth rm <harness>"); err != nil {
 			return err
 		}
 		return a.do("DELETE", "/api/v1/auth/"+pos[0], nil, nil)
@@ -509,7 +509,7 @@ func (a *cli) user(sub string, args []string) error {
 	}
 	switch sub {
 	case "add":
-		if err := need(pos, 1, "twinbox user add <id> [--unix-uid N] [--role member]"); err != nil {
+		if err := need(pos, 1, "cot user add <id> [--unix-uid N] [--role member]"); err != nil {
 			return err
 		}
 		req := service.AddUserReq{ID: pos[0], Role: *role, TailscaleLogin: *login, GitName: *gitName, GitEmail: *gitEmail, MaxRunning: *maxRun}
@@ -528,7 +528,7 @@ func (a *cli) user(sub string, args []string) error {
 		}
 		return printUsers(us)
 	case "set-role":
-		if err := need(pos, 2, "twinbox user set-role <id> admin|member"); err != nil {
+		if err := need(pos, 2, "cot user set-role <id> admin|member"); err != nil {
 			return err
 		}
 		var u store.User
@@ -537,7 +537,7 @@ func (a *cli) user(sub string, args []string) error {
 		}
 		return printUsers([]store.User{u})
 	case "rm", "remove", "offboard":
-		if err := need(pos, 1, "twinbox user rm <id>"); err != nil {
+		if err := need(pos, 1, "cot user rm <id>"); err != nil {
 			return err
 		}
 		var res service.OffboardResult

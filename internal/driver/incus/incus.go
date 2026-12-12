@@ -45,15 +45,15 @@ import (
 
 const (
 	// ACLName is the network ACL applied to the sandbox bridge.
-	ACLName = "twinbox-sandbox"
+	ACLName = "cot-sandbox"
 	// NFTable is the host nftables table holding the input guard.
-	NFTable = "twinbox"
+	NFTable = "cot"
 	// AgentPort is the agent's loopback port inside every instance.
 	AgentPort = 7701
 
-	cfgKind     = "user.twinbox.kind"
-	cfgOwner    = "user.twinbox.owner"
-	cfgSnapshot = "user.twinbox.snapshot"
+	cfgKind     = "user.cot.kind"
+	cfgOwner    = "user.cot.owner"
+	cfgSnapshot = "user.cot.snapshot"
 
 	authDevicePrefix = "auth-"
 )
@@ -70,8 +70,8 @@ type Config struct {
 	SandboxBridge   string  // dedicated sandbox bridge, e.g. "twbxbr0"
 	SandboxCIDR     string  // gateway address/prefix of SandboxBridge, e.g. "10.78.0.1/24"
 	AgentSockDir    string  // host directory for agent sockets
-	VaultRoot       string  // e.g. /var/lib/twinbox/auth
-	AgentBinary     string  // host path of the static twinbox-agent binary
+	VaultRoot       string  // e.g. /var/lib/cot/auth
+	AgentBinary     string  // host path of the static cot-agent binary
 	TrustBundle     string  // optional PEM bundle installed in Templates
 	RegistryMirror  string  // optional Docker registry mirror URL
 	ImageServer     string  // simplestreams server for base images
@@ -100,10 +100,10 @@ func (c *Config) defaults() {
 		c.SandboxCIDR = "10.78.0.1/24"
 	}
 	if c.AgentSockDir == "" {
-		c.AgentSockDir = "/run/twinbox/agents"
+		c.AgentSockDir = "/run/cot/agents"
 	}
 	if c.VaultRoot == "" {
-		c.VaultRoot = "/var/lib/twinbox/auth"
+		c.VaultRoot = "/var/lib/cot/auth"
 	}
 	if c.ImageServer == "" {
 		c.ImageServer = "https://images.linuxcontainers.org"
@@ -226,7 +226,7 @@ func (d *Driver) probeIdmappedMounts() (bool, string) {
 		return false, err.Error()
 	}
 	defer os.RemoveAll(src)
-	dst, err := os.MkdirTemp("", "twinbox-idmap-probe-")
+	dst, err := os.MkdirTemp("", "cot-idmap-probe-")
 	if err != nil {
 		return false, err.Error()
 	}
@@ -290,7 +290,7 @@ func (d *Driver) denyList() []string {
 // input guard. Call it at startup and whenever host addresses change.
 func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
 	put := api.NetworkACLPut{
-		Description: "Twinbox sandbox isolation: no host, no tailnet",
+		Description: "Cot sandbox isolation: no host, no tailnet",
 		Egress: []api.NetworkACLRule{{
 			Action:      "reject",
 			Destination: strings.Join(d.denyList(), ","),
@@ -318,13 +318,13 @@ func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
 		"security.acls.default.ingress.action": "allow",
 	}
 	if _, netag, err := d.c.GetNetwork(d.cfg.SandboxBridge); err == nil {
-		err = d.c.UpdateNetwork(d.cfg.SandboxBridge, api.NetworkPut{Config: netCfg, Description: "Twinbox sandboxes"}, netag)
+		err = d.c.UpdateNetwork(d.cfg.SandboxBridge, api.NetworkPut{Config: netCfg, Description: "Cot sandboxes"}, netag)
 		if err != nil {
 			return fmt.Errorf("sandbox bridge: %w", err)
 		}
 	} else if err := d.c.CreateNetwork(api.NetworksPost{
 		Name: d.cfg.SandboxBridge, Type: "bridge",
-		NetworkPut: api.NetworkPut{Config: netCfg, Description: "Twinbox sandboxes"},
+		NetworkPut: api.NetworkPut{Config: netCfg, Description: "Cot sandboxes"},
 	}); err != nil {
 		return fmt.Errorf("sandbox bridge: %w", err)
 	}
@@ -358,7 +358,7 @@ table inet %[1]s {
 // ---------------------------------------------------------------------------
 // Instances
 
-// ListInstances reports all Twinbox instances.
+// ListInstances reports all Cot instances.
 func (d *Driver) ListInstances(ctx context.Context) ([]runner.InstanceState, error) {
 	insts, err := d.c.GetInstances(api.InstanceTypeAny)
 	if err != nil {
@@ -447,11 +447,11 @@ func (d *Driver) Delete(ctx context.Context, ref string) error {
 // Templates
 
 const agentUnit = `[Unit]
-Description=Twinbox in-sandbox agent
+Description=Cot in-sandbox agent
 After=local-fs.target
 
 [Service]
-ExecStart=/usr/local/bin/twinbox-agent
+ExecStart=/usr/local/bin/cot-agent
 Restart=always
 RestartSec=1
 
@@ -463,15 +463,15 @@ WantedBy=multi-user.target
 // /etc/machine-id (systemd mints a new one) and drops the marker before a
 // clone's first boot.
 const firstbootUnit = `[Unit]
-Description=Twinbox clone generalization
-ConditionPathExists=/etc/twinbox/firstboot
+Description=Cot clone generalization
+ConditionPathExists=/etc/cot/firstboot
 DefaultDependencies=no
 After=local-fs.target
-Before=ssh.service docker.service containerd.service twinbox-agent.service
+Before=ssh.service docker.service containerd.service cot-agent.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c "rm -f /etc/ssh/ssh_host_*key*; if command -v ssh-keygen >/dev/null; then ssh-keygen -A; fi; rm -f /var/lib/docker/engine-id /etc/twinbox/firstboot"
+ExecStart=/bin/sh -c "rm -f /etc/ssh/ssh_host_*key*; if command -v ssh-keygen >/dev/null; then ssh-keygen -A; fi; rm -f /var/lib/docker/engine-id /etc/cot/firstboot"
 
 [Install]
 WantedBy=multi-user.target
@@ -479,19 +479,19 @@ WantedBy=multi-user.target
 
 const bootstrapScript = `set -e
 id dev >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash dev
-if [ -s /usr/local/share/ca-certificates/twinbox-trust.crt ] && command -v update-ca-certificates >/dev/null; then
+if [ -s /usr/local/share/ca-certificates/cot-trust.crt ] && command -v update-ca-certificates >/dev/null; then
   # --fresh rebuilds the whole bundle; a plain run can leave it stale on
   # first boot.
   update-ca-certificates --fresh >/dev/null
-  first=$(sed -n '2p' /usr/local/share/ca-certificates/twinbox-trust.crt)
+  first=$(sed -n '2p' /usr/local/share/ca-certificates/cot-trust.crt)
   grep -qF "$first" /etc/ssl/certs/ca-certificates.crt || { echo "trust bundle not installed" >&2; exit 1; }
 fi
 systemctl daemon-reload
-systemctl start twinbox-agent || true
+systemctl start cot-agent || true
 `
 
 // CreateTemplate launches a Template from a base image and installs the
-// Twinbox defaults: agent, first-boot generalization, trust bundle, registry
+// Cot defaults: agent, first-boot generalization, trust bundle, registry
 // mirror, git credential helper and the "dev" user (uid 1000).
 func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateReq) error {
 	if req.VM {
@@ -534,9 +534,7 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 		content []byte
 		mode    int
 	}{
-		{"/usr/local/bin/twinbox-agent", agent, 0o755},
-		{"/etc/systemd/system/twinbox-agent.service", []byte(agentUnit), 0o644},
-		{"/etc/systemd/system/twinbox-firstboot.service", []byte(firstbootUnit), 0o644},
+		{"/usr/local/bin/cot-agent", agent, 0o755},
 		{"/etc/gitconfig", []byte("[credential \"https://github.com\"]\n\thelper = !gh auth git-credential\n"), 0o644},
 	}
 	if d.cfg.TrustBundle != "" {
@@ -548,7 +546,7 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 			path    string
 			content []byte
 			mode    int
-		}{"/usr/local/share/ca-certificates/twinbox-trust.crt", pem, 0o644})
+		}{"/usr/local/share/ca-certificates/cot-trust.crt", pem, 0o644})
 	}
 	if d.cfg.RegistryMirror != "" {
 		js, _ := json.Marshal(map[string][]string{"registry-mirrors": {d.cfg.RegistryMirror}})
@@ -563,12 +561,8 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 			return fmt.Errorf("install %s: %w", f.path, err)
 		}
 	}
-	for _, unit := range []string{"twinbox-agent.service", "twinbox-firstboot.service"} {
-		if err := d.c.CreateInstanceFile(req.Ref, "/etc/systemd/system/multi-user.target.wants/"+unit, incus.InstanceFileArgs{
-			Type: "symlink", Content: strings.NewReader("/etc/systemd/system/" + unit), WriteMode: "overwrite",
-		}); err != nil {
-			return fmt.Errorf("enable %s: %w", unit, err)
-		}
+	if err := d.installUnits(req.Ref); err != nil {
+		return err
 	}
 	if err := d.state(req.Ref, "start"); err != nil {
 		return fmt.Errorf("start template: %w", err)
@@ -584,6 +578,21 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 	}
 	if res.Exit != 0 {
 		return fmt.Errorf("bootstrap template exited %d: %s", res.Exit, strings.TrimSpace(res.Stderr))
+	}
+	return nil
+}
+
+// installUnits writes and enables the agent's services.
+func (d *Driver) installUnits(ref string) error {
+	for unit, content := range map[string]string{"cot-agent.service": agentUnit, "cot-firstboot.service": firstbootUnit} {
+		if err := d.pushFile(ref, "/etc/systemd/system/"+unit, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("install %s: %w", unit, err)
+		}
+		if err := d.c.CreateInstanceFile(ref, "/etc/systemd/system/multi-user.target.wants/"+unit, incus.InstanceFileArgs{
+			Type: "symlink", Content: strings.NewReader("/etc/systemd/system/" + unit), WriteMode: "overwrite",
+		}); err != nil {
+			return fmt.Errorf("enable %s: %w", unit, err)
+		}
 	}
 	return nil
 }
@@ -770,9 +779,6 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 	if req.Limits.Memory != "" {
 		config["limits.memory"] = req.Limits.Memory
 	}
-	if err := os.MkdirAll(d.cfg.AgentSockDir, 0o700); err != nil {
-		return runner.CloneResult{}, err
-	}
 	op, err := d.c.CreateInstance(api.InstancesPost{
 		Name:   req.Ref,
 		Type:   api.InstanceTypeContainer,
@@ -792,7 +798,7 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 	if err := d.pushFile(req.Ref, "/etc/machine-id", nil, 0o444); err != nil {
 		return runner.CloneResult{}, fmt.Errorf("generalize machine-id: %w", err)
 	}
-	if err := d.pushFile(req.Ref, "/etc/twinbox/firstboot", []byte("1\n"), 0o644); err != nil {
+	if err := d.pushFile(req.Ref, "/etc/cot/firstboot", []byte("1\n"), 0o644); err != nil {
 		return runner.CloneResult{}, fmt.Errorf("generalize marker: %w", err)
 	}
 	if req.AgentToken != "" {
@@ -807,7 +813,7 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 }
 
 // cfgAgent records the hash of the agent binary installed in a Sandbox.
-const cfgAgent = "user.twinbox.agent-sha256"
+const cfgAgent = "user.cot.agent-sha256"
 
 // updateAgent installs the current agent binary in a stopped Sandbox whose
 // snapshot or last start had another one.
@@ -824,7 +830,7 @@ func (d *Driver) updateAgent(ref string) error {
 	if inst.Config[cfgAgent] == sum {
 		return nil
 	}
-	if err := d.pushFile(ref, "/usr/local/bin/twinbox-agent", bin, 0o755); err != nil {
+	if err := d.pushFile(ref, "/usr/local/bin/cot-agent", bin, 0o755); err != nil {
 		return fmt.Errorf("install agent: %w", err)
 	}
 	put := inst.Writable()
@@ -838,6 +844,10 @@ func (d *Driver) updateAgent(ref string) error {
 
 // StartSandbox starts a Sandbox, waits for its agent and copies credentials in.
 func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
+	// Incus binds the agent's socket here; /run is empty after a reboot.
+	if err := os.MkdirAll(d.cfg.AgentSockDir, 0o700); err != nil {
+		return err
+	}
 	if st, err := d.status(ref); err != nil {
 		return err
 	} else if st == "stopped" {
@@ -876,7 +886,7 @@ func (d *Driver) copyIn(ref, owner string, creds []harness.Harness) error {
 			return err
 		}
 		dir := h.MountPath()
-		for _, p := range []string{"/opt/twinbox", harness.AuthMountRoot, dir} {
+		for _, p := range []string{"/opt/cot", harness.AuthMountRoot, dir} {
 			_ = d.c.CreateInstanceFile(ref, p, incus.InstanceFileArgs{Type: "directory", Mode: 0o700, UID: vault.SandboxUID, GID: vault.SandboxUID})
 		}
 		entries, err := os.ReadDir(src)

@@ -1,6 +1,6 @@
 -- Milestone 2: agent sessions.
 
--- Per-sandbox bearer token for twinbox-agent. Never placed in instance
+-- Per-sandbox bearer token for cot-agent. Never placed in instance
 -- config (readable by the guest through /dev/incus).
 ALTER TABLE sandboxes ADD COLUMN agent_token TEXT NOT NULL DEFAULT '';
 

@@ -1,9 +1,9 @@
 // Package auth resolves the identity of API callers.
 //
-// Milestone 1 authenticates local callers on twinboxd's Unix socket by the
+// Milestone 1 authenticates local callers on cotd's Unix socket by the
 // peer's kernel-verified uid (SO_PEERCRED), mapped to users.unix_uid. Remote
 // callers over tsnet (WhoIs → users.tailscale_login) are added next; identity
-// headers are never trusted, except X-Twinbox-Dev-User in binaries built with
+// headers are never trusted, except X-Cot-Dev-User in binaries built with
 // the "dev" tag.
 package auth
 
@@ -62,7 +62,7 @@ func PeerFrom(ctx context.Context) Peer {
 var ErrUnauthenticated = errors.New("unauthenticated")
 
 // DevUserHeader selects a user in dev builds only.
-const DevUserHeader = "X-Twinbox-Dev-User"
+const DevUserHeader = "X-Cot-Dev-User"
 
 // DevUserQuery is the query-parameter form of DevUserHeader (dev builds).
 const DevUserQuery = "dev_user"
@@ -94,7 +94,7 @@ func Resolve(r *http.Request, s *store.Store) (*store.User, error) {
 	}
 	u, err := s.UserByUnixUID(ctx, p.UID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("%w: unix uid %d is not mapped to an active twinbox user (ask an admin: twinbox user add <id> --unix-uid %d)", ErrUnauthenticated, p.UID, p.UID)
+		return nil, fmt.Errorf("%w: unix uid %d is not mapped to an active cot user (ask an admin: cot user add <id> --unix-uid %d)", ErrUnauthenticated, p.UID, p.UID)
 	}
 	return u, err
 }

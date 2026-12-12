@@ -1,6 +1,6 @@
-// Package agentd is the session runtime of twinbox-agent: it runs ACP
+// Package agentd is the session runtime of cot-agent: it runs ACP
 // harnesses inside the sandbox, normalizes their output into proto.Events and
-// keeps durable events in an on-disk outbox until twinboxd acknowledges them.
+// keeps durable events in an on-disk outbox until cotd acknowledges them.
 package agentd
 
 import (
@@ -375,7 +375,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
 			"terminal": false,
 		},
-		"clientInfo": map[string]string{"name": "twinbox", "version": "1"},
+		"clientInfo": map[string]string{"name": "cot", "version": "1"},
 	}, &init)
 	if err != nil {
 		fail("initialize", err)
@@ -669,7 +669,7 @@ func (s *Session) handle(ctx context.Context, method string, params json.RawMess
 	case "session/request_permission":
 		return s.onPermission(ctx, params)
 	}
-	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not supported by twinbox: " + method}
+	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not supported by cot: " + method}
 }
 
 type contentBlock struct {

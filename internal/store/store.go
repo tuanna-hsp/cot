@@ -1,4 +1,4 @@
-// Package store persists twinboxd state in SQLite (WAL mode).
+// Package store persists cotd state in SQLite (WAL mode).
 package store
 
 import (

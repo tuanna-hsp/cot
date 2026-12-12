@@ -32,7 +32,7 @@ type Manager struct {
 }
 
 // NewManager loads outboxes left by a previous agent process. Their harnesses
-// are gone, so they are marked ended; twinboxd drains them and may start a new
+// are gone, so they are marked ended; cotd drains them and may start a new
 // session that resumes the provider session.
 func NewManager(dir string) (*Manager, error) {
 	m := &Manager{Dir: dir, sessions: map[string]*Session{}}

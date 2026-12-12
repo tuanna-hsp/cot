@@ -2,8 +2,8 @@
 # Install the Claude Code and Codex ACP adapters (and Node 22) for all users of
 # a Debian/Ubuntu template. Run it as root inside the template, then snapshot:
 #
-#   twinbox template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"
-#   twinbox snapshot create myapp --notes "agent adapters"
+#   cot template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"
+#   cot snapshot create myapp --notes "agent adapters"
 #
 # It installs software only. Never log in to anything in a template.
 set -euo pipefail

@@ -1,4 +1,4 @@
-// Package github is the small part of the GitHub REST API Twinbox needs:
+// Package github is the small part of the GitHub REST API Cot needs:
 // listing a user's repositories and opening pull requests with their token.
 package github
 
@@ -59,7 +59,7 @@ func (c *Client) do(ctx context.Context, token, method, path string, body, out a
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "twinbox")
+	req.Header.Set("User-Agent", "cot")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

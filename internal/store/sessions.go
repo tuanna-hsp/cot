@@ -42,7 +42,7 @@ type Session struct {
 	Changes json.RawMessage `json:"changes,omitempty"`
 	// PendingPrompt is the first message while it has not been sent.
 	PendingPrompt string `json:"pending_prompt,omitempty"`
-	// Branch is the name for branches Twinbox creates for this session.
+	// Branch is the name for branches Cot creates for this session.
 	Branch    string `json:"-"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`

@@ -1,4 +1,4 @@
-// Package web serves the browser UI and the API on twinboxd's loopback TCP
+// Package web serves the browser UI and the API on cotd's loopback TCP
 // listener.
 //
 // Identity comes from the kernel (auth.TCPConnContext): only local users, or
@@ -6,7 +6,7 @@
 // stop other web sites from using a user's browser against it:
 //
 //   - Host must be a configured name (defeats DNS rebinding);
-//   - state-changing API calls need the X-Twinbox-Request header, which a
+//   - state-changing API calls need the X-Cot-Request header, which a
 //     cross-site page cannot send without a CORS preflight we never allow;
 //   - when a browser sends Origin it must match the Host (covers WebSocket
 //     and event streams, which carry no custom header).
@@ -27,7 +27,7 @@ import (
 var dist embed.FS
 
 // RequestHeader must be present on state-changing API calls from browsers.
-const RequestHeader = "X-Twinbox-Request"
+const RequestHeader = "X-Cot-Request"
 
 // Config configures the web handler.
 type Config struct {
@@ -52,7 +52,7 @@ func Handler(cfg Config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
 		if !allowed[host] {
-			http.Error(w, "unknown host "+r.Host+" (add it with twinboxd --web-host)", http.StatusMisdirectedRequest)
+			http.Error(w, "unknown host "+r.Host+" (add it with cotd --web-host)", http.StatusMisdirectedRequest)
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host && o != "https://"+r.Host {
@@ -108,7 +108,7 @@ func staticHandler() http.Handler {
 		}
 		if !built {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(`<!doctype html><title>Twinbox</title><p>The web UI is not built into this binary. Run <code>make web build</code>.</p>`))
+			_, _ = w.Write([]byte(`<!doctype html><title>Cot</title><p>The web UI is not built into this binary. Run <code>make web build</code>.</p>`))
 			return
 		}
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")

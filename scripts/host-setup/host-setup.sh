@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Prepares an Ubuntu 24.04 / Debian 12 host (or Lima VM) for Twinbox:
+# Prepares an Ubuntu 24.04 / Debian 12 host (or Lima VM) for Cot:
 #   - Incus LTS 6.0.x from the Zabbly repository (Ubuntu's own 6.0.0 package
 #     fails idmapped-mount detection on recent kernels - see poc/FINDINGS.md)
 #   - btrfs loop-backed storage pool, Template bridge (incusbr0)
 #   - starts incusd via systemd when available, otherwise in the background
-# twinboxd creates the sandbox bridge (twbxbr0), its ACL and the nftables guard
+# cotd creates the sandbox bridge (twbxbr0), its ACL and the nftables guard
 # at startup. Afterwards: `make install` and
-#   systemctl enable --now twinboxd   (edit --bootstrap-admin in the unit first)
+#   systemctl enable --now cotd   (edit --bootstrap-admin in the unit first)
 #
 # Usage: sudo scripts/host-setup/host-setup.sh [pool-size, default 30GiB]
 set -euo pipefail
@@ -71,4 +71,4 @@ EOF
 fi
 
 incus version
-echo "host ready: now run make install and start twinboxd"
+echo "host ready: now run make install and start cotd"

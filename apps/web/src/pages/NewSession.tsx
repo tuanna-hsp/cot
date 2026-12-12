@@ -7,8 +7,8 @@ import { RepoPicker } from "../components/RepoPicker";
 import { Button, Empty, ErrorText, inputCls, Spinner } from "../components/ui";
 
 const remember = {
-  get: (k: string) => localStorage.getItem(`twinbox.${k}`) ?? "",
-  set: (k: string, v: string) => localStorage.setItem(`twinbox.${k}`, v),
+  get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
+  set: (k: string, v: string) => localStorage.setItem(`cot.${k}`, v),
 };
 
 function rememberedRepos(env: string): RepoPick[] {
@@ -20,7 +20,7 @@ function rememberedRepos(env: string): RepoPick[] {
   }
 }
 
-// The home page: say what you want done; Twinbox prepares a private copy of
+// The home page: say what you want done; Cot prepares a private copy of
 // the environment for it.
 export function NewSessionPage() {
   const qc = useQueryClient();

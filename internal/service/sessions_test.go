@@ -16,7 +16,7 @@ import (
 
 // The test binary doubles as the echo harness for the fake runner's agent.
 func TestMain(m *testing.M) {
-	if os.Getenv("TWINBOX_TEST_ECHO") == "1" {
+	if os.Getenv("COT_TEST_ECHO") == "1" {
 		_ = echo.Serve(os.Stdin, os.Stdout, time.Millisecond)
 		os.Exit(0)
 	}
@@ -29,7 +29,7 @@ func (e *env) echoHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.fr.HarnessCommand = []string{exe}
-	e.fr.HarnessEnv = map[string]string{"TWINBOX_TEST_ECHO": "1"}
+	e.fr.HarnessEnv = map[string]string{"COT_TEST_ECHO": "1"}
 }
 
 // waitEvent follows a session's stream until an event of kind arrives.

@@ -17,7 +17,7 @@ import (
 
 // The test binary doubles as the echo harness.
 func TestMain(m *testing.M) {
-	if os.Getenv("TWINBOX_TEST_ECHO") == "1" {
+	if os.Getenv("COT_TEST_ECHO") == "1" {
 		if err := echo.Serve(os.Stdin, os.Stdout, time.Millisecond); err != nil {
 			os.Exit(1)
 		}
@@ -123,7 +123,7 @@ func TestEchoSession(t *testing.T) {
 	exe, _ := os.Executable()
 	c.do("POST", "/v1/sessions", proto.StartSessionReq{
 		ID: "s1", Harness: "echo", Command: []string{exe}, Cwd: cwd, UID: uint32(os.Getuid()),
-		Env: map[string]string{"TWINBOX_TEST_ECHO": "1"},
+		Env: map[string]string{"COT_TEST_ECHO": "1"},
 	}, 201)
 	evs := stream(t, ts.URL, "s1", 0, func(e proto.Event) bool { return e.Kind == proto.KindSessionStarted })
 	var started proto.SessionStartedPayload

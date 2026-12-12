@@ -1,4 +1,4 @@
-// Package harness is the registry of agent CLIs Twinbox knows about and of
+// Package harness is the registry of agent CLIs Cot knows about and of
 // their Credential Adapters: how a user's credentials reach a Sandbox.
 //
 // Defaults follow poc/FINDINGS.md §3.4: Claude Code and gh use long-lived
@@ -30,7 +30,7 @@ const (
 
 // AuthMountRoot is the neutral in-sandbox mount point for credentials. It must
 // not be under /run or /tmp: systemd mounts a tmpfs there at boot.
-const AuthMountRoot = "/opt/twinbox/auth"
+const AuthMountRoot = "/opt/cot/auth"
 
 // TokenFile is the vault file holding an env_token credential.
 const TokenFile = "token"
@@ -92,17 +92,17 @@ var builtin = []Harness{
 	{
 		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,
 		TokenEnv:  "OPENAI_API_KEY",
-		LoginHint: "paste an API key into `twinbox auth set-token openai`",
+		LoginHint: "paste an API key into `cot auth set-token openai`",
 	},
 	{
 		ID: "gh", DisplayName: "GitHub CLI / git over HTTPS", Strategy: EnvToken,
 		TokenEnv:  "GH_TOKEN",
-		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Twinbox uses it to list and clone repositories, push, and open pull requests.",
+		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Cot uses it to list and clone repositories, push, and open pull requests.",
 		StatusCmd: []string{"gh", "auth", "status"},
 	},
 	{
 		ID: "echo", DisplayName: "Echo (test agent, no AI)", Strategy: None,
-		ACPCommand: []string{"/usr/local/bin/twinbox-agent", "acp-echo"},
+		ACPCommand: []string{"/usr/local/bin/cot-agent", "acp-echo"},
 		LoginHint:  "built in: needs no credentials",
 	},
 }

@@ -163,7 +163,7 @@ func TestPickedReposToPullRequest(t *testing.T) {
 	s := g.start(StartSessionReq{Title: "Fix the Login!", Repos: []RepoPick{
 		{Repo: "acme/app", Branch: "dev"}, {Repo: "https://github.com/acme/web"}, {Repo: "other/app"}}})
 	s = waitStatus(t, g.env, s.ID, store.SessionIdle)
-	if s.Cwd != "/home/dev/app" || !strings.HasPrefix(s.Branch, "twinbox/fix-the-login-") {
+	if s.Cwd != "/home/dev/app" || !strings.HasPrefix(s.Branch, "cot/fix-the-login-") {
 		t.Fatalf("session: %+v", s)
 	}
 	// Two repositories named app do not collide, and each is on the work branch.
