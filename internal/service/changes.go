@@ -376,6 +376,12 @@ func (s *Service) gitTarget(ctx context.Context, actor *store.User, id, repoPath
 	return nil, nil, none, invalid("this session has no repository at %s", repoPath)
 }
 
+// pushDenied reports whether GitHub refused a push for lack of permission.
+func pushDenied(err error) bool {
+	ge, ok := err.(*gitError)
+	return ok && strings.Contains(ge.Msg, "https://github.com/") && strings.Contains(ge.Msg, "returned error: 403")
+}
+
 func gitFailed(err error) error {
 	if ge, ok := err.(*gitError); ok {
 		return invalid("%s", ge.Msg)
@@ -413,6 +419,9 @@ func (s *Service) Push(ctx context.Context, actor *store.User, id string, req Gi
 
 func (s *Service) push(ctx context.Context, actor *store.User, x *store.Sandbox, e *store.Session, r store.SessionRepo) error {
 	if _, err := s.git(ctx, actor, x, 10*time.Minute, pushScript, r.Path, r.BaseBranch, e.Branch); err != nil {
+		if pushDenied(err) {
+			return invalid("GitHub did not let your token push to %s. Give the token read and write access to Contents and Pull requests for this repository, or save a new token on the Credentials page, then try again", repoLabel(r))
+		}
 		return gitFailed(err)
 	}
 	s.Audit.Record(ctx, actor.ID, "git.push", "session", e.ID, map[string]any{"repo": repoLabel(r)})

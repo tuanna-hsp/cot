@@ -442,3 +442,15 @@ func TestGitCredentials(t *testing.T) {
 		t.Fatalf("token sent to another host: %q", got)
 	}
 }
+
+func TestPushDenied(t *testing.T) {
+	denied := &gitError{Exit: 128, Msg: "remote: Permission to a/b.git denied to a.\nfatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403"}
+	if !pushDenied(denied) {
+		t.Fatal("not recognized")
+	}
+	for _, err := range []error{nil, errors.New("x"), &gitError{Exit: 1, Msg: "! [rejected] main -> main (fetch first)"}} {
+		if pushDenied(err) {
+			t.Fatalf("%v", err)
+		}
+	}
+}
