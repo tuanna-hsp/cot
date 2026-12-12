@@ -1,8 +1,9 @@
 // Browser half of scripts/e2e/m2.sh. Run as the unix user under test: the
 // UI identifies the browser by the uid owning its loopback connection.
 //   node ui.mjs <phase> <url> <shots dir>
-// Phases: "create" (new sandbox, session, approve, terminal) and "resume"
-// (after a twinboxd restart: history is intact and a new turn works).
+// Phases: "create" (start a session, approve, terminal), "resume" (after a
+// twinboxd restart: history is intact and a new turn works) and "paused"
+// (after the idle timeout: a message resumes it; then delete it).
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -10,7 +11,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const [phase, url, shots] = process.argv.slice(2);
-const SANDBOX = process.env.SANDBOX ?? "demo";
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 2 });
 const errors = [];
@@ -23,25 +23,20 @@ let failed = false;
 try {
   if (phase === "create") {
     await page.goto(url);
-    await page.getByRole("heading", { name: "Sandboxes" }).waitFor();
+    await page.getByRole("heading", { name: "What should the agent work on?" }).waitFor();
     step("signed in as " + (await page.locator("aside").innerText()).split("\n").slice(-2).join(" "));
-    await shot("01-sandboxes-empty");
+    await page.getByLabel("Agent").selectOption("claude");
+    await page.getByText("is not connected").waitFor();
+    if (await page.getByRole("button", { name: "Start session" }).isEnabled()) throw new Error("can start an agent that is not connected");
+    step("an agent without credentials cannot be started");
+    await page.getByLabel("Agent").selectOption("echo");
+    await shot("01-new-session");
 
-    await page.getByRole("button", { name: "New sandbox" }).first().click();
-    await page.getByPlaceholder("feature-login").fill(SANDBOX);
-    await shot("02-new-sandbox");
-    await page.getByRole("button", { name: "Create sandbox" }).click();
-    await page.waitForURL(`**/sandboxes/${SANDBOX}`, { timeout: 120000 });
-    await page.getByText("Start working in").waitFor();
-    step("sandbox created");
-
-    await page.getByRole("button", { name: "New session" }).first().click();
-    await page.getByRole("dialog").locator("select").selectOption("echo");
-    await page.getByRole("button", { name: "Start session" }).click();
-    await page.waitForURL(/\/sessions\//);
-    const box = page.getByLabel("Message");
-    await box.fill("Hello! Please create a file and run a command.");
-    await box.press("Enter");
+    await page.getByLabel("First message").fill("Hello! Please create a file and run a command.");
+    await page.getByLabel("First message").press("Enter");
+    await page.waitForURL(/\/sessions\//, { timeout: 120000 });
+    step("session started in its own sandbox");
+    const box = page.getByLabel("Message", { exact: true });
     await page.getByTestId("permission").getByRole("button", { name: "Allow", exact: true }).waitFor({ timeout: 60000 });
     step("permission requested");
     await shot("03-permission");
@@ -65,7 +60,7 @@ try {
     const sessionURL = page.url();
     writeFileSync(`${shots}/session-url`, sessionURL);
 
-    await page.getByRole("link", { name: /Terminal/ }).click();
+    await page.getByRole("link", { name: "Terminal" }).click();
     await page.getByText("● connected").waitFor({ timeout: 30000 });
     await page.getByTestId("terminal").click();
     await page.keyboard.type("id && ls ~ && echo TB-$((6*7))\n");
@@ -88,12 +83,39 @@ try {
     await page.goto(sessionURL);
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 2, null, { timeout: 20000 });
     step("history survived the twinboxd restart");
-    const box = page.getByLabel("Message");
+    const box = page.getByLabel("Message", { exact: true });
     await box.fill("Third turn after restarting twinboxd");
     await box.press("Enter");
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=agent-message]").length >= 3, null, { timeout: 30000 });
     step("new turn streamed after the restart");
     await shot("07-after-restart");
+  } else if (phase === "paused") {
+    // The sandbox was paused for inactivity: a message brings it all back.
+    const sessionURL = readFileSync(`${shots}/session-url`, "utf8");
+    await page.goto(sessionURL);
+    await page.getByText("paused").first().waitFor({ timeout: 20000 });
+    await shot("08-paused");
+    const box = page.getByLabel("Message", { exact: true });
+    await box.fill("Are you still there?");
+    await box.press("Enter");
+    await page.getByTestId("permission").getByRole("button", { name: "Allow", exact: true }).click({ timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll("[data-testid=agent-message]").length >= 4, null, { timeout: 30000 });
+    step("a message resumed the paused session");
+    await page.getByRole("link", { name: "Terminal" }).click();
+    await page.getByText("● connected").waitFor({ timeout: 30000 });
+    await page.getByTestId("terminal").click();
+    await page.keyboard.type("cd && git init -q wip && echo x > wip/f && ls && echo TB-$((6*7))\n");
+    await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-42"), null, { timeout: 20000 });
+    if (!(await page.getByTestId("terminal").innerText()).includes("echo-1.txt")) throw new Error("files were lost by the pause");
+    step("files survived the pause");
+
+    await page.getByRole("button", { name: "Delete" }).click();
+    await page.getByTestId("unsaved-work").getByText("1 uncommitted file").waitFor({ timeout: 20000 });
+    await shot("09-unsaved-work");
+    await page.getByRole("button", { name: "Delete anyway" }).click();
+    await page.getByRole("heading", { name: "What should the agent work on?" }).waitFor({ timeout: 60000 });
+    await page.getByText("No sessions yet.").waitFor({ timeout: 10000 });
+    step("deleting warned about uncommitted work, then removed the session");
   }
 } catch (e) {
   failed = true;

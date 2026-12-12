@@ -151,19 +151,13 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 	waitEvent(t, e.svc, e.alice, sess.ID, done.ID, proto.KindModeChanged)
 
-	// Stopping the sandbox ends the session; prompting after a restart
+	// Stopping the sandbox ends the session; prompting resumes both and
 	// starts a new harness process in the same thread.
 	if _, err := e.svc.SetSandboxRunning(ctx, e.alice, "work", false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := e.svc.GetSession(ctx, e.alice, sess.ID); got.Status != store.SessionEnded {
 		t.Fatalf("after stop: %s", got.Status)
-	}
-	if err := e.svc.Prompt(ctx, e.alice, sess.ID, "more"); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("prompt in stopped sandbox: %v", err)
-	}
-	if _, err := e.svc.SetSandboxRunning(ctx, e.alice, "work", true); err != nil {
-		t.Fatal(err)
 	}
 	last, _ := e.svc.Store.ListSessionEvents(ctx, sess.ID, 0, 0)
 	if err := e.svc.Prompt(ctx, e.alice, sess.ID, "more"); err != nil {

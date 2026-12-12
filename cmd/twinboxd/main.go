@@ -50,6 +50,7 @@ func main() {
 		disk        = flag.String("default-disk", "20GiB", "default sandbox disk quota")
 		headroom    = flag.Float64("min-free", 0.15, "refuse clones when the pool's free fraction is below this")
 		denyExtra   = flag.String("deny-cidrs", "", "extra comma-separated CIDRs sandboxes may not reach")
+		idle        = flag.Duration("idle-timeout", 30*time.Minute, "pause a session's sandbox after this long without activity (0: never)")
 		webListen   = flag.String("web-listen", "127.0.0.1:7780", "loopback address for the web UI (empty: disabled); reach it remotely with ssh -L")
 		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
 	)
@@ -64,7 +65,7 @@ func main() {
 			RegistryMirror: *mirror, ImageServer: *imageServer, MinFreeFraction: *headroom,
 			ExtraDenyCIDRs: splitList(*denyExtra),
 		},
-		defaults: service.Defaults{Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}, MaxRunning: *maxRunning},
+		defaults: service.Defaults{Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}, MaxRunning: *maxRunning, IdleTimeout: *idle},
 	}); err != nil {
 		log.Error("twinboxd failed", "err", err)
 		os.Exit(1)
@@ -151,6 +152,20 @@ func run(log *slog.Logger, cfg config) error {
 				if err := drv.EnsureNetworkPolicy(ctx); err != nil {
 					log.Warn("network policy refresh failed", "err", err)
 				}
+			}
+		}
+	}()
+
+	// Pause idle sessions.
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				svc.PauseIdle(ctx)
 			}
 		}
 	}()

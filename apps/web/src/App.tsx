@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { Link, NavLink, Navigate, Route, Routes } from "react-router";
 import { devUser } from "./lib/api";
 import { useMe, useUIConfig } from "./lib/hooks";
 import { cx, Spinner } from "./components/ui";
-import { SandboxesPage } from "./pages/Sandboxes";
-import { SandboxPage } from "./pages/Sandbox";
+import { NewSessionPage } from "./pages/NewSession";
+import { SessionList, SessionPage } from "./pages/Session";
 import { TemplatesPage } from "./pages/Templates";
 import { CredentialsPage } from "./pages/Credentials";
 import { UsersPage } from "./pages/Users";
@@ -90,10 +90,14 @@ export function App() {
   const u = me.data!;
   return (
     <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-800 bg-slate-950/60 px-2">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-950/60 px-2">
         <Logo />
-        <nav className="flex flex-col gap-0.5">
-          <NavItem to="/sandboxes">Sandboxes</NavItem>
+        <Link to="/" className="mb-2 rounded-md bg-sky-600 px-3 py-1.5 text-center text-sm font-medium text-white hover:bg-sky-500">
+          New session
+        </Link>
+        <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Sessions</div>
+        <SessionList />
+        <nav className="mt-2 flex flex-col gap-0.5 border-t border-slate-800 pt-2">
           <NavItem to="/templates">Templates</NavItem>
           <NavItem to="/credentials">Credentials</NavItem>
           {u.role === "admin" && (
@@ -104,7 +108,7 @@ export function App() {
             </>
           )}
         </nav>
-        <div className="mt-auto border-t border-slate-800 px-2 py-3">
+        <div className="mt-2 border-t border-slate-800 px-2 py-3">
           <div className="text-sm font-medium text-slate-200">{u.display_name || u.id}</div>
           <div className="text-xs text-slate-500">
             {u.id} · {u.role}
@@ -114,16 +118,14 @@ export function App() {
       </aside>
       <main className="min-w-0 flex-1 overflow-hidden">
         <Routes>
-          <Route path="/" element={<Navigate to="/sandboxes" replace />} />
-          <Route path="/sandboxes" element={<SandboxesPage />} />
-          <Route path="/sandboxes/:name" element={<SandboxPage />} />
-          <Route path="/sandboxes/:name/sessions/:sid" element={<SandboxPage />} />
-          <Route path="/sandboxes/:name/terminal" element={<SandboxPage />} />
+          <Route path="/" element={<NewSessionPage />} />
+          <Route path="/sessions/:id" element={<SessionPage />} />
+          <Route path="/sessions/:id/terminal" element={<SessionPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/audit" element={<AuditPage />} />
-          <Route path="*" element={<Navigate to="/sandboxes" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
     </div>

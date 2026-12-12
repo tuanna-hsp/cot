@@ -474,7 +474,16 @@ twinbox/
 >
 > Agent calls use plain HTTP over the proxy-device socket rather than a multiplexed tunnel.
 >
-> Still open: OpenCode, `twinbox chat`, Auth Connection checks, layered secrets and `tsnet` for the UI.
+> **Session-first (2026-12-12):** a session owns its Sandbox (`sandboxes.managed`). `internal/service/workspaces.go` holds the lifecycle:
+>
+> - start: clone, then create the session, then send the first message; a failure removes the Sandbox;
+> - pause: a one-minute timer stops Sandboxes whose sessions are idle past `--idle-timeout`, and the running cap pauses the longest-inactive one;
+> - resume: a message or a terminal starts the Sandbox again, and the harness reloads its conversation with `session/load`;
+> - delete: the session goes with its Sandbox, guarded by a Git check that is also stored at pause (`sandboxes.work_json`).
+>
+> A lock per Sandbox serializes these. Saving a new token restarts that harness's idle agents.
+>
+> Still open: OpenCode, verifying that saved credentials are accepted, layered secrets, startup hooks and the diff view. `twinbox chat` and `tsnet` are deferred (see Requirements, "Current focus").
 - `twinbox-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.
@@ -495,7 +504,7 @@ twinbox/
 ### Milestone 4 — Desktop App (Tauri v2) & Polish
 *Goal: Native daily-driver feel.*
 - Wrap `apps/web` in Tauri v2 with native notifications (turn completed / permission requested / connection expired), keyboard shortcuts, and multi-host support.
-- Idle auto-stop policies, unpushed-git-work destroy guards, resource usage badges and quota UI, optional Incus KVM VM toggle, Template egress profiles.
+- Resource usage badges and quota UI, optional Incus KVM VM toggle, Template egress profiles.
 
 ### Milestone 5 — Multi-Device Runner Pool (`twinbox-runner`)
 *Goal: Add extra Linux boxes, GPU homelabs, or Mac minis behind the same control plane.*
@@ -524,5 +533,6 @@ twinbox/
 7. **Credential-Free Snapshots by Scan, Not Convention:** Every snapshot is preceded by a pause and a credential scan; overrides are explicit and audited.
 8. **Durable Agent Outbox:** Events are persisted in the Sandbox until `twinboxd` acknowledges them, making "never lose output" hold across daemon, runner, and tunnel restarts.
 9. **No Port Preview in v1:** Serving agent-written web apps from the control plane's origin would let them act as the viewing user. Previews are deferred until they can be served from a separate origin.
-10. **macOS Testing via Local Linux Dev VM:** macOS developers run the real Linux `twinboxd` + Incus + btrfs stack in a local Lima VM while running the CLI, Web UI, and Tauri Desktop natively. (A native macOS Tart runner driver slots in at Milestone 5 via the `Runner` interface.)
-11. **Control Plane / Runner Pool Separation (Embedded by Default):** `twinboxd` never talks to Incus directly—all compute calls flow through `internal/runner.Runner`, and SQLite tracks `runners`, `snapshot_replicas`, and `sandboxes.runner_id` from Day 1. Single-box deployments run an embedded local runner; extra machines later join as remote `twinbox-runner` nodes outbound over Tailscale (avoiding brittle Incus Raft clustering and keeping live sandboxes affinity-bound to their runner).
+10. **One Sandbox per Session, Managed by `twinboxd`:** Users asked to work with sessions only. Binding each Sandbox to one session gives isolation by default and lets Twinbox pause, resume and delete it safely. The cost is that two agents cannot share one working copy.
+11. **macOS Testing via Local Linux Dev VM:** macOS developers run the real Linux `twinboxd` + Incus + btrfs stack in a local Lima VM while running the CLI, Web UI, and Tauri Desktop natively. (A native macOS Tart runner driver slots in at Milestone 5 via the `Runner` interface.)
+12. **Control Plane / Runner Pool Separation (Embedded by Default):** `twinboxd` never talks to Incus directly—all compute calls flow through `internal/runner.Runner`, and SQLite tracks `runners`, `snapshot_replicas`, and `sandboxes.runner_id` from Day 1. Single-box deployments run an embedded local runner; extra machines later join as remote `twinbox-runner` nodes outbound over Tailscale (avoiding brittle Incus Raft clustering and keeping live sandboxes affinity-bound to their runner).

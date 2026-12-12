@@ -316,7 +316,15 @@ function AgentText({ text, streaming }: { text: string; streaming?: boolean }) {
 
 // ---------------------------------------------------------------------------
 
-export function Thread({ id }: { id: string }) {
+const statusText: Record<string, string> = { ended: "paused", running: "working", waiting_permission: "needs approval", idle: "ready" };
+
+export function SessionBadge({ s }: { s: string }) {
+  return <Badge status={s}>{statusText[s] ?? s}</Badge>;
+}
+
+// firstPrompt is shown until the server has recorded it (the agent must start
+// first).
+export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [st, dispatch] = useReducer(reduce, initial);
@@ -346,6 +354,7 @@ export function Thread({ id }: { id: string }) {
   });
 
   const status = st.status ?? sess.data?.status;
+  const unsent = !!firstPrompt && conn === "live" && !st.items.some((it) => it.t === "user" || (it.t === "notice" && it.level === "error"));
   const running = status === "running" || status === "waiting_permission";
   const pendingPerm = [...st.items].reverse().find((it) => it.t === "permission" && !it.resolved) as
     | Extract<Item, { t: "permission" }>
@@ -367,19 +376,13 @@ export function Thread({ id }: { id: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-slate-100">{sess.data?.title || "New conversation"}</div>
-          <div className="text-xs text-slate-500">
-            {sess.data?.harness} · <span className="font-mono">{sess.data?.cwd}</span>
-          </div>
-        </div>
+      <div className="flex min-h-10 items-center justify-end gap-3 px-5 py-1.5">
         {conn !== "live" && (
           <span className="flex items-center gap-1 text-xs text-amber-300">
             <Spinner className="size-3" /> {conn === "error" ? "unavailable" : "reconnecting"}
           </span>
         )}
-        {status && <Badge status={status} />}
+        {status && <SessionBadge s={status} />}
         {sess.data?.modes && sess.data.modes.availableModes?.length > 0 && status !== "ended" && (
           <select
             aria-label="Mode"
@@ -405,6 +408,9 @@ export function Thread({ id }: { id: string }) {
         }}
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-5 py-6">
+          {unsent && (
+            <div className="self-end max-w-[85%] rounded-2xl rounded-br-md bg-sky-600/15 px-4 py-2.5 text-[15px] text-slate-300 whitespace-pre-wrap">{firstPrompt}</div>
+          )}
           {st.items.length === 0 && conn === "live" && (
             <p className="py-10 text-center text-sm text-slate-500">
               {status === "starting" ? "Starting the agent…" : "Send a message to start."}
@@ -506,7 +512,7 @@ function Composer({ id, status, running, onCancel, cancelling }: { id: string; s
             aria-label="Message"
             className="max-h-60 min-h-10 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={status === "ended" ? "Send a message to restart the agent…" : running ? "The agent is working…" : "Message the agent (Enter to send, Shift+Enter for a new line)"}
+            placeholder={status === "ended" ? "Send a message to continue…" : running ? "The agent is working…" : "Message the agent (Enter to send, Shift+Enter for a new line)"}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

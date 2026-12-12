@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sugetek/twinbox/internal/authz"
+	"github.com/sugetek/twinbox/internal/harness"
 	"github.com/sugetek/twinbox/internal/ident"
 	"github.com/sugetek/twinbox/internal/proto"
 	"github.com/sugetek/twinbox/internal/store"
@@ -37,6 +38,9 @@ type live struct {
 	subs   map[string]map[chan *store.SessionEvent]struct{} // session id -> subscribers
 	pumps  map[string]*pump                                 // session id -> pump
 	agents map[string]*http.Client                          // sandbox driver ref -> client
+
+	locks    map[string]*sync.Mutex // sandbox id -> lifecycle lock
+	attached map[string]int         // sandbox id -> open terminals
 }
 
 type pump struct {
@@ -46,7 +50,8 @@ type pump struct {
 
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
-		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{}}
+		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
+			locks: map[string]*sync.Mutex{}, attached: map[string]int{}}
 	})
 	return s.live
 }
@@ -424,7 +429,7 @@ func (s *Service) endSessions(ctx context.Context, x *store.Sandbox, reason stri
 	}
 	ids, _ := s.Store.EndSessionsOfSandbox(ctx, x.ID)
 	for _, id := range ids {
-		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: "Session ended: " + reason, Level: "info"})
+		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: reason, Level: "info"})
 		s.setSessionStatus(ctx, id, store.SessionEnded)
 	}
 	s.forgetAgent(x.DriverRef)
@@ -489,13 +494,28 @@ func (s *Service) CreateSession(ctx context.Context, actor *store.User, sandbox 
 	if err != nil {
 		return nil, err
 	}
-	h, err := s.Harnesses.Get(req.Harness)
+	if x.Managed {
+		return nil, invalid("sandbox %s belongs to one session; start a new session instead", x.Name)
+	}
+	h, err := s.agentHarness(req.Harness)
 	if err != nil {
-		return nil, invalid("%v", err)
+		return nil, err
+	}
+	return s.createSession(ctx, actor, x, h, req)
+}
+
+func (s *Service) agentHarness(id string) (harness.Harness, error) {
+	h, err := s.Harnesses.Get(id)
+	if err != nil {
+		return h, invalid("%v", err)
 	}
 	if !h.Agent() {
-		return nil, invalid("%s has no agent adapter; it only provides credentials", h.ID)
+		return h, invalid("%s has no agent adapter; it only provides credentials", h.ID)
 	}
+	return h, nil
+}
+
+func (s *Service) createSession(ctx context.Context, actor *store.User, x *store.Sandbox, h harness.Harness, req CreateSessionReq) (*store.Session, error) {
 	if req.Cwd == "" {
 		req.Cwd = "/home/dev"
 	}
@@ -606,7 +626,17 @@ func (s *Service) waitStarted(ctx context.Context, id string, timeout time.Durat
 	}
 }
 
-// Prompt sends a user message. An ended session is restarted first,
+const maxPrompt = 1 << 20
+
+func titleFrom(text string) string {
+	t := strings.Join(strings.Fields(text), " ")
+	if r := []rune(t); len(r) > 60 {
+		t = string(r[:60]) + "…"
+	}
+	return t
+}
+
+// Prompt sends a user message. A paused sandbox is resumed and an ended session is restarted first,
 // resuming the harness conversation when the harness supports it.
 func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string) error {
 	e, x, err := s.ownSession(ctx, actor, id)
@@ -617,13 +647,18 @@ func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string
 	if text == "" {
 		return invalid("empty prompt")
 	}
-	if len(text) > 1<<20 {
+	if len(text) > maxPrompt {
 		return invalid("prompt too long")
 	}
+	defer s.lockWorkspace(x.ID)()
+	if err := s.ensureRunning(ctx, actor, x); err != nil {
+		return err
+	}
+	// The session may have been paused while we waited for the lock.
+	if e, err = s.Store.GetSession(ctx, id); err != nil {
+		return err
+	}
 	if e.Status == store.SessionEnded {
-		if x.Status != store.SandboxRunning {
-			return invalid("sandbox %s is %s; start it first", x.Name, x.Status)
-		}
 		ref := e.ID + "-" + ident.Random(2)
 		starting := store.SessionStarting
 		if err := s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{AgentRef: &ref, Status: &starting}); err != nil {
@@ -643,10 +678,7 @@ func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string
 		}
 	}
 	if e.Title == "" {
-		t := strings.Join(strings.Fields(text), " ")
-		if r := []rune(t); len(r) > 60 {
-			t = string(r[:60]) + "…"
-		}
+		t := titleFrom(text)
 		_ = s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{Title: &t})
 	}
 	s.record(ctx, e.ID, proto.KindUserMessage, proto.TextPayload{Text: text})
@@ -707,11 +739,16 @@ func (s *Service) SetMode(ctx context.Context, actor *store.User, id, mode strin
 	return err
 }
 
-// StopSession stops the harness; the conversation can be resumed later.
+// StopSession stops the harness and pauses the session's own sandbox; the
+// conversation can be resumed later.
 func (s *Service) StopSession(ctx context.Context, actor *store.User, id string) error {
 	e, x, err := s.liveSession(ctx, actor, id)
 	if err != nil {
 		return err
+	}
+	if x.Managed {
+		defer s.lockWorkspace(x.ID)()
+		return s.pause(ctx, x, "Paused. Send a message to continue.")
 	}
 	if err := s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/stop", nil, nil); err != nil {
 		var ae *agentError
@@ -724,11 +761,28 @@ func (s *Service) StopSession(ctx context.Context, actor *store.User, id string)
 	return nil
 }
 
-// DeleteSession stops a session and deletes its history.
-func (s *Service) DeleteSession(ctx context.Context, actor *store.User, id string) error {
+// DeleteSession deletes a session, its history and its own sandbox. It fails
+// with UnsavedWork if that would lose git work, unless force is set.
+func (s *Service) DeleteSession(ctx context.Context, actor *store.User, id string, force bool) error {
 	e, x, err := s.ownSession(ctx, actor, id)
 	if err != nil {
 		return err
+	}
+	defer s.lockWorkspace(x.ID)()
+	if !s.sharedSandbox(ctx, x) {
+		if x, err = s.Store.GetSandboxByID(ctx, x.ID); err != nil {
+			return err
+		}
+		if !force {
+			if w := s.unsavedWork(ctx, x); w.Unsaved() {
+				return UnsavedWork{Work: w}
+			}
+		}
+		if err := s.DeleteSandbox(ctx, actor, x.Name); err != nil {
+			return err
+		}
+		s.Audit.Record(ctx, actor.ID, "session.delete", "session", e.ID, map[string]any{"sandbox": x.Name, "forced": force})
+		return nil
 	}
 	if e.Status != store.SessionEnded && x.Status == store.SandboxRunning {
 		sctx, cancel := context.WithTimeout(ctx, 3*time.Second)

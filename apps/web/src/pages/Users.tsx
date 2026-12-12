@@ -48,7 +48,7 @@ export function UsersPage() {
   });
   const remove = useMutation({
     mutationFn: (id: string) => del<{ sandboxes_destroyed: string[]; errors?: string[] }>(`/users/${id}`),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["users"] }); toast(`Offboarded. Sandboxes destroyed: ${r.sandboxes_destroyed.join(", ") || "none"}`); },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["users"] }); toast(`Offboarded. Sessions destroyed: ${r.sandboxes_destroyed.length}`); },
     onError: (e) => toast((e as Error).message, "error"),
   });
   return (
@@ -77,7 +77,7 @@ export function UsersPage() {
                         <Button size="sm" variant="ghost" onClick={() => role.mutate({ id: u.id, role: u.role === "admin" ? "member" : "admin" })}>
                           Make {u.role === "admin" ? "member" : "admin"}
                         </Button>
-                        <Button size="sm" variant="ghost" className="text-rose-300" onClick={() => confirm(`Offboard ${u.id}? Their sandboxes and credentials are destroyed.`) && remove.mutate(u.id)}>
+                        <Button size="sm" variant="ghost" className="text-rose-300" onClick={() => confirm(`Offboard ${u.id}? Their sessions and credentials are destroyed.`) && remove.mutate(u.id)}>
                           Offboard
                         </Button>
                       </div>

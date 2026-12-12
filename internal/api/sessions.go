@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,11 +25,26 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		}
 		return svc.CreateSession(r.Context(), u, r.PathValue("name"), req)
 	}))
+	// Sessions, each in its own sandbox.
+	m.HandleFunc("GET "+v+"/sessions", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListMySessions(r.Context(), u)
+	}))
+	m.HandleFunc("POST "+v+"/sessions", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.StartSessionReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		// Finish (or clean up) even if the browser goes away.
+		return svc.StartSession(context.WithoutCancel(r.Context()), u, req)
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/work", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SessionWork(r.Context(), u, r.PathValue("id"))
+	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GetSession(r.Context(), u, r.PathValue("id"))
 	}))
 	m.HandleFunc("DELETE "+v+"/sessions/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return nil, svc.DeleteSession(r.Context(), u, r.PathValue("id"))
+		return nil, svc.DeleteSession(context.WithoutCancel(r.Context()), u, r.PathValue("id"), r.URL.Query().Get("force") == "true")
 	}))
 	m.HandleFunc("POST "+v+"/sessions/{id}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		ctx, id := r.Context(), r.PathValue("id")
@@ -38,7 +54,7 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 			if err := decode(r, &req); err != nil {
 				return nil, err
 			}
-			return nil, svc.Prompt(ctx, u, id, req.Text)
+			return nil, svc.Prompt(context.WithoutCancel(ctx), u, id, req.Text)
 		case "cancel":
 			return nil, svc.CancelTurn(ctx, u, id)
 		case "permission":
@@ -54,7 +70,9 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 			}
 			return nil, svc.SetMode(ctx, u, id, req.ModeID)
 		case "stop":
-			return nil, svc.StopSession(ctx, u, id)
+			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
+		case "resume":
+			return svc.ResumeSession(context.WithoutCancel(ctx), u, id)
 		}
 		return nil, store.ErrNotFound
 	}))

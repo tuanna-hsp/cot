@@ -5,7 +5,7 @@ import { terminalURL } from "../lib/api";
 import { Button } from "./ui";
 
 // A browser terminal over twinboxd's WebSocket PTY bridge.
-export function Terminal({ kind, name, root }: { kind: "sandboxes" | "templates"; name: string; root?: boolean }) {
+export function Terminal({ kind, name, root }: { kind: "sessions" | "templates"; name: string; root?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
@@ -74,7 +74,7 @@ export function Terminal({ kind, name, root }: { kind: "sandboxes" | "templates"
             <span>disconnected{reason ? ` (${reason})` : ""}</span>
           )}
           <span className="ml-3">
-            {root ? "root" : "dev"} @ {name}
+            {root ? "root" : "dev"}{kind === "templates" && ` @ ${name}`}
           </span>
         </span>
         {state === "closed" && (

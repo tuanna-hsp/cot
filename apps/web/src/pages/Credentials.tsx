@@ -47,7 +47,7 @@ export function CredentialsPage() {
   const q = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Credentials" subtitle="Your agent logins and tokens. They are stored in your private vault and only reach your own sandboxes." />
+      <PageHeader title="Credentials" subtitle="Your agent logins and tokens. They are stored in your private vault and only reach your own sessions." />
       <div className="space-y-3 p-6">
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error} />

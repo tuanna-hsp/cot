@@ -52,7 +52,7 @@ function SnapshotModal({ t, onClose }: { t: Template; onClose: () => void }) {
     <Modal title={`Snapshot ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); snap.mutate(); }}>
         <p className="text-sm text-slate-400">
-          The template is frozen briefly, snapshotted and scanned for credentials. New sandboxes clone the latest snapshot.
+          The template is frozen briefly, snapshotted and scanned for credentials. New sessions start from the latest snapshot.
         </p>
         <Field label="Notes"><input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="node 22, deps installed" /></Field>
         {findings.length > 0 ? (
@@ -196,7 +196,7 @@ export function TemplatesPage() {
     <div className="h-full overflow-y-auto">
       <PageHeader
         title="Templates"
-        subtitle="Shared, mutable environments maintained by the team. Snapshots of them are what sandboxes clone."
+        subtitle="Shared, mutable environments maintained by the team. Sessions start from their latest snapshot."
         actions={<Button variant="primary" onClick={() => setOpen(true)}>New template</Button>}
       />
       <div className="space-y-3 p-6">

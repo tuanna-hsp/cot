@@ -15,12 +15,25 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 - **Interactive setup, not YAML-first:** You should be able to open a terminal into a Template box, install whatever you want the way you normally work, verify your app runs, and hit *Snapshot*. Declarative scripts are optional helpers, never a prerequisite.
 - **Zero instance conflicts:** Every coding session gets its own isolated copy of the environment—its own filesystem, loopback ports, local databases, and background processes.
+- **Sessions, not sandboxes:** Users start sessions. Twinbox creates, pauses, resumes and deletes the Sandbox behind each one; nobody has to manage Sandboxes.
 - **Harness-agnostic, subscription-friendly:** Work seamlessly with any coding agent CLI (Claude Code, Codex, OpenCode, Cursor CLI, Gemini CLI, etc.) using each user's own paid subscriptions or API keys.
 - **Shared environments, private credentials:** Templates and Snapshots are shared by the team; AI subscriptions, Git tokens, Sandboxes, and terminals belong strictly to one user.
 - **Thread-first remote UX, terminal when needed:** Drive agents through a clean, reflowable, Zed-style multi-harness thread UI (powered by **ACP**) from desktop or phone, while always keeping an interactive terminal one click away.
 - **Self-hosted & private by default:** Code, transcripts, and agent logins live on your dev box. Remote access runs over your private **Tailscale** tailnet with zero third-party SaaS dependencies.
 - **Honest security model:** Document what an autonomous agent *can* reach (see [Architecture §8 Threat Model](architecture.md#8-security--threat-model)) rather than claiming absolute isolation.
 - **Built to grow into a personal agent platform:** Clean primitives from v1 so **Customize** (rules, skills, hooks, MCP servers) and **Automations** (scheduled & event-triggered headless runs) slot in without re-architecting.
+
+---
+
+### Current focus (decided 2026-12-12)
+
+First make everything work well for local use on a **single box**. Deferred until then, without being dropped from the design:
+
+- Tailscale access (FR-5.4 and the `tsnet` part of FR-4.4) and Journeys D and E, which depend on it
+- Desktop app (FR-5.2)
+- Phone use and the installable PWA (part of FR-5.1)
+- Further CLI work (FR-5.3); the existing admin and setup commands stay
+- Further offboarding work (FR-4.7): grace period and retained transcripts
 
 ---
 
@@ -33,8 +46,8 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 | **User** | A teammate identified by Tailscale identity (`tsnet` WhoIs → login) and present on the host allowlist with a role (`admin` or `member`). Owns their own auth vault, Git identity, personal secret overrides, and Sandboxes/Sessions. |
 | **Template** | A **team-shared**, persistent, mutable sandbox configured via terminal on an origin Runner (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials). Edited only by its **maintainers** (or admins), one editor at a time via an **edit lock**. |
 | **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a stopped/paused Template (e.g., `myapp@v3`), taken only after a credential scan passes. Optionally replicated lazily to other compatible Runners. |
-| **Sandbox** | A **user-owned**, live, isolated environment cloned from a Snapshot on a chosen Runner, given *only* its owner's credentials, network-isolated from sibling Sandboxes and the tailnet. Affinity-bound to that Runner until destroyed. |
-| **Session (Thread)** | A persistent, event-sourced conversation with an agent harness inside a Sandbox. Owned by the Sandbox's user (with optional, explicit read-only transcript sharing); history remains readable in `twinboxd` even if the Runner goes offline. |
+| **Sandbox** | The private environment behind **one Session**, managed by Twinbox and not shown in the UI. A **user-owned**, live, isolated environment cloned from a Snapshot on a chosen Runner, given *only* its owner's credentials, network-isolated from sibling Sandboxes and the tailnet. Affinity-bound to that Runner until destroyed. |
+| **Session (Thread)** | What users work with: a persistent, event-sourced conversation with an agent harness, in its own Sandbox that lives and dies with it. Owned by the Sandbox's user (with optional, explicit read-only transcript sharing); history remains readable in `twinboxd` even if the Runner goes offline. |
 | **Harness** | An AI coding agent CLI (e.g., `claude`, `codex`, `opencode`, `cursor`) driven via ACP (preferred) or raw PTY fallback, described in the Harness Registry together with its **Credential Adapter**. |
 | **Credential Adapter** | Per-harness spec describing how a user's credentials are obtained (login command), delivered into a Sandbox (`env_token`, `dir_mount_rw`, or `copy_in_writeback`), where the CLI is pointed (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …), and how health is checked (status command). |
 | **Auth Connection** | The record that a given user has connected a given harness: strategy, account label, health status (`ok`/`expired`/`error`), and last verification time. |
@@ -65,7 +78,7 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 ### Journey C: Inspect and Ship
 1. User opens the **Diff / Git** view to inspect changes, leave follow-up instructions, or drop into an interactive shell inside that Sandbox (e.g., to `curl localhost:3000` or run tests).
 2. User approves/pushes the branch or creates a PR using *their own* GitHub credentials (via `gh` / Git credential helper).
-3. When finished, user chooses **Stop** (freeze disk, zero CPU/RAM) or **Destroy** (reclaim CoW blocks).
+3. When finished, the user just leaves: an inactive session pauses by itself (zero CPU/RAM) and resumes on the next message. **Delete** removes the conversation and its files, with a warning if work is not pushed.
 
 ### Journey D: Walk Away & Resume From Another Device
 1. User starts a long task on Desktop, closes the laptop lid.
@@ -103,18 +116,19 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **FR-1.7 — Trust Bundle & Registry Mirror:** Admins can configure a CA trust bundle (for TLS-intercepting proxies) and a container registry mirror. Both are applied to Templates and Sandboxes automatically, so many sandboxes behind one public IP don't hit anonymous registry rate limits.
 
 ### 5.2 Sandbox Lifecycle (v1)
+- **FR-2.0 — One Sandbox per Session:** Starting a session takes an environment (Template), an agent and an optional first message. Twinbox clones a Sandbox from the latest Snapshot for that session alone; sessions never share files, ports or processes. The UI has no Sandbox management.
 - **FR-2.1:** Clone a Sandbox from any Snapshot in seconds (CoW clone).
 - **FR-2.2:** Support Sandbox states: `provisioning`, `running`, `stopping`, `stopped` (disk preserved), `unreachable` (runner offline), `error`, `destroyed`.
-- **FR-2.3:** Auto-stop / idle timeout policy (configurable per Sandbox or globally). A turn that is actively executing is never interrupted; a turn blocked on a permission prompt counts as idle after a separate, longer timeout (default 4h) and the prompt survives the stop.
-- **FR-2.4:** Guard against accidental work loss: warn/require confirmation before destroying a Sandbox with unpushed commits or uncommitted changes.
-- **FR-2.5 — Resource Limits & Quotas:** Every Sandbox gets default CPU, memory, and disk limits (overridable per Template within admin-set bounds). Each user has a cap on concurrently running Sandboxes. The host reserves headroom on the storage pool and refuses new clones (with a clear error) before the pool fills.
+- **FR-2.3 — Automatic pause and resume:** A session without activity for the idle timeout (default 30 min, `--idle-timeout`) is paused: its Sandbox stops and keeps its disk. The next message, or opening its terminal, resumes it. A session is never paused while a turn runs, while it waits for an approval, or while a terminal is open. Background processes do not survive a pause.
+- **FR-2.4:** Guard against accidental work loss: deleting a session with uncommitted files, unpushed commits or stashes in a Git repository under the home directory needs explicit confirmation that lists them. If the check is not possible, say so and ask. The state is recorded at pause, so paused sessions are covered too.
+- **FR-2.5 — Resource Limits & Quotas:** Every Sandbox gets default CPU, memory, and disk limits (overridable per Template within admin-set bounds). Each user has a cap on concurrently running Sandboxes; at the cap, the longest-inactive session is paused to make room, and only if all are busy is a new one refused. The host reserves headroom on the storage pool and refuses new clones (with a clear error) before the pool fills.
 - **FR-2.6 — Network Isolation (mandatory):** Sandboxes cannot reach each other, the host's own addresses (including its Tailscale IP), or any tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Sandboxes have no network path to the host at all: the runner reaches `twinbox-agent` through a host-side Unix socket (containers) or vsock (VMs). General internet egress is allowed unless an egress profile (FR-4.5) restricts it.
 
 ### 5.3 Multi-Harness Agent Runtime & ACP (v1)
 - **FR-3.1:** Unified **Harness Registry** supporting ACP-native harnesses and ACP-bridged harnesses (initial targets: **Claude Code**, **Codex**, **OpenCode**, **Cursor CLI**, plus user-registered custom ACP commands). Each entry includes its Credential Adapter (FR-4.1) and whether it supports ACP session resume (`session/load`).
 - **FR-3.2:** Structured **ACP session streaming**: message chunks, reasoning/plans, tool calls & outputs, file edits/diffs, mode/model selection, and interactive permission prompts (`allow once`, `allow session`, `deny`).
 - **FR-3.3:** **Event-sourced session history** stored on the host daemon—survives client disconnects, browser reloads, daemon restarts, and runner/tunnel interruptions. `twinbox-agent` keeps a **durable, sequence-numbered outbox** and only drops events once `twinboxd` acknowledges them; clients use cursor-based catch-up replay.
-- **FR-3.4:** **Switch harness mid-sandbox:** Ability to start a new thread with a different harness (e.g., Claude Code → Codex review) inside the *same* Sandbox sharing its filesystem and services.
+- **FR-3.4:** *(Removed 2026-12-12: it conflicts with FR-2.0.)* Starting a second harness inside an existing Sandbox is not supported. To have another agent review work, push a branch and start a new session.
 - **FR-3.5:** **Interactive PTY Terminal** inside any Template (maintainers only) or Sandbox (owner only) (xterm.js in Web/Desktop + CLI attach), usable both for Template setup and as a fallback for non-ACP CLIs.
 - **FR-3.6 — Session Resume After Stop:** When a stopped Sandbox restarts, sessions on harnesses that support `session/load` resume their conversation; others start a new provider session in the same thread with a visible `system.notice`.
 

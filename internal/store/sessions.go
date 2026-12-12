@@ -19,7 +19,9 @@ const (
 type Session struct {
 	ID                string          `json:"id"`
 	SandboxID         string          `json:"sandbox_id"`
-	Sandbox           string          `json:"sandbox"` // sandbox name
+	Sandbox           string          `json:"sandbox"`          // sandbox name
+	Environment       string          `json:"environment"`      // "<template>@<label>"
+	WorkspaceStatus   string          `json:"workspace_status"` // the sandbox's status
 	OwnerUserID       string          `json:"owner_user_id"`
 	HarnessID         string          `json:"harness"`
 	Title             string          `json:"title"`
@@ -34,8 +36,9 @@ type Session struct {
 	UpdatedAt         string          `json:"updated_at"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.created_at, e.updated_at`
-const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id`
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.created_at, e.updated_at`
+const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
+	LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
 func scanSessions(rows *sql.Rows) ([]*Session, error) {
 	defer rows.Close()
@@ -43,7 +46,7 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 	for rows.Next() {
 		var e Session
 		var modes string
-		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
+		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.Environment, &e.WorkspaceStatus, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
 			&e.ProviderSessionID, &modes, &e.ModeID, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -89,6 +92,15 @@ func (s *Store) ListSessions(ctx context.Context, sandboxID string) ([]*Session,
 		args = append(args, sandboxID)
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY e.updated_at DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanSessions(rows)
+}
+
+// ListSessionsOfOwner lists a user's sessions in all sandboxes, newest first.
+func (s *Store) ListSessionsOfOwner(ctx context.Context, owner string) ([]*Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessCols+sessFrom+` WHERE e.owner_user_id=? ORDER BY e.updated_at DESC`, owner)
 	if err != nil {
 		return nil, err
 	}

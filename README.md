@@ -8,7 +8,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 1. **Configure a Template box interactively** over a normal terminal—install any toolchains, local databases/services, and coding agent CLIs (Claude Code, Codex, OpenCode, Cursor CLI, etc.). No credentials go into the Template: each user's subscriptions and API keys are delivered per Sandbox.
 2. **Snapshot it** into an immutable golden image using copy-on-write storage (Incus + btrfs, ZFS optional), after an automatic credential scan.
-3. **Clone an exact, isolated sandbox** for every coding session in under 3 seconds—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
+3. **Just start a session.** Twinbox clones an exact, isolated sandbox for it in under 3 seconds, pauses it when idle, resumes it on your next message and deletes it with the session—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (rules/skills/hooks/MCP), and **Automations** designed in from day one.
 5. **Share one dev box with teammates on the same tailnet:** Templates, snapshots, and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
 6. **Scale out to a multi-device Runner Pool:** The control plane (`twinboxd`) is cleanly abstracted from compute (`twinbox-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
@@ -52,11 +52,13 @@ Still to come in Milestone 1:
 **Milestone 2 — first slice implemented: agent sessions and the web UI.**
 
 - `twinbox-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `twinboxd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
-- `twinboxd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. Sessions end when their Sandbox stops; the next message restarts the agent (and resumes the conversation where the harness supports `session/load`).
-- The web UI (`apps/web`, embedded in `twinboxd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into Sandboxes and Templates. It also covers templates, snapshots, credentials, users and the audit log.
+- `twinboxd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
+- The web UI (`apps/web`, embedded in `twinboxd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. It also covers templates, snapshots, credentials, users and the audit log.
 - Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
 
-Still to come: `tsnet` remote access, a `twinbox chat` CLI, Auth Connection checks before session start, git/diff views.
+Every session has its own Sandbox, which Twinbox creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
+
+The current focus is local use on one box. Next: checking saved credentials, a Git/diff view, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
 
 ## Getting started (Linux host)
 
@@ -69,8 +71,7 @@ twinbox template create myapp --image debian/12
 twinbox template shell myapp                 # install toolchains, Docker, repos... (no logins!)
 twinbox snapshot create myapp                # credential scan → snapshot → releases the edit lock
 twinbox auth set-token claude < token.txt    # your own credentials, kept in your vault
-twinbox sandbox clone myapp --name feature-x
-twinbox sandbox shell feature-x
+open http://localhost:7780                   # start a session
 ```
 
 ### macOS (Lima VM)
@@ -89,7 +90,7 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 `twinboxd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.
 
-Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, snapshot it, and create a Sandbox from the new snapshot:
+Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, and snapshot it. New sessions use the latest snapshot:
 
 ```bash
 twinbox template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"   # Node 22, Claude and Codex adapters
@@ -102,7 +103,7 @@ To add a teammate, an admin runs `twinbox user add bob --unix-uid 1001`. Bob the
 
 `sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
 
-`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` creates a Sandbox in the UI, runs an echo session with a permission approval and a mode switch, and uses the terminal. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `twinboxd` restart. Screenshots go to `/tmp/twinbox-shots`.
+`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also checks the idle pause, the resume and the unsaved-work warning. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `twinboxd` restart. Screenshots go to `/tmp/twinbox-shots`.
 
 ## Repository layout
 

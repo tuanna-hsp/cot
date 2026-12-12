@@ -35,14 +35,11 @@ export type Snapshot = {
   created_at: string;
 };
 
-export type Sandbox = {
-  id: string;
-  name: string;
-  snapshot: string;
-  status: string;
-  error?: string;
-  limits_json: string;
-  created_at: string;
+// What deleting a session would lose.
+export type Work = {
+  shared?: boolean; // other (older) sessions use the same files, so they are kept
+  known: boolean;
+  repos: { path: string; branch?: string; uncommitted: number; unpushed: number; stashes: number }[];
 };
 
 export type Harness = {
@@ -62,7 +59,8 @@ export type Mode = { id: string; name: string; description?: string };
 
 export type Session = {
   id: string;
-  sandbox: string;
+  environment: string; // "<template>@<snapshot>"
+  workspace_status: string;
   harness: string;
   title: string;
   cwd: string;
@@ -197,7 +195,7 @@ export function streamSession(
   };
 }
 
-export function terminalURL(kind: "sandboxes" | "templates", name: string, cols: number, rows: number, root = false) {
+export function terminalURL(kind: "sessions" | "templates", name: string, cols: number, rows: number, root = false) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams({ w: String(cols), h: String(rows) });
   if (root) q.set("root", "true");

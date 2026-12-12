@@ -74,7 +74,10 @@ var hijacked = new(struct{})
 
 func toError(err error) (int, ErrorBody) {
 	var sf service.ScanFailed
+	var uw service.UnsavedWork
 	switch {
+	case errors.As(err, &uw):
+		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "unsaved_work"}
 	case errors.As(err, &sf):
 		return http.StatusUnprocessableEntity, ErrorBody{Error: err.Error(), Code: "scan_failed", Findings: sf.Findings}
 	case errors.Is(err, auth.ErrUnauthenticated):

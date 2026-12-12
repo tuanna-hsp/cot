@@ -52,6 +52,8 @@ type Runner struct {
 	HarnessCommand []string
 	HarnessEnv     map[string]string
 	// AttachHook, if set, serves Attach.
+	// ExecHook, if set, serves Exec.
+	ExecHook   func(ref string, req runner.ExecReq) (runner.ExecResult, error)
 	AttachHook func(req runner.AttachReq, stream io.ReadWriter) (int, error)
 }
 
@@ -333,6 +335,9 @@ func (r *Runner) Exec(_ context.Context, ref string, req runner.ExecReq) (runner
 		return runner.ExecResult{}, err
 	}
 	r.LastEnv = req.Env
+	if r.ExecHook != nil {
+		return r.ExecHook(ref, req)
+	}
 	return runner.ExecResult{Stdout: strings.Join(req.Command, " ")}, nil
 }
 

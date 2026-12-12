@@ -84,7 +84,7 @@ var builtin = []Harness{
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
 		ConfigDirEnv: "CODEX_HOME",
-		LoginHint:    "run `codex login --device-auth` inside one of your Sandboxes; the login is kept in your vault",
+		LoginHint:    "run `codex login --device-auth` in a session's Terminal tab; the login is kept in your vault for all your sessions",
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
 		InstallHint:  "npm install -g @agentclientprotocol/codex-acp",

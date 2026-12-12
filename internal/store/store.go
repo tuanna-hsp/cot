@@ -614,9 +614,13 @@ type Sandbox struct {
 	Error       string `json:"error,omitempty"`
 	LimitsJSON  string `json:"limits_json"`
 	CreatedAt   string `json:"created_at"`
+	// Managed sandboxes belong to one session and live and die with it.
+	Managed bool `json:"managed"`
+	// WorkJSON is the git work found at the last stop ("" = not known).
+	WorkJSON string `json:"-"`
 }
 
-const sbxCols = `x.id, coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at`
+const sbxCols = `x.id, coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
 const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
 func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
@@ -624,7 +628,7 @@ func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
 	var out []*Sandbox
 	for rows.Next() {
 		var x Sandbox
-		if err := rows.Scan(&x.ID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt); err != nil {
+		if err := rows.Scan(&x.ID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)
@@ -645,8 +649,8 @@ func (s *Store) CreateSandbox(ctx context.Context, x *Sandbox, maxRunning int) e
 		if maxRunning > 0 && n >= maxRunning {
 			return fmt.Errorf("%w: %d of %d running sandboxes in use", ErrQuota, n, maxRunning)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt)
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed)
 		return mapErr(err)
 	})
 }
@@ -702,6 +706,12 @@ func (s *Store) CountSandboxesOfSnapshot(ctx context.Context, snapshotID string)
 // SetSandboxStatus updates a sandbox's status and error text.
 func (s *Store) SetSandboxStatus(ctx context.Context, id, status, errText string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET status=?, error=? WHERE id=?`, status, errText, id)
+	return err
+}
+
+// SetSandboxWork stores the git work found in a sandbox ("" = not known).
+func (s *Store) SetSandboxWork(ctx context.Context, id, workJSON string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET work_json=? WHERE id=?`, workJSON, id)
 	return err
 }
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sugetek/twinbox/internal/audit"
 	"github.com/sugetek/twinbox/internal/authz"
@@ -33,6 +34,9 @@ func invalid(format string, a ...any) error {
 type Defaults struct {
 	Limits     runner.Limits
 	MaxRunning int
+	// IdleTimeout pauses a session's sandbox after this long without
+	// activity; 0 disables it.
+	IdleTimeout time.Duration
 }
 
 // Service is the control plane core.
@@ -115,6 +119,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	for _, x := range sbxs {
 		st, ok := seen[x.DriverRef]
+		if x.Managed {
+			// twinboxd stopped between creating a sandbox and its session.
+			if es, err := s.Store.ListSessions(ctx, x.ID); err == nil && len(es) == 0 {
+				s.discardSandbox(ctx, x)
+				continue
+			}
+		}
 		switch {
 		case !ok:
 			if x.Status != store.SandboxError {
@@ -130,7 +141,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		if ok && st == "running" {
 			s.resumePumps(ctx, x)
 		} else {
-			s.endSessions(ctx, x, "the sandbox is not running")
+			s.endSessions(ctx, x, "Session ended: the sandbox is not running")
 		}
 	}
 	tpls, err := s.Store.ListTemplates(ctx)
@@ -293,7 +304,7 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 		return nil, err
 	}
 	for _, x := range sbxs {
-		s.endSessions(ctx, x, "the owner was removed")
+		s.endSessions(ctx, x, "Session ended: the owner was removed")
 		if err := s.Runner.DetachCredentials(ctx, x.DriverRef); err != nil && !errors.Is(err, runner.ErrNotFound) {
 			res.Errors = append(res.Errors, fmt.Sprintf("detach %s: %v", x.Name, err))
 		}
@@ -679,6 +690,8 @@ type CloneReq struct {
 	Template string        `json:"template"`
 	Label    string        `json:"label,omitempty"` // default: latest
 	Limits   runner.Limits `json:"limits,omitempty"`
+
+	managed bool // owned by a session
 }
 
 func (s *Service) dirHarnesses() []harness.Harness {
@@ -725,7 +738,7 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 	}
 	limJSON, _ := json.Marshal(lim)
 	x := &store.Sandbox{ID: ident.Random(8), SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
-		DriverRef: "sbx-" + ident.Random(6), Status: store.SandboxProvisioning, LimitsJSON: string(limJSON)}
+		DriverRef: "sbx-" + ident.Random(6), Status: store.SandboxProvisioning, LimitsJSON: string(limJSON), Managed: req.managed}
 	if err := s.Store.CreateSandbox(ctx, x, actor.MaxRunningSandboxes); err != nil {
 		return nil, err
 	}
@@ -788,9 +801,11 @@ func (s *Service) SetSandboxRunning(ctx context.Context, actor *store.User, name
 				return nil, fmt.Errorf("%w: %d of %d running sandboxes in use", store.ErrQuota, n, actor.MaxRunningSandboxes)
 			}
 		}
+		_ = s.Store.SetSandboxWork(ctx, x.ID, "")
 		err = s.Runner.StartSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
 	} else {
-		s.endSessions(ctx, x, "the sandbox was stopped")
+		s.rememberWork(ctx, x)
+		s.endSessions(ctx, x, "Session ended: the sandbox was stopped")
 		err = s.Runner.StopSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
 	}
 	if err != nil {
@@ -810,7 +825,7 @@ func (s *Service) DeleteSandbox(ctx context.Context, actor *store.User, name str
 	if err != nil {
 		return err
 	}
-	s.endSessions(ctx, x, "the sandbox was deleted")
+	s.endSessions(ctx, x, "Session ended: the sandbox was deleted")
 	if x.Status == store.SandboxRunning {
 		// Keep refreshed copy_in_writeback credentials.
 		_ = s.Runner.StopSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
@@ -893,6 +908,7 @@ func (s *Service) SandboxShell(ctx context.Context, actor *store.User, name stri
 	}
 	ar := attachReq(req, s.sandboxEnv(ctx, actor))
 	return func(ctx context.Context, stream io.ReadWriter) (int, error) {
+		defer s.trackAttach(x.ID)()
 		return s.Runner.Attach(ctx, x.DriverRef, ar, stream)
 	}, nil
 }
@@ -976,6 +992,7 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "auth.connect", "auth_connection", actor.ID+"/"+h.ID, map[string]any{"strategy": h.Strategy, "label": label})
+	s.reloadAgents(ctx, actor, h.ID)
 	return c, nil
 }
 

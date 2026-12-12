@@ -35,8 +35,9 @@ for u in alice:2001 bob:2002; do
 done
 rm -rf "$SHOTS" && install -d -m0777 "$SHOTS"
 
+IDLE=30m
 start_twinboxd() {
-  twinboxd --bootstrap-admin root:0 --data-dir "$DATA" --web-listen "$WEB" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >>"$LOG" 2>&1 &
+  twinboxd --bootstrap-admin root:0 --data-dir "$DATA" --web-listen "$WEB" --idle-timeout "$IDLE" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >>"$LOG" 2>&1 &
   TWINBOXD=$!
   for _ in $(seq 1 50); do [ -S "$SOCK" ] && curl -s -o /dev/null "http://$WEB/" && break; sleep 0.2; done
 }
@@ -54,18 +55,19 @@ twinbox user add bob --unix-uid 2002 >/dev/null
 echo "==> template $TPL (base image + twinbox-agent with the echo harness)"
 t0=$(date +%s)
 twinbox template create "$TPL" --image debian/12 >/dev/null
-twinbox snapshot create "$TPL" --notes "e2e: bare debian" >/dev/null
+twinbox template shell "$TPL" -- sh -c 'apt-get update -qq && apt-get install -y -qq git' >/dev/null 2>&1
+twinbox snapshot create "$TPL" --notes "e2e: debian with git" >/dev/null
 echo "    ready in $(( $(date +%s) - t0 ))s"
 
 echo "==> web guards"
 http_is "alice is identified by her socket's uid" 200 alice "http://$WEB/api/v1/whoami"
 http_is "nobody (unmapped uid) is rejected" 401 nobody "http://$WEB/api/v1/whoami"
 http_is "foreign Host header is refused (DNS rebinding)" 421 alice -H 'Host: evil.example:7780' "http://$WEB/api/v1/whoami"
-http_is "POST without the CSRF header is refused" 403 alice -X POST "http://$WEB/api/v1/sandboxes" -d '{}'
-http_is "cross-origin POST is refused" 403 alice -X POST -H 'X-Twinbox-Request: 1' -H 'Origin: http://evil.example' "http://$WEB/api/v1/sandboxes" -d '{}'
+http_is "POST without the CSRF header is refused" 403 alice -X POST "http://$WEB/api/v1/sessions" -d '{}'
+http_is "cross-origin POST is refused" 403 alice -X POST -H 'X-Twinbox-Request: 1' -H 'Origin: http://evil.example' "http://$WEB/api/v1/sessions" -d '{}'
 http_is "release build ignores the dev identity header" 401 nobody -H 'X-Twinbox-Dev-User: root' "http://$WEB/api/v1/whoami"
 
-echo "==> browser as alice: sandbox, echo session, approval, terminal"
+echo "==> browser as alice: start an echo session, approval, terminal"
 if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs create "http://$WEB" "$SHOTS"; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
 
 SID=$(sed -n 's#.*/sessions/##p' "$SHOTS/session-url" 2>/dev/null || true)
@@ -75,7 +77,8 @@ http_is "bob cannot read alice's session" 404 bob "http://$WEB/api/v1/sessions/$
 http_is "bob cannot stream alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/events"
 http_is "bob cannot prompt alice's session" 404 bob -X POST -H 'X-Twinbox-Request: 1' "http://$WEB/api/v1/sessions/$SID/prompt" -d '{"text":"hi"}'
 http_is "admin cannot read alice's conversation either" 404 root "http://$WEB/api/v1/sessions/$SID"
-REF=$(runuser -u alice -- twinbox --json sandbox show demo | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
+SBX=$(runuser -u alice -- curl -s "http://$WEB/api/v1/sessions/$SID" | sed -n 's/.*"sandbox": *"\([^"]*\)".*/\1/p')
+REF=$(runuser -u alice -- twinbox --json sandbox show "$SBX" | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
 check "agent token is root-only inside the sandbox" test "$(incus exec "$REF" -- stat -c '%U %a' /etc/twinbox/agent-token)" = "root 600"
 check "agent token is not in instance config" bash -c "! incus config show $REF | grep -qi token"
 check "agent refuses calls without the token" bash -c "curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/twinbox/agents/$REF.sock http://agent/v1/sessions | grep -q 401"
@@ -90,12 +93,19 @@ stop_twinboxd
 start_twinboxd
 if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs resume "http://$WEB" "$SHOTS"; then ok "session resumes after twinboxd restart"; else bad "session resumes after twinboxd restart"; fi
 
-echo "==> stopping the sandbox ends its sessions"
-runuser -u alice -- twinbox sandbox stop demo >/dev/null
-check "session is ended" bash -c "runuser -u alice -- curl -s http://$WEB/api/v1/sessions/$SID | grep -q '\"status\": \"ended\"'"
+echo "==> an inactive session is paused, and a message resumes it (up to 2 minutes)"
+http_is "bob cannot delete alice's session" 404 bob -X DELETE -H 'X-Twinbox-Request: 1' "http://$WEB/api/v1/sessions/$SID"
+stop_twinboxd
+IDLE=20s
+start_twinboxd
+state() { incus query "/1.0/instances/$REF" | sed -n 's/.*"status": *"\([^"]*\)".*/\1/p'; }
+for _ in $(seq 1 60); do [ "$(state)" = Stopped ] && break; sleep 2; done
+check "the idle session's sandbox is stopped" test "$(state)" = Stopped
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs paused "http://$WEB" "$SHOTS"; then ok "paused session resumes, then is deleted"; else bad "paused session resumes, then is deleted"; fi
+check "deleting the session removed its sandbox" bash -c "! incus info $REF"
 
 if [ -z "${KEEP:-}" ]; then
-  runuser -u alice -- twinbox sandbox rm demo >/dev/null 2>&1 || true
+  runuser -u alice -- twinbox sandbox rm "$SBX" >/dev/null 2>&1 || true
   twinbox template rm "$TPL" >/dev/null 2>&1 || true
 fi
 stop_twinboxd
