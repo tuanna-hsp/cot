@@ -122,6 +122,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		opErr(w, sess.SetMode(req.ModeID))
 	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/config", withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
+		var req proto.ConfigReq
+		if !decode(w, r, &req) {
+			return
+		}
+		opErr(w, sess.SetConfig(req.ID, req.Value))
+	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/stop", withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
 		sess.Stop()
 		w.WriteHeader(http.StatusNoContent)

@@ -97,7 +97,7 @@ var builtin = []Harness{
 	{
 		ID: "gh", DisplayName: "GitHub CLI / git over HTTPS", Strategy: EnvToken,
 		TokenEnv:  "GH_TOKEN",
-		LoginHint: "create a fine-grained token and paste it into `twinbox auth set-token gh`",
+		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Twinbox uses it to list and clone repositories, push, and open pull requests.",
 		StatusCmd: []string{"gh", "auth", "status"},
 	},
 	{

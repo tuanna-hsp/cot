@@ -15,6 +15,7 @@ package incus
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -805,8 +806,45 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 	return runner.CloneResult{TotalMS: time.Since(start).Milliseconds()}, nil
 }
 
+// cfgAgent records the hash of the agent binary installed in a Sandbox.
+const cfgAgent = "user.twinbox.agent-sha256"
+
+// updateAgent installs the current agent binary in a stopped Sandbox whose
+// snapshot or last start had another one.
+func (d *Driver) updateAgent(ref string) error {
+	bin, err := os.ReadFile(d.cfg.AgentBinary)
+	if err != nil {
+		return fmt.Errorf("read agent binary: %w", err)
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(bin))
+	inst, etag, err := d.c.GetInstance(ref)
+	if err != nil {
+		return d.wrapNotFound(err)
+	}
+	if inst.Config[cfgAgent] == sum {
+		return nil
+	}
+	if err := d.pushFile(ref, "/usr/local/bin/twinbox-agent", bin, 0o755); err != nil {
+		return fmt.Errorf("install agent: %w", err)
+	}
+	put := inst.Writable()
+	put.Config[cfgAgent] = sum
+	op, err := d.c.UpdateInstance(ref, put, etag)
+	if err != nil {
+		return err
+	}
+	return op.Wait()
+}
+
 // StartSandbox starts a Sandbox, waits for its agent and copies credentials in.
 func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
+	if st, err := d.status(ref); err != nil {
+		return err
+	} else if st == "stopped" {
+		if err := d.updateAgent(ref); err != nil {
+			return err
+		}
+	}
 	if err := d.Start(ctx, ref); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}

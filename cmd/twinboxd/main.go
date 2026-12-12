@@ -24,6 +24,7 @@ import (
 	"github.com/sugetek/twinbox/internal/auth"
 	"github.com/sugetek/twinbox/internal/client"
 	"github.com/sugetek/twinbox/internal/driver/incus"
+	"github.com/sugetek/twinbox/internal/github"
 	"github.com/sugetek/twinbox/internal/harness"
 	"github.com/sugetek/twinbox/internal/runner"
 	"github.com/sugetek/twinbox/internal/service"
@@ -122,6 +123,8 @@ func run(log *slog.Logger, cfg config) error {
 	svc := &service.Service{
 		Store: st, Runner: drv, RunnerID: "local", Harnesses: harness.Builtin(),
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log,
+		// Overridden only by the end-to-end tests.
+		GitHub: github.Client{BaseURL: os.Getenv("TWINBOX_GITHUB_API")},
 	}
 	if err := svc.RegisterRunner(ctx); err != nil {
 		return fmt.Errorf("register runner: %w", err)

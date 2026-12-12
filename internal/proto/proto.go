@@ -36,6 +36,8 @@ const (
 	KindSessionEnded    = "session.ended"
 	KindSystemNotice    = "system.notice"
 	KindCommandsUpdated = "session.commands"
+	KindConfigUpdated   = "session.config" // model, effort, ... (ConfigPayload)
+	KindUsage           = "session.usage"  // context usage; also sent ephemerally
 )
 
 // Event is one normalized session event.
@@ -56,6 +58,13 @@ type StartSessionReq struct {
 	UID     uint32            `json:"uid"`
 	// ProviderSessionID resumes an ACP session (session/load) if supported.
 	ProviderSessionID string `json:"provider_session_id,omitempty"`
+	// AdditionalDirs are further workspace roots besides Cwd, for harnesses
+	// that support them.
+	AdditionalDirs []string `json:"additional_dirs,omitempty"`
+	// ModeID and Config (ACP config option id -> value) are the user's
+	// choices, applied before the session accepts prompts.
+	ModeID string            `json:"mode_id,omitempty"`
+	Config map[string]string `json:"config,omitempty"`
 }
 
 // SessionInfo is the agent's view of a session.
@@ -83,6 +92,24 @@ type ModeReq struct {
 	ModeID string `json:"mode_id"`
 }
 
+// ConfigReq sets a harness config option such as the model.
+type ConfigReq struct {
+	ID    string `json:"id"`
+	Value string `json:"value"`
+}
+
+// ConfigPayload carries the harness's current ACP config options.
+type ConfigPayload struct {
+	Options json.RawMessage `json:"options"`
+}
+
+// UsagePayload is how much of the context window is in use, in tokens.
+type UsagePayload struct {
+	Used int64           `json:"used"`
+	Size int64           `json:"size"`
+	Cost json.RawMessage `json:"cost,omitempty"`
+}
+
 // AckReq drops durable events up to Seq from the outbox.
 type AckReq struct {
 	Seq int64 `json:"seq"`
@@ -101,7 +128,8 @@ type SessionStartedPayload struct {
 	ProviderSessionID string          `json:"provider_session_id"`
 	AgentName         string          `json:"agent_name,omitempty"`
 	AgentVersion      string          `json:"agent_version,omitempty"`
-	Modes             json.RawMessage `json:"modes,omitempty"` // ACP SessionModeState
+	Modes             json.RawMessage `json:"modes,omitempty"`  // ACP SessionModeState
+	Config            json.RawMessage `json:"config,omitempty"` // ACP config options
 	Resumed           bool            `json:"resumed,omitempty"`
 }
 

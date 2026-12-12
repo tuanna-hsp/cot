@@ -25,6 +25,9 @@ type session struct {
 	cwd    string
 	mode   string
 	turn   int
+	model  string
+	effort string
+	used   int
 	cancel context.CancelFunc
 }
 
@@ -39,7 +42,12 @@ type agent struct {
 // Serve runs the echo agent until in closes.
 func Serve(in io.Reader, out io.Writer, delay time.Duration) error {
 	a := &agent{sessions: map[string]*session{}, Delay: delay}
-	a.conn = acp.NewConn(in, out, a.handle)
+	ready := make(chan struct{}) // a request may arrive before a.conn is set
+	a.conn = acp.NewConn(in, out, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		<-ready
+		return a.handle(ctx, method, params)
+	})
+	close(ready)
 	return a.conn.Err()
 }
 
@@ -56,7 +64,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 	case "initialize":
 		return map[string]any{
 			"protocolVersion":   acp.ProtocolVersion,
-			"agentCapabilities": map[string]any{"loadSession": false},
+			"agentCapabilities": map[string]any{"loadSession": false, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}},
 			"agentInfo":         map[string]string{"name": "twinbox-echo", "version": "1"},
 			"authMethods":       []any{},
 		}, nil
@@ -67,9 +75,35 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		_ = json.Unmarshal(params, &p)
 		id := fmt.Sprintf("echo-%d", time.Now().UnixNano())
 		a.mu.Lock()
-		a.sessions[id] = &session{cwd: p.Cwd, mode: "ask"}
+		s := &session{cwd: p.Cwd, mode: "ask", model: "small", effort: "low"}
+		a.sessions[id] = s
 		a.mu.Unlock()
-		return map[string]any{"sessionId": id, "modes": modes}, nil
+		go a.update(id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []map[string]string{
+			{"name": "compact", "description": "Summarize the conversation to free context"},
+		}})
+		return map[string]any{"sessionId": id, "modes": modes, "configOptions": s.config()}, nil
+	case "session/set_config_option":
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     string `json:"value"`
+		}
+		_ = json.Unmarshal(params, &p)
+		s := a.get(p.SessionID)
+		if s == nil {
+			return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: "unknown session"}
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		switch {
+		case p.ConfigID == "model" && (p.Value == "small" || p.Value == "large"):
+			s.model = p.Value
+		case p.ConfigID == "effort" && (p.Value == "low" || p.Value == "high"):
+			s.effort = p.Value
+		default:
+			return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: "unknown option or value"}
+		}
+		return map[string]any{"configOptions": s.config()}, nil
 	case "session/set_mode":
 		var p struct {
 			SessionID string `json:"sessionId"`
@@ -132,6 +166,30 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
 }
 
+func (s *session) config() []map[string]any {
+	sel := func(id, name, category, cur string, values ...string) map[string]any {
+		var opts []map[string]string
+		for _, v := range values {
+			opts = append(opts, map[string]string{"value": v, "name": strings.ToUpper(v[:1]) + v[1:]})
+		}
+		return map[string]any{"id": id, "name": name, "category": category, "type": "select", "currentValue": cur, "options": opts}
+	}
+	return []map[string]any{
+		sel("model", "Model", "model", s.model, "small", "large"),
+		sel("effort", "Effort", "thought_level", s.effort, "low", "high"),
+	}
+}
+
+func (a *agent) usage(sid string, s *session, add int) {
+	a.mu.Lock()
+	if s.used += add; add < 0 {
+		s.used = 1000
+	}
+	used := s.used
+	a.mu.Unlock()
+	a.update(sid, map[string]any{"sessionUpdate": "usage_update", "used": used, "size": 100000})
+}
+
 func (a *agent) get(id string) *session {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -154,6 +212,12 @@ func (a *agent) stream(ctx context.Context, sid, kind, text string) bool {
 }
 
 func (a *agent) turn(ctx context.Context, sid string, s *session, turn int, mode, prompt string) string {
+	if strings.TrimSpace(prompt) == "/compact" {
+		a.usage(sid, s, -1)
+		a.stream(ctx, sid, "agent_message_chunk", "Compacted the conversation.")
+		return "end_turn"
+	}
+	a.usage(sid, s, 20000)
 	if !a.stream(ctx, sid, "agent_thought_chunk", fmt.Sprintf("The user asked: %q. I'll write it to a file, then answer.", prompt)) {
 		return "cancelled"
 	}

@@ -112,8 +112,8 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev, _ := waitEvent(t, e.svc, e.alice, sess.ID, 0, proto.KindPermissionReq)
-	if got, _ := e.svc.GetSession(ctx, e.alice, sess.ID); got.Status != store.SessionWaiting || got.Title != "hello there" {
-		t.Fatalf("session after permission request: %+v", got)
+	if got := waitStatus(t, e, sess.ID, store.SessionWaiting); got.Title != "hello there" {
+		t.Fatalf("title: %q", got.Title)
 	}
 	var perm proto.PermissionRequestedPayload
 	_ = json.Unmarshal(ev.Payload, &perm)
@@ -137,7 +137,11 @@ func TestSessionLifecycle(t *testing.T) {
 			break
 		}
 	}
-	if userIdx < 0 || all[userIdx+1].Kind != proto.KindTurnStarted {
+	next := userIdx + 1
+	if all[next].Kind == proto.KindCommandsUpdated { // comes at any time
+		next++
+	}
+	if userIdx < 0 || all[next].Kind != proto.KindTurnStarted {
 		t.Fatalf("history order: user message at %d", userIdx)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -150,6 +154,9 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitEvent(t, e.svc, e.alice, sess.ID, done.ID, proto.KindModeChanged)
+	if err := e.svc.SetMode(ctx, e.alice, sess.ID, "ask"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Stopping the sandbox ends the session; prompting resumes both and
 	// starts a new harness process in the same thread.

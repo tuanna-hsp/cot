@@ -32,11 +32,23 @@ type Session struct {
 	ProviderSessionID string          `json:"provider_session_id,omitempty"`
 	Modes             json.RawMessage `json:"modes,omitempty"`
 	ModeID            string          `json:"mode_id,omitempty"`
-	CreatedAt         string          `json:"created_at"`
-	UpdatedAt         string          `json:"updated_at"`
+	// Config is the harness's ACP config options (model, effort, ...).
+	Config json.RawMessage `json:"config,omitempty"`
+	// Picks are the config values the user chose, kept across restarts.
+	Picks map[string]string `json:"-"`
+	// Usage is the last reported context usage ({used, size} in tokens).
+	Usage json.RawMessage `json:"usage,omitempty"`
+	// Changes are the last known totals ({files, additions, deletions}).
+	Changes json.RawMessage `json:"changes,omitempty"`
+	// PendingPrompt is the first message while it has not been sent.
+	PendingPrompt string `json:"pending_prompt,omitempty"`
+	// Branch is the name for branches Twinbox creates for this session.
+	Branch    string `json:"-"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.created_at, e.updated_at`
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.pending_prompt, e.branch, e.created_at, e.updated_at`
 const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
 	LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
@@ -45,13 +57,23 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 	var out []*Session
 	for rows.Next() {
 		var e Session
-		var modes string
+		var modes, config, picks, usage, changes string
 		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.Environment, &e.WorkspaceStatus, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
-			&e.ProviderSessionID, &modes, &e.ModeID, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.PendingPrompt, &e.Branch, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if modes != "" {
 			e.Modes = json.RawMessage(modes)
+		}
+		raw := func(s string) json.RawMessage {
+			if s == "" {
+				return nil
+			}
+			return json.RawMessage(s)
+		}
+		e.Config, e.Usage, e.Changes = raw(config), raw(usage), raw(changes)
+		if picks != "" {
+			_ = json.Unmarshal([]byte(picks), &e.Picks)
 		}
 		out = append(out, &e)
 	}
@@ -62,8 +84,13 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 func (s *Store) CreateSession(ctx context.Context, e *Session) error {
 	e.CreatedAt = now()
 	e.UpdatedAt = e.CreatedAt
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt)
+	picks := ""
+	if len(e.Picks) > 0 {
+		b, _ := json.Marshal(e.Picks)
+		picks = string(b)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at, mode_id, picks_json, pending_prompt, branch)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt, e.ModeID, picks, e.PendingPrompt, e.Branch)
 	return mapErr(err)
 }
 
@@ -115,6 +142,11 @@ type SessionUpdate struct {
 	ProviderSessionID *string
 	Modes             json.RawMessage
 	ModeID            *string
+	Cwd               *string
+	Config            json.RawMessage
+	Picks             map[string]string
+	Usage             json.RawMessage
+	PendingPrompt     *string
 }
 
 // UpdateSession applies u. Setting AgentRef resets the acked seq.
@@ -143,6 +175,22 @@ func (s *Store) UpdateSession(ctx context.Context, id string, u SessionUpdate) e
 	}
 	if u.ModeID != nil {
 		set("mode_id", *u.ModeID)
+	}
+	if u.Cwd != nil {
+		set("cwd", *u.Cwd)
+	}
+	if u.Config != nil {
+		set("config_json", string(u.Config))
+	}
+	if u.Picks != nil {
+		b, _ := json.Marshal(u.Picks)
+		set("picks_json", string(b))
+	}
+	if u.Usage != nil {
+		set("usage_json", string(u.Usage))
+	}
+	if u.PendingPrompt != nil {
+		set("pending_prompt", *u.PendingPrompt)
 	}
 	_, err := s.db.ExecContext(ctx, q+` WHERE id=?`, append(args, id)...)
 	return err

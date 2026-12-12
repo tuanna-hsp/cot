@@ -59,6 +59,7 @@ type Session struct {
 	thoughtBuf strings.Builder
 	perms      map[string]chan string // request id -> option id ("" = cancelled)
 	loading    bool
+	usage      *proto.UsagePayload // latest, not yet stored durably
 
 	conn   *acp.Conn
 	cmd    *exec.Cmd
@@ -358,7 +359,10 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	var init struct {
 		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession bool `json:"loadSession"`
+			LoadSession         bool `json:"loadSession"`
+			SessionCapabilities struct {
+				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 		AgentInfo struct {
 			Name    string `json:"name"`
@@ -380,13 +384,23 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	var sess struct {
 		SessionID string          `json:"sessionId"`
 		Modes     json.RawMessage `json:"modes"`
+		Config    json.RawMessage `json:"configOptions"`
+	}
+	params := func() map[string]any {
+		p := map[string]any{"cwd": req.Cwd, "mcpServers": []any{}}
+		if dirs := init.AgentCapabilities.SessionCapabilities.AdditionalDirectories; len(req.AdditionalDirs) > 0 && len(dirs) > 0 && string(dirs) != "null" {
+			p["additionalDirectories"] = req.AdditionalDirs
+		}
+		return p
 	}
 	resumed := false
 	if req.ProviderSessionID != "" && init.AgentCapabilities.LoadSession {
 		s.mu.Lock()
 		s.loading = true
 		s.mu.Unlock()
-		err = s.conn.Call(ctx, "session/load", map[string]any{"sessionId": req.ProviderSessionID, "cwd": req.Cwd, "mcpServers": []any{}}, &sess)
+		p := params()
+		p["sessionId"] = req.ProviderSessionID
+		err = s.conn.Call(ctx, "session/load", p, &sess)
 		s.mu.Lock()
 		s.loading = false
 		s.mu.Unlock()
@@ -399,7 +413,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: req.Harness + " cannot resume conversations; starting a new one in this thread", Level: "warn"}, true)
 	}
 	if !resumed {
-		if err := s.conn.Call(ctx, "session/new", map[string]any{"cwd": req.Cwd, "mcpServers": []any{}}, &sess); err != nil {
+		if err := s.conn.Call(ctx, "session/new", params(), &sess); err != nil {
 			fail("session/new", err)
 			return
 		}
@@ -407,11 +421,142 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	s.mu.Lock()
 	s.providerID = sess.SessionID
 	s.mu.Unlock()
+	sess.Config = s.applyConfig(ctx, sess.SessionID, sess.Config, req.Config)
+	sess.Modes = s.applyMode(ctx, sess.SessionID, sess.Modes, req.ModeID)
+	sess.Config = syncMode(sess.Config, sess.Modes)
 	s.emit(proto.KindSessionStarted, proto.SessionStartedPayload{
 		ProviderSessionID: sess.SessionID, AgentName: init.AgentInfo.Name, AgentVersion: init.AgentInfo.Version,
-		Modes: sess.Modes, Resumed: resumed,
+		Modes: sess.Modes, Config: sess.Config, Resumed: resumed,
 	}, true)
 	s.setState(StateIdle)
+}
+
+// configOption is the part of an ACP config option needed to apply choices.
+type configOption struct {
+	ID       string          `json:"id"`
+	Category string          `json:"category"`
+	Current  json.RawMessage `json:"currentValue"`
+}
+
+// applyConfig sets the user's choices that differ from the current values and
+// returns the resulting options. The model goes first: it decides which other
+// options exist. A choice the harness no longer offers is only reported.
+func (s *Session) applyConfig(ctx context.Context, sid string, cur json.RawMessage, want map[string]string) json.RawMessage {
+	parse := func() (opts []configOption) {
+		_ = json.Unmarshal(cur, &opts)
+		return opts
+	}
+	var ids []string
+	for _, o := range parse() {
+		if _, ok := want[o.ID]; ok && o.Category == "model" {
+			ids = append([]string{o.ID}, ids...)
+		} else if ok {
+			ids = append(ids, o.ID)
+		}
+	}
+	for _, id := range ids {
+		for _, o := range parse() {
+			var v string
+			if o.ID != id || json.Unmarshal(o.Current, &v) != nil || v == want[id] {
+				continue
+			}
+			next, err := s.callConfig(ctx, sid, id, want[id])
+			if err != nil {
+				s.emit(proto.KindSystemNotice, proto.TextPayload{Text: fmt.Sprintf("could not set %s to %s: %v", id, want[id], err), Level: "warn"}, true)
+			} else if len(next) > 0 {
+				cur = next
+			}
+			break
+		}
+	}
+	return cur
+}
+
+// syncMode copies the current mode into the config options, where some
+// harnesses repeat it: the options were read before the mode was applied.
+func syncMode(config, modes json.RawMessage) json.RawMessage {
+	var m struct {
+		Current string `json:"currentModeId"`
+	}
+	var opts []map[string]any
+	if json.Unmarshal(modes, &m) != nil || m.Current == "" || json.Unmarshal(config, &opts) != nil {
+		return config
+	}
+	changed := false
+	for _, o := range opts {
+		if o["category"] == "mode" && o["currentValue"] != m.Current {
+			o["currentValue"], changed = m.Current, true
+		}
+	}
+	if !changed {
+		return config
+	}
+	b, err := json.Marshal(opts)
+	if err != nil {
+		return config
+	}
+	return b
+}
+
+func (s *Session) callConfig(ctx context.Context, sid, id, value string) (json.RawMessage, error) {
+	var res struct {
+		Config json.RawMessage `json:"configOptions"`
+	}
+	err := s.conn.Call(ctx, "session/set_config_option", map[string]string{"sessionId": sid, "configId": id, "value": value}, &res)
+	if string(res.Config) == "null" {
+		res.Config = nil
+	}
+	return res.Config, err
+}
+
+func (s *Session) applyMode(ctx context.Context, sid string, cur json.RawMessage, want string) json.RawMessage {
+	var m struct {
+		Current   string            `json:"currentModeId"`
+		Available []json.RawMessage `json:"availableModes"`
+	}
+	if want == "" || json.Unmarshal(cur, &m) != nil || m.Current == want {
+		return cur
+	}
+	if err := s.conn.Call(ctx, "session/set_mode", map[string]string{"sessionId": sid, "modeId": want}, nil); err != nil {
+		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: fmt.Sprintf("could not switch to mode %s: %v", want, err), Level: "warn"}, true)
+		return cur
+	}
+	m.Current = want
+	b, _ := json.Marshal(map[string]any{"currentModeId": m.Current, "availableModes": m.Available})
+	return b
+}
+
+// SetConfig changes a harness config option.
+func (s *Session) SetConfig(id, value string) error {
+	s.mu.Lock()
+	sid, st := s.providerID, s.state
+	s.mu.Unlock()
+	if st == StateEnded {
+		return ErrEnded
+	}
+	if sid == "" {
+		return errors.New("session is still starting")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	opts, err := s.callConfig(ctx, sid, id, value)
+	if err != nil {
+		return err
+	}
+	if len(opts) > 0 {
+		s.emit(proto.KindConfigUpdated, proto.ConfigPayload{Options: opts}, true)
+	}
+	return nil
+}
+
+// storeUsage makes the latest usage report durable.
+func (s *Session) storeUsage() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usage != nil {
+		s.emitLocked(proto.KindUsage, s.usage, true)
+		s.usage = nil
+	}
 }
 
 // Stop kills the harness.
@@ -455,6 +600,7 @@ func (s *Session) Prompt(text string) error {
 			"prompt":    []map[string]string{{"type": "text", "text": text}},
 		}, &res)
 		s.flush()
+		s.storeUsage()
 		if err != nil {
 			s.emit(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
 		} else {
@@ -586,6 +732,10 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 		Entries       json.RawMessage `json:"entries"`
 		CurrentModeID string          `json:"currentModeId"`
 		Commands      json.RawMessage `json:"availableCommands"`
+		ConfigOptions json.RawMessage `json:"configOptions"`
+		Used          int64           `json:"used"`
+		Size          int64           `json:"size"`
+		Cost          json.RawMessage `json:"cost"`
 	}
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return
@@ -593,10 +743,28 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 	s.mu.Lock()
 	loading := s.loading
 	s.mu.Unlock()
-	if loading {
-		return // history replay of a resumed session: already stored
+	// A resumed session replays its history, which is already stored.
+	switch u.SessionUpdate {
+	case "available_commands_update", "config_option_update", "usage_update":
+	default:
+		if loading {
+			return
+		}
 	}
 	switch u.SessionUpdate {
+	case "config_option_update":
+		s.emit(proto.KindConfigUpdated, proto.ConfigPayload{Options: u.ConfigOptions}, true)
+	case "usage_update":
+		// Frequent during a turn: stream it, store it when the turn ends.
+		p := proto.UsagePayload{Used: u.Used, Size: u.Size, Cost: u.Cost}
+		s.mu.Lock()
+		s.usage = &p
+		s.emitLocked(proto.KindUsage, p, false)
+		running := s.state == StateRunning || s.state == StateWaiting
+		s.mu.Unlock()
+		if !running {
+			s.storeUsage()
+		}
 	case "agent_message_chunk", "agent_thought_chunk":
 		var b contentBlock
 		if json.Unmarshal(u.Content, &b) != nil || b.Type != "text" {

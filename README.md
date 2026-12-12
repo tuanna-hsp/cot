@@ -58,7 +58,15 @@ Still to come in Milestone 1:
 
 Every session has its own Sandbox, which Twinbox creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
 
-The current focus is local use on one box. Next: checking saved credentials, a Git/diff view, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
+In a session you can:
+
+- **Pick repositories** when you start: several at once, from the environment, your GitHub account or an https URL, each with a base branch. Twinbox clones what is missing and puts each one on a new `twinbox/...` branch.
+- **Choose the model, effort and mode** at the start or at any time, also while the session is paused. The choices survive restarts. The agent itself says what it offers, so the first session with an agent starts with its defaults.
+- **See the context usage** and compact the conversation.
+- **Review the changes** per repository, then commit, push and open a pull request. Twinbox never commits to the base branch and never force-pushes.
+- Type `@` to mention a file and `/` to run one of the agent's commands.
+
+The current focus is local use on one box. Next: checking saved credentials, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
 
 ## Getting started (Linux host)
 
@@ -97,19 +105,20 @@ twinbox template shell myapp -- bash -c "$(cat scripts/template/install-agents.s
 twinbox snapshot create myapp
 ```
 
-Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page.
+Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
 
 To add a teammate, an admin runs `twinbox user add bob --unix-uid 1001`. Bob then uses his own `twinbox` against the same socket. Behind a TLS-intercepting proxy, start `twinboxd` with `--trust-bundle /path/ca.pem`.
 
 `sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
 
-`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also checks the idle pause, the resume and the unsaved-work warning. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `twinboxd` restart. Screenshots go to `/tmp/twinbox-shots`.
+`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also goes from picked repositories to a pull request (against a fake GitHub), and checks the idle pause, the resume and the unsaved-work warning. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `twinboxd` restart. Screenshots go to `/tmp/twinbox-shots`.
 
 ## Repository layout
 
 | Path | What |
 | --- | --- |
 | `cmd/twinboxd`, `cmd/twinbox`, `cmd/twinbox-agent` | Daemon, CLI, in-sandbox agent |
+| `internal/github` | The GitHub API calls: repositories, branches, pull requests |
 | `internal/acp`, `internal/agentd`, `internal/proto` | ACP JSON-RPC, the agent's session runtime and outbox, the twinboxd↔agent contract |
 | `internal/web`, `apps/web` | Guarded loopback web listener with the embedded UI, and the React UI source |
 | `internal/runner`, `internal/driver/incus` | Runner interface and the Incus driver |

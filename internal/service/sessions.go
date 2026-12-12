@@ -39,8 +39,9 @@ type live struct {
 	pumps  map[string]*pump                                 // session id -> pump
 	agents map[string]*http.Client                          // sandbox driver ref -> client
 
-	locks    map[string]*sync.Mutex // sandbox id -> lifecycle lock
-	attached map[string]int         // sandbox id -> open terminals
+	locks    map[string]*sync.Mutex        // sandbox id -> lifecycle lock
+	attached map[string]int                // sandbox id -> open terminals and running git actions
+	setups   map[string]context.CancelFunc // session id -> cancels its setup
 }
 
 type pump struct {
@@ -51,7 +52,7 @@ type pump struct {
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
 		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
-			locks: map[string]*sync.Mutex{}, attached: map[string]int{}}
+			locks: map[string]*sync.Mutex{}, attached: map[string]int{}, setups: map[string]context.CancelFunc{}}
 	})
 	return s.live
 }
@@ -370,8 +371,20 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 				u.ModeID = &m.CurrentModeID
 			}
 		}
+		if len(p.Config) > 0 && string(p.Config) != "null" {
+			u.Config = p.Config
+		}
 		_ = s.Store.UpdateSession(ctx, sessionID, u)
+		s.rememberOptions(ctx, sessionID)
 		status = store.SessionIdle
+	case proto.KindConfigUpdated:
+		var p proto.ConfigPayload
+		if json.Unmarshal(ev.Payload, &p) == nil && len(p.Options) > 0 && string(p.Options) != "null" {
+			_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Config: p.Options})
+			s.rememberOptions(ctx, sessionID)
+		}
+	case proto.KindUsage:
+		_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Usage: ev.Payload})
 	case proto.KindModeChanged:
 		var p struct {
 			ModeID string `json:"mode_id"`
@@ -385,12 +398,30 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 		status = store.SessionWaiting
 	case proto.KindTurnCompleted, proto.KindTurnFailed:
 		status = store.SessionIdle
+		go s.refreshTotals(sessionID)
 	case proto.KindSessionEnded:
 		status = store.SessionEnded
 	}
 	if status != "" {
 		s.setSessionStatus(ctx, sessionID, status)
 	}
+}
+
+// rememberOptions keeps what the harness offers, to choose from in the next
+// new session.
+func (s *Service) rememberOptions(ctx context.Context, sessionID string) {
+	if e, err := s.Store.GetSession(ctx, sessionID); err == nil && len(e.Config)+len(e.Modes) > 0 {
+		_ = s.Store.SetHarnessOptions(ctx, e.OwnerUserID, e.HarnessID, store.HarnessOptions{Config: e.Config, Modes: e.Modes})
+	}
+}
+
+// HarnessOptions returns the models, modes etc. each harness offered the actor
+// in their last session.
+func (s *Service) HarnessOptions(ctx context.Context, actor *store.User) (map[string]store.HarnessOptions, error) {
+	if err := authz.Can(actor, authz.SelfRead, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	return s.Store.ListHarnessOptions(ctx, actor.ID)
 }
 
 // endSessions stops a sandbox's live sessions before it stops or goes away:
@@ -443,7 +474,12 @@ func (s *Service) resumePumps(ctx context.Context, x *store.Sandbox) {
 		return
 	}
 	for _, e := range sessions {
-		if e.Status != store.SessionEnded {
+		switch {
+		case e.Status == store.SessionEnded:
+		case e.AgentRef == "":
+			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Setting up this session was interrupted. Send a message to try again.", Level: "warn"})
+			s.setSessionStatus(ctx, e.ID, store.SessionEnded)
+		default:
 			s.startPump(e.ID, x)
 		}
 	}
@@ -531,7 +567,7 @@ func (s *Service) createSession(ctx context.Context, actor *store.User, x *store
 	if err := s.Store.CreateSession(ctx, e); err != nil {
 		return nil, err
 	}
-	if err := s.startAgentSession(ctx, actor, x, e); err != nil {
+	if err := s.startAgentSession(ctx, actor, x, e, nil); err != nil {
 		_ = s.Store.DeleteSession(context.WithoutCancel(ctx), e.ID)
 		return nil, err
 	}
@@ -539,13 +575,14 @@ func (s *Service) createSession(ctx context.Context, actor *store.User, x *store
 	return s.Store.GetSession(ctx, e.ID)
 }
 
-func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) error {
+func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session, dirs []string) error {
 	h, err := s.Harnesses.Get(e.HarnessID)
 	if err != nil {
 		return err
 	}
 	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner),
-		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID}
+		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID,
+		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks}
 	if err := s.agentDo(ctx, x, "POST", "/v1/sessions", req, nil); err != nil {
 		return err
 	}
@@ -658,31 +695,34 @@ func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string
 	if e, err = s.Store.GetSession(ctx, id); err != nil {
 		return err
 	}
-	if e.Status == store.SessionEnded {
-		ref := e.ID + "-" + ident.Random(2)
-		starting := store.SessionStarting
-		if err := s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{AgentRef: &ref, Status: &starting}); err != nil {
-			return err
-		}
-		e.AgentRef = ref
+	switch e.Status {
+	case store.SessionEnded:
 		s.setSessionStatus(ctx, e.ID, store.SessionStarting)
-		s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Restarting the agent", Level: "info"})
-		if err := s.startAgentSession(ctx, actor, x, e); err != nil {
-			s.setSessionStatus(ctx, e.ID, store.SessionEnded)
+		if e.AgentRef != "" {
+			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Restarting the agent", Level: "info"})
+		}
+		if err := s.launch(ctx, actor, x, e); err != nil {
 			return err
 		}
-	}
-	if e.Status == store.SessionEnded || e.Status == store.SessionStarting {
+	case store.SessionStarting:
 		if err := s.waitStarted(ctx, e.ID, 90*time.Second); err != nil {
 			return err
 		}
 	}
-	if e.Title == "" {
+	return s.deliver(ctx, x, e, text)
+}
+
+// deliver sends a message to a ready agent.
+func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Session, text string) error {
+	none := ""
+	u := store.SessionUpdate{PendingPrompt: &none}
+	if e.Title == "" && !strings.HasPrefix(text, "/") {
 		t := titleFrom(text)
-		_ = s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{Title: &t})
+		u.Title = &t
 	}
+	_ = s.Store.UpdateSession(ctx, e.ID, u)
 	s.record(ctx, e.ID, proto.KindUserMessage, proto.TextPayload{Text: text})
-	err = s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/prompt", proto.PromptReq{Text: text}, nil)
+	err := s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/prompt", proto.PromptReq{Text: text}, nil)
 	var ae *agentError
 	if errors.As(err, &ae) && ae.Code == http.StatusConflict {
 		s.record(context.WithoutCancel(ctx), e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Message not sent: " + ae.Msg, Level: "warn"})
@@ -725,18 +765,64 @@ func (s *Service) ResolvePermission(ctx context.Context, actor *store.User, id s
 	return err
 }
 
-// SetMode switches the harness mode (e.g. ask vs. autonomous).
+// SetMode switches the harness mode (e.g. ask vs. autonomous). For a paused
+// session it applies when the agent restarts.
 func (s *Service) SetMode(ctx context.Context, actor *store.User, id, mode string) error {
-	e, x, err := s.liveSession(ctx, actor, id)
+	e, x, err := s.ownSession(ctx, actor, id)
 	if err != nil {
 		return err
 	}
-	err = s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/mode", proto.ModeReq{ModeID: mode}, nil)
+	if e.Status == store.SessionEnded {
+		return s.Store.UpdateSession(ctx, id, store.SessionUpdate{ModeID: &mode})
+	}
+	return choiceErr(s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/mode", proto.ModeReq{ModeID: mode}, nil))
+}
+
+func choiceErr(err error) error {
 	var ae *agentError
 	if errors.As(err, &ae) && ae.Code < 500 {
 		return invalid("%s", ae.Msg)
 	}
 	return err
+}
+
+// SetConfig changes a harness option such as the model or effort. The choice
+// is kept when the agent restarts.
+func (s *Service) SetConfig(ctx context.Context, actor *store.User, id string, req proto.ConfigReq) error {
+	if req.ID == "" || len(req.ID)+len(req.Value) > 500 {
+		return invalid("invalid option")
+	}
+	e, x, err := s.ownSession(ctx, actor, id)
+	if err != nil {
+		return err
+	}
+	u := store.SessionUpdate{Picks: map[string]string{req.ID: req.Value}}
+	for k, v := range e.Picks {
+		if k != req.ID {
+			u.Picks[k] = v
+		}
+	}
+	if e.Status == store.SessionEnded {
+		u.Config = patchConfig(e.Config, req.ID, req.Value)
+	} else if err := choiceErr(s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/config", req, nil)); err != nil {
+		return err
+	}
+	return s.Store.UpdateSession(ctx, id, u)
+}
+
+// patchConfig sets the current value of one option in ACP config options.
+func patchConfig(config json.RawMessage, id, value string) json.RawMessage {
+	var opts []map[string]any
+	if json.Unmarshal(config, &opts) != nil {
+		return nil
+	}
+	for _, o := range opts {
+		if o["id"] == id {
+			o["currentValue"] = value
+		}
+	}
+	b, _ := json.Marshal(opts)
+	return b
 }
 
 // StopSession stops the harness and pauses the session's own sandbox; the
@@ -747,6 +833,7 @@ func (s *Service) StopSession(ctx context.Context, actor *store.User, id string)
 		return err
 	}
 	if x.Managed {
+		s.cancelSetup(id)
 		defer s.lockWorkspace(x.ID)()
 		return s.pause(ctx, x, "Paused. Send a message to continue.")
 	}
@@ -768,6 +855,7 @@ func (s *Service) DeleteSession(ctx context.Context, actor *store.User, id strin
 	if err != nil {
 		return err
 	}
+	s.cancelSetup(id)
 	defer s.lockWorkspace(x.ID)()
 	if !s.sharedSandbox(ctx, x) {
 		if x, err = s.Store.GetSandboxByID(ctx, x.ID); err != nil {

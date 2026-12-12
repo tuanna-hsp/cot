@@ -37,6 +37,21 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		// Finish (or clean up) even if the browser goes away.
 		return svc.StartSession(context.WithoutCancel(r.Context()), u, req)
 	}))
+	m.HandleFunc("GET "+v+"/harness-options", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.HarnessOptions(r.Context(), u)
+	}))
+	m.HandleFunc("GET "+v+"/github/repos", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GitHubRepos(r.Context(), u)
+	}))
+	m.HandleFunc("GET "+v+"/github/branches", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GitHubBranches(r.Context(), u, r.URL.Query().Get("repo"))
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/changes", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SessionChanges(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("scope"))
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/files", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SessionFiles(r.Context(), u, r.PathValue("id"))
+	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/work", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionWork(r.Context(), u, r.PathValue("id"))
 	}))
@@ -69,6 +84,25 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 				return nil, err
 			}
 			return nil, svc.SetMode(ctx, u, id, req.ModeID)
+		case "config":
+			var req proto.ConfigReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return nil, svc.SetConfig(ctx, u, id, req)
+		case "commit", "push", "pr":
+			var req service.GitReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			ctx = context.WithoutCancel(ctx)
+			switch r.PathValue("action") {
+			case "commit":
+				return nil, svc.Commit(ctx, u, id, req)
+			case "push":
+				return nil, svc.Push(ctx, u, id, req)
+			}
+			return svc.CreatePR(ctx, u, id, req)
 		case "stop":
 			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
 		case "resume":

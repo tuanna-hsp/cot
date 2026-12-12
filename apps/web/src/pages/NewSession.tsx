@@ -1,13 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { get, post, type AuthStatus, type Harness, type Session, type Snapshot } from "../lib/api";
+import { get, post, type AuthStatus, type Harness, type HarnessOptions, type RepoPick, type Session, type Snapshot } from "../lib/api";
+import { choosable, OptionSelects } from "../components/Options";
+import { RepoPicker } from "../components/RepoPicker";
 import { Button, Empty, ErrorText, inputCls, Spinner } from "../components/ui";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`twinbox.${k}`) ?? "",
   set: (k: string, v: string) => localStorage.setItem(`twinbox.${k}`, v),
 };
+
+function rememberedRepos(env: string): RepoPick[] {
+  try {
+    const v = JSON.parse(remember.get(`repos.${env}`) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
 
 // The home page: say what you want done; Twinbox prepares a private copy of
 // the environment for it.
@@ -27,16 +38,38 @@ export function NewSessionPage() {
   const agents = (harnesses.data ?? []).filter((h) => h.acp_command?.length);
   const connected = (h: Harness) => h.strategy !== "env_token" || !!auth.data?.find((a) => a.id === h.id)?.connection;
   const agent = agents.find((h) => h.id === agentPick) ?? agents.find((h) => h.id === "claude") ?? agents[0];
+  const snap = (snaps.data ?? []).filter((s) => s.template === env).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+
+  const [repos, setRepos] = useState<RepoPick[]>([]);
+  useEffect(() => { if (env) setRepos(rememberedRepos(env)); }, [env]);
+
+  // The agent's options are known after its first session. Model and effort
+  // start as last used; the permission mode does not.
+  const known = useQuery({ queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options"), staleTime: 0 });
+  const options = agent && known.data?.[agent.id];
+  const [config, setConfig] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState("");
+  useEffect(() => { setConfig({}); setMode(""); }, [agent?.id]);
+
   const ready = !!env && !!agent && connected(agent);
 
   const start = useMutation({
-    mutationFn: () => post<Session>("/sessions", { template: env, harness: agent!.id, prompt: prompt.trim() || undefined }),
+    mutationFn: () =>
+      post<Session>("/sessions", {
+        template: env,
+        harness: agent!.id,
+        prompt: prompt.trim() || undefined,
+        repos,
+        mode_id: mode || undefined,
+        config: Object.fromEntries(choosable(options?.config).map((o) => [o.id, config[o.id] ?? o.currentValue])),
+      }),
     onSuccess: (s) => {
       remember.set("environment", env!);
       remember.set("agent", agent!.id);
+      remember.set(`repos.${env}`, JSON.stringify(repos));
       qc.setQueryData(["session", s.id], s);
       qc.invalidateQueries({ queryKey: ["sessions"] });
-      nav(`/sessions/${s.id}`, { state: { prompt: prompt.trim() } });
+      nav(`/sessions/${s.id}`);
     },
   });
   const submit = () => ready && !start.isPending && start.mutate();
@@ -76,6 +109,19 @@ export function NewSessionPage() {
                 }
               }}
             />
+            <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
+            {options && (
+              <div className="flex flex-wrap items-center gap-1">
+                <OptionSelects
+                  config={options.config}
+                  values={config}
+                  modes={options.modes ? [{ id: "", name: "Default mode" }, ...options.modes.availableModes] : undefined}
+                  mode={mode}
+                  onConfig={(id, value) => setConfig((c) => ({ ...c, [id]: value }))}
+                  onMode={setMode}
+                />
+              </div>
+            )}
             <div className="flex flex-wrap items-end gap-3">
               <label className="min-w-40 flex-1 text-xs text-slate-400">
                 Environment

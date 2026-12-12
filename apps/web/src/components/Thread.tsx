@@ -3,8 +3,10 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { diffLines } from "diff";
-import { get, post, streamSession, type Session, type SessionEvent } from "../lib/api";
-import { Badge, Button, cx, ErrorText, Spinner, useToast } from "./ui";
+import { get, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
+import { Badge, Button, cx, Spinner, useToast } from "./ui";
+import { Composer } from "./Composer";
+import { ContextMeter, OptionSelects } from "./Options";
 
 // ---------------------------------------------------------------------------
 // Event projection
@@ -38,9 +40,11 @@ type State = {
   lastId: number;
   status?: string;
   planKey?: string;
+  usage?: Usage;
+  commands: Command[];
 };
 
-const initial: State = { items: [], live: { agent: "", thought: "" }, lastId: 0 };
+const initial: State = { commands: [], items: [], live: { agent: "", thought: "" }, lastId: 0 };
 
 function mergeTool(a: Tool, b: Tool): Tool {
   return {
@@ -63,6 +67,12 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
   switch (e.kind) {
     case "session.status":
       next.status = p.status;
+      return next;
+    case "session.usage":
+      next.usage = { used: p.used, size: p.size };
+      return next;
+    case "session.commands":
+      next.commands = p.commands ?? [];
       return next;
     case "agent.delta":
       next.live = { ...s.live, agent: s.live.agent + (p.text ?? "") };
@@ -322,9 +332,7 @@ export function SessionBadge({ s }: { s: string }) {
   return <Badge status={s}>{statusText[s] ?? s}</Badge>;
 }
 
-// firstPrompt is shown until the server has recorded it (the agent must start
-// first).
-export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }) {
+export function Thread({ id }: { id: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [st, dispatch] = useReducer(reduce, initial);
@@ -339,7 +347,8 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
       id,
       (e) => {
         dispatch(e);
-        if (e.kind === "session.status" || e.kind === "session.started" || e.kind === "session.mode_changed") {
+        if (e.kind === "session.changes") qc.invalidateQueries({ queryKey: ["changes", id] });
+        if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes"].includes(e.kind)) {
           qc.invalidateQueries({ queryKey: ["session", id] });
           qc.invalidateQueries({ queryKey: ["sessions"] });
         }
@@ -354,7 +363,8 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
   });
 
   const status = st.status ?? sess.data?.status;
-  const unsent = !!firstPrompt && conn === "live" && !st.items.some((it) => it.t === "user" || (it.t === "notice" && it.level === "error"));
+  // Shown until the agent is ready to receive it.
+  const unsent = status === "starting" && !st.items.some((it) => it.t === "user") ? sess.data?.pending_prompt : undefined;
   const running = status === "running" || status === "waiting_permission";
   const pendingPerm = [...st.items].reverse().find((it) => it.t === "permission" && !it.resolved) as
     | Extract<Item, { t: "permission" }>
@@ -365,12 +375,22 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
     onError: (e) => toast((e as Error).message, "error"),
   });
   const cancel = useMutation({
-    mutationFn: () => post(`/sessions/${id}/cancel`),
+    mutationFn: () => post(`/sessions/${id}/${status === "starting" ? "stop" : "cancel"}`),
     onError: (e) => toast((e as Error).message, "error"),
   });
   const setMode = useMutation({
     mutationFn: (mode_id: string) => post(`/sessions/${id}/mode`, { mode_id }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["session", id] }),
+    onError: (e) => toast((e as Error).message, "error"),
+  });
+
+  const setConfig = useMutation({
+    mutationFn: (v: { id: string; value: string }) => post(`/sessions/${id}/config`, v),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["session", id] }),
+    onError: (e) => toast((e as Error).message, "error"),
+  });
+  const compact = useMutation({
+    mutationFn: () => post(`/sessions/${id}/prompt`, { text: "/compact" }),
     onError: (e) => toast((e as Error).message, "error"),
   });
 
@@ -383,20 +403,6 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
           </span>
         )}
         {status && <SessionBadge s={status} />}
-        {sess.data?.modes && sess.data.modes.availableModes?.length > 0 && status !== "ended" && (
-          <select
-            aria-label="Mode"
-            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs"
-            value={sess.data.mode_id || sess.data.modes.currentModeId}
-            onChange={(e) => setMode.mutate(e.target.value)}
-          >
-            {sess.data.modes.availableModes.map((m) => (
-              <option key={m.id} value={m.id} title={m.description}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       <div
@@ -409,12 +415,10 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-5 py-6">
           {unsent && (
-            <div className="self-end max-w-[85%] rounded-2xl rounded-br-md bg-sky-600/15 px-4 py-2.5 text-[15px] text-slate-300 whitespace-pre-wrap">{firstPrompt}</div>
+            <div className="self-end max-w-[85%] rounded-2xl rounded-br-md bg-sky-600/15 px-4 py-2.5 text-[15px] text-slate-300 whitespace-pre-wrap">{unsent}</div>
           )}
-          {st.items.length === 0 && conn === "live" && (
-            <p className="py-10 text-center text-sm text-slate-500">
-              {status === "starting" ? "Starting the agent…" : "Send a message to start."}
-            </p>
+          {st.items.length === 0 && conn === "live" && status !== "starting" && (
+            <p className="py-10 text-center text-sm text-slate-500">Send a message to start.</p>
           )}
           {st.items.map((it) => {
             switch (it.t) {
@@ -471,6 +475,11 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
           })}
           {st.live.thought && <Thought text={st.live.thought} live />}
           {st.live.agent && <AgentText text={st.live.agent} streaming />}
+          {status === "starting" && (
+            <div className="flex items-center gap-2 text-sm text-slate-500" data-testid="setting-up">
+              <Spinner className="size-3.5" /> Setting up the session…
+            </div>
+          )}
           {running && !st.live.agent && !pendingPerm && (
             <div className="flex items-center gap-2 text-sm text-slate-500">
               <Spinner className="size-3.5" /> Working…
@@ -479,60 +488,31 @@ export function Thread({ id, firstPrompt }: { id: string; firstPrompt?: string }
         </div>
       </div>
 
-      <Composer id={id} status={status} running={running} onCancel={() => cancel.mutate()} cancelling={cancel.isPending} />
-    </div>
-  );
-}
-
-function Composer({ id, status, running, onCancel, cancelling }: { id: string; status?: string; running: boolean; onCancel: () => void; cancelling: boolean }) {
-  const qc = useQueryClient();
-  const [text, setText] = useState("");
-  const send = useMutation({
-    mutationFn: (t: string) => post(`/sessions/${id}/prompt`, { text: t }),
-    onSuccess: () => {
-      setText("");
-      qc.invalidateQueries({ queryKey: ["sessions"] });
-      qc.invalidateQueries({ queryKey: ["session", id] });
-    },
-  });
-  const submit = () => {
-    const t = text.trim();
-    if (t && !running && !send.isPending) send.mutate(t);
-  };
-  return (
-    <div className="border-t border-slate-800 bg-slate-950/40 px-5 py-3">
-      <div className="mx-auto max-w-3xl">
-        {send.error && (
-          <div className="mb-2">
-            <ErrorText error={send.error} />
-          </div>
-        )}
-        <div className="flex items-end gap-2 rounded-xl border border-slate-700 bg-slate-900 p-2 focus-within:border-sky-500">
-          <textarea
-            aria-label="Message"
-            className="max-h-60 min-h-10 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
-            rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={status === "ended" ? "Send a message to continue…" : running ? "The agent is working…" : "Message the agent (Enter to send, Shift+Enter for a new line)"}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-          />
-          {running ? (
-            <Button variant="secondary" onClick={onCancel} busy={cancelling}>
-              Stop
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={submit} busy={send.isPending} disabled={!text.trim()}>
-              Send
-            </Button>
-          )}
-        </div>
-      </div>
+      <Composer
+        id={id}
+        status={status}
+        running={running}
+        commands={st.commands}
+        draft={status === "ended" ? sess.data?.pending_prompt : undefined}
+        onStop={() => cancel.mutate()}
+        stopping={cancel.isPending}
+      >
+        <OptionSelects
+          config={sess.data?.config}
+          values={setConfig.isPending ? { [setConfig.variables.id]: setConfig.variables.value } : undefined}
+          modes={sess.data?.modes?.availableModes}
+          mode={setMode.isPending ? setMode.variables : sess.data?.mode_id || sess.data?.modes?.currentModeId}
+          disabled={status === "starting" || setConfig.isPending || setMode.isPending}
+          onConfig={(id, value) => setConfig.mutate({ id, value })}
+          onMode={(m) => setMode.mutate(m)}
+        />
+        <span className="ml-auto" />
+        <ContextMeter
+          usage={st.usage ?? sess.data?.usage}
+          busy={running || status === "starting" || compact.isPending}
+          onCompact={st.commands.some((c) => c.name === "compact") ? () => compact.mutate() : undefined}
+        />
+      </Composer>
     </div>
   );
 }

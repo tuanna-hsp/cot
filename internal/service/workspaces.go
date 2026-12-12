@@ -12,6 +12,7 @@ import (
 
 	"github.com/sugetek/twinbox/internal/authz"
 	"github.com/sugetek/twinbox/internal/harness"
+	"github.com/sugetek/twinbox/internal/ident"
 	"github.com/sugetek/twinbox/internal/proto"
 	"github.com/sugetek/twinbox/internal/runner"
 	"github.com/sugetek/twinbox/internal/store"
@@ -72,8 +73,15 @@ type StartSessionReq struct {
 	Label    string `json:"label,omitempty"` // default: latest snapshot
 	Harness  string `json:"harness"`
 	Title    string `json:"title,omitempty"`
-	// Cwd defaults to the environment's repository if it has exactly one,
-	// else the home directory.
+	// Repos are the repositories to work on. The first one is the working
+	// directory unless Cwd is set.
+	Repos []RepoPick `json:"repos,omitempty"`
+	// ModeID and Config (option id -> value) choose the permission mode,
+	// model and effort.
+	ModeID string            `json:"mode_id,omitempty"`
+	Config map[string]string `json:"config,omitempty"`
+	// Cwd defaults to the first picked repository, else the environment's
+	// only one, else the home directory.
 	Cwd string `json:"cwd,omitempty"`
 	// Prompt, if set, is sent as soon as the agent is ready.
 	Prompt string `json:"prompt,omitempty"`
@@ -98,6 +106,19 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if req.Title == "" {
 		req.Title = titleFrom(req.Prompt)
 	}
+	if len(req.Title) > 200 {
+		req.Title = req.Title[:200]
+	}
+	if req.Cwd != "" && !strings.HasPrefix(req.Cwd, "/") {
+		return nil, invalid("cwd must be an absolute path")
+	}
+	if len(req.Config) > 20 {
+		return nil, invalid("too many options")
+	}
+	repos, err := sessionRepos(req.Repos)
+	if err != nil {
+		return nil, err
+	}
 	var x *store.Sandbox
 	for try := 0; ; try++ {
 		if err := s.freeSlot(ctx, actor, ""); err != nil {
@@ -113,24 +134,104 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if err != nil {
 		return nil, err
 	}
-	defer s.lockWorkspace(x.ID)()
-	if req.Cwd == "" {
-		req.Cwd = s.defaultCwd(ctx, x)
+	e := &store.Session{ID: "s" + ident.Random(8), SandboxID: x.ID, OwnerUserID: actor.ID, HarnessID: h.ID,
+		Title: req.Title, Cwd: req.Cwd, Status: store.SessionStarting, ModeID: req.ModeID, Picks: req.Config, PendingPrompt: req.Prompt}
+	e.Branch = branchName(req.Title, ident.Random(2))
+	err = s.Store.CreateSession(ctx, e)
+	for i := 0; err == nil && i < len(repos); i++ {
+		err = s.Store.PutSessionRepo(ctx, e.ID, repos[i])
 	}
-	e, err := s.createSession(ctx, actor, x, h, CreateSessionReq{Harness: h.ID, Title: req.Title, Cwd: req.Cwd})
 	if err != nil {
-		s.discardSandbox(context.WithoutCancel(ctx), x)
+		bg := context.WithoutCancel(ctx)
+		_ = s.Store.DeleteSession(bg, e.ID)
+		s.discardSandbox(bg, x)
 		return nil, err
 	}
-	if req.Prompt != "" {
-		bg := context.WithoutCancel(ctx)
-		go func() {
-			if err := s.Prompt(bg, actor, e.ID, req.Prompt); err != nil {
-				s.record(bg, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Your first message was not sent: " + err.Error(), Level: "error"})
-			}
-		}()
+	s.Audit.Record(ctx, actor.ID, "session.create", "session", e.ID, map[string]any{"sandbox": x.Name, "harness": h.ID, "repos": len(repos)})
+
+	// Cloning can take minutes: the client follows it as session events.
+	go s.begin(context.WithoutCancel(ctx), actor, x, e.ID)
+	return s.Store.GetSession(ctx, e.ID)
+}
+
+// begin sets up a new session, starts its agent and sends the first message.
+func (s *Service) begin(ctx context.Context, owner *store.User, x *store.Sandbox, id string) {
+	defer s.lockWorkspace(x.ID)()
+	e, err := s.Store.GetSession(ctx, id)
+	if err != nil || e.Status != store.SessionStarting {
+		return // deleted or stopped meanwhile
 	}
-	return e, nil
+	if err := s.launch(ctx, owner, x, e); err != nil {
+		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "), Level: "error"})
+		return
+	}
+	if e.PendingPrompt == "" {
+		return
+	}
+	if err := s.deliver(ctx, x, e, e.PendingPrompt); err != nil {
+		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: "Your first message was not sent: " + err.Error(), Level: "error"})
+	}
+}
+
+// launch prepares a session's repositories and (re)starts its agent, resuming
+// the conversation if there is one. It returns when the agent is ready; if it
+// fails, the session is ended and can be launched again. The caller holds the
+// workspace lock.
+func (s *Service) launch(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) error {
+	lctx, cancel := context.WithCancel(ctx)
+	l := s.state()
+	l.mu.Lock()
+	l.setups[e.ID] = cancel
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		delete(l.setups, e.ID)
+		l.mu.Unlock()
+		cancel()
+	}()
+	err := s.launchAgent(lctx, owner, x, e)
+	if err == nil {
+		return nil
+	}
+	s.setSessionStatus(ctx, e.ID, store.SessionEnded)
+	var ge *gitError
+	switch {
+	case lctx.Err() != nil:
+		return invalid("Stopped before the session was ready. Send a message to try again.")
+	case errors.As(err, &ge):
+		return invalid("%v", err)
+	}
+	return err
+}
+
+func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) error {
+	s.ensureGitIdentity(ctx, owner)
+	var dirs []string
+	if x.Managed {
+		var err error
+		if e.Cwd, dirs, err = s.setupRepos(ctx, owner, x, e); err != nil {
+			return err
+		}
+	}
+	e.AgentRef = e.ID + "-" + ident.Random(2)
+	if err := s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{AgentRef: &e.AgentRef, Cwd: &e.Cwd}); err != nil {
+		return err
+	}
+	if err := s.startAgentSession(ctx, owner, x, e, dirs); err != nil {
+		return err
+	}
+	return s.waitStarted(ctx, e.ID, 90*time.Second)
+}
+
+// cancelSetup interrupts a session that is being set up, so that stopping or
+// deleting it does not wait for a long clone.
+func (s *Service) cancelSetup(sessionID string) {
+	l := s.state()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cancel := l.setups[sessionID]; cancel != nil {
+		cancel()
+	}
 }
 
 // checkConnected refuses a harness whose token the user has not saved yet.
@@ -498,20 +599,6 @@ func (s *Service) SessionWork(ctx context.Context, actor *store.User, id string)
 func (s *Service) sharedSandbox(ctx context.Context, x *store.Sandbox) bool {
 	es, err := s.Store.ListSessions(ctx, x.ID)
 	return err != nil || len(es) > 1
-}
-
-// defaultCwd is the sandbox's only repository, or the home directory.
-func (s *Service) defaultCwd(ctx context.Context, x *store.Sandbox) string {
-	const home = "/home/dev"
-	res, err := s.execAsDev(ctx, x, findRepos)
-	if err != nil || res.Exit != 0 {
-		return home
-	}
-	repos := strings.Split(strings.TrimSpace(res.Stdout), "\n")
-	if len(repos) == 1 && strings.HasPrefix(repos[0], home+"/") {
-		return repos[0]
-	}
-	return home
 }
 
 // reloadAgents stops the owner's idle agents of a harness after its token

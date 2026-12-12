@@ -31,9 +31,60 @@ export type Snapshot = {
   template: string;
   label: string;
   notes?: string;
+  repos?: EnvRepo[]; // missing for older snapshots
   created_by_user_id: string;
   created_at: string;
 };
+
+// A repository that is part of an environment.
+export type EnvRepo = { path: string; remote?: string; branch?: string };
+export type GitHubRepo = { full_name: string; private: boolean; default_branch: string; pushed_at: string };
+// Either repo (owner/name or an https URL) or path (in the environment).
+export type RepoPick = { repo?: string; path?: string; branch?: string };
+
+type ConfigChoice = { value: string; name: string; description?: string };
+export type ConfigOption = {
+  id: string;
+  name: string;
+  category?: string;
+  type: string;
+  currentValue: string;
+  options?: (ConfigChoice | { name: string; options: ConfigChoice[] })[];
+};
+export type HarnessOptions = Record<string, { config?: ConfigOption[]; modes?: { currentModeId: string; availableModes: Mode[] } }>;
+export type Usage = { used: number; size: number };
+export type Command = { name: string; description?: string };
+
+export type PullRequest = {
+  number: number;
+  url: string;
+  title: string;
+  state: "open" | "draft" | "merged" | "closed";
+  checks: { passed: number; failed: number; pending: number };
+};
+export type RepoChanges = {
+  path: string;
+  name: string;
+  github?: string;
+  remote?: string;
+  branch: string;
+  base: string;
+  on_base: boolean;
+  uncommitted: number;
+  ahead: number;
+  unpushed: number;
+  pushed: boolean;
+  files: number;
+  additions: number;
+  deletions: number;
+  patch: string;
+  truncated?: boolean;
+  last_commit?: string;
+  commits?: string;
+  pr?: PullRequest;
+  error?: string;
+};
+export type Changes = { repos: RepoChanges[]; files: number; additions: number; deletions: number };
 
 // What deleting a session would lose.
 export type Work = {
@@ -68,6 +119,10 @@ export type Session = {
   provider_session_id?: string;
   modes?: { currentModeId: string; availableModes: Mode[] };
   mode_id?: string;
+  config?: ConfigOption[];
+  usage?: Usage;
+  changes?: { files: number; additions: number; deletions: number };
+  pending_prompt?: string; // the first message, until it is sent
   created_at: string;
   updated_at: string;
 };

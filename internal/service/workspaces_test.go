@@ -47,7 +47,10 @@ func workEnv(t *testing.T) (*env, *string) {
 		if req.Command[2] == workScript {
 			return runner.ExecResult{Stdout: work}, nil
 		}
-		return runner.ExecResult{Stdout: "/home/dev/app\n"}, nil
+		if req.Command[2] == listReposScript {
+			return runner.ExecResult{Stdout: "/home/dev/app\tabc\tmain\t\n"}, nil
+		}
+		return runner.ExecResult{}, nil
 	}
 	return e, &work
 }
@@ -60,7 +63,11 @@ func TestSessionsAreIsolated(t *testing.T) {
 	if a.SandboxID == b.SandboxID {
 		t.Fatal("sessions share a sandbox")
 	}
-	if a.Cwd != "/home/dev/app" || a.Title != "hello there" || a.Environment == "" || a.WorkspaceStatus != store.SandboxRunning {
+	if a.Status != store.SessionStarting || a.PendingPrompt != "hello there" {
+		t.Fatalf("new session: %+v", a)
+	}
+	a = waitStatus(t, e, a.ID, store.SessionWaiting)
+	if a.PendingPrompt != "" || a.Cwd != "/home/dev/app" || a.Title != "hello there" || a.Environment == "" || a.WorkspaceStatus != store.SandboxRunning {
 		t.Fatalf("session: %+v", a)
 	}
 	// The first prompt is sent by the server.
@@ -95,6 +102,10 @@ func TestStartSessionFailuresLeaveNothing(t *testing.T) {
 		{Template: "myapp", Harness: "gh"},
 		{Template: "nope", Harness: "echo"},
 		{Template: "myapp", Harness: "echo", Cwd: "relative"},
+		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "git@evil:x/y"}}},
+		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "https://user:pw@example.com/x"}}},
+		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b", Branch: "--upload-pack=x"}}},
+		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b"}, {Repo: "https://github.com/A/b.git"}}},
 	} {
 		if _, err := e.svc.StartSession(ctx, e.alice, req); err == nil {
 			t.Errorf("%+v started", req)

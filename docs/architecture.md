@@ -319,6 +319,13 @@ Because Twinbox's sandbox engine is Linux Incus, testing on macOS should feel ef
 
 Harness definitions and Credential Adapters live in a versioned registry file shipped with `twinboxd` (plus admin-registered custom entries), not in per-user tables.
 
+- `session_repos` (`session_id`, `position`, `path`, `picked`, `url`, `base_branch`, `base_sha`, `ready`) — the repositories of a session and the commit its changes start from
+- `harness_options` (`user_id`, `harness_id`, `config_json`, `modes_json`) — what a harness last offered a user, for the new-session form
+
+**Git in sessions.** Starting a session returns at once; cloning, branching and starting the agent follow in the background and can be stopped and retried. All Git commands run inside the Sandbox as `dev`, so a repository's hooks and configuration never run on the host. `GH_TOKEN` reaches Git through a credential helper that is set in the process environment and scoped to `github.com`; it is not written to disk. `twinboxd` itself only calls the GitHub API (repositories, branches, pull requests). The diff covers everything since the base, including uncommitted and untracked files, and uses a scratch index so that looking at it does not change the repository.
+
+**Agent updates.** The runner replaces `twinbox-agent` in a stopped Sandbox when its hash differs from the installed one, so older Sandboxes and Snapshots get new agent features on their next start.
+
 ### 4.2 Normalized Session Event Stream (`kind`)
 Decoupling the UI from harness-specific formats keeps the UI simple and supports future harnesses cleanly:
 - `user.message` — prompt text + attachments

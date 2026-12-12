@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
 import { Button, cx, Empty, ErrorText, Modal, Spinner } from "../components/ui";
+import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { Terminal } from "../components/Terminal";
 
@@ -96,6 +97,7 @@ export function SessionPage() {
   const { id = "" } = useParams();
   const loc = useLocation();
   const terminal = loc.pathname.endsWith("/terminal");
+  const changes = loc.pathname.endsWith("/changes");
   const q = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`), refetchInterval: 5000 });
   const [deleting, setDeleting] = useState(false);
 
@@ -120,6 +122,9 @@ export function SessionPage() {
         </div>
         <nav className="flex gap-1">
           <NavLink end to={`/sessions/${id}`} className={tab}>Chat</NavLink>
+          <NavLink to={`/sessions/${id}/changes`} className={tab}>
+            Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
+          </NavLink>
           <NavLink to={`/sessions/${id}/terminal`} className={tab}>Terminal</NavLink>
         </nav>
         <Button size="sm" variant="ghost" className="text-rose-300" onClick={() => setDeleting(true)}>Delete</Button>
@@ -128,7 +133,12 @@ export function SessionPage() {
         <p className="border-b border-slate-800 bg-rose-500/10 px-5 py-2 text-xs text-rose-200">This session's environment is broken. You can still read the conversation.</p>
       )}
       <div className="min-h-0 flex-1">
-        {terminal ? <SessionTerminal key={id} id={id} /> : <Thread key={id} id={id} firstPrompt={(loc.state as { prompt?: string } | null)?.prompt} />}
+        {terminal ? <SessionTerminal key={id} id={id} /> : (
+          <div className="flex h-full">
+            <div className={cx("min-w-0 flex-1", changes && "hidden xl:block")}><Thread key={id} id={id} /></div>
+            {changes && <div className="min-w-0 flex-1 border-slate-800 xl:border-l"><ChangesPanel key={id} s={s} /></div>}
+          </div>
+        )}
       </div>
       {deleting && <DeleteSessionModal s={s} onClose={() => setDeleting(false)} />}
     </div>

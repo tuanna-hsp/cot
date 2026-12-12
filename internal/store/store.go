@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -29,7 +30,9 @@ type Store struct{ db *sql.DB }
 
 // Open opens (and migrates) the database at path. Use ":memory:" in tests.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	// Transactions take the write lock at once: one that reads first and then
+	// writes fails with SQLITE_BUSY, without waiting, if another wrote between.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
 	}
@@ -511,27 +514,32 @@ func (s *Store) ReleaseLocksHeldBy(ctx context.Context, userID string) error {
 
 // Snapshot is an immutable, credential-scanned capture of a template.
 type Snapshot struct {
-	ID                string `json:"id"`
-	TemplateID        string `json:"template_id"`
-	TemplateName      string `json:"template"`
-	OriginRunnerID    string `json:"origin_runner_id"`
-	Label             string `json:"label"`
-	DriverSnapshotRef string `json:"driver_snapshot_ref"`
-	ScanResultJSON    string `json:"scan_result_json"`
-	Notes             string `json:"notes,omitempty"`
-	CreatedByUserID   string `json:"created_by_user_id"`
-	CreatedAt         string `json:"created_at"`
+	ID                string          `json:"id"`
+	TemplateID        string          `json:"template_id"`
+	TemplateName      string          `json:"template"`
+	OriginRunnerID    string          `json:"origin_runner_id"`
+	Label             string          `json:"label"`
+	DriverSnapshotRef string          `json:"driver_snapshot_ref"`
+	ScanResultJSON    string          `json:"scan_result_json"`
+	Notes             string          `json:"notes,omitempty"`
+	Repos             json.RawMessage `json:"repos,omitempty"` // repositories in the environment
+	CreatedByUserID   string          `json:"created_by_user_id"`
+	CreatedAt         string          `json:"created_at"`
 }
 
-const snapCols = `s.id, s.template_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at`
+const snapCols = `s.id, s.template_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at, s.repos_json`
 
 func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
 	defer rows.Close()
 	var out []*Snapshot
 	for rows.Next() {
 		var s Snapshot
-		if err := rows.Scan(&s.ID, &s.TemplateID, &s.TemplateName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt); err != nil {
+		var repos string
+		if err := rows.Scan(&s.ID, &s.TemplateID, &s.TemplateName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt, &repos); err != nil {
 			return nil, err
+		}
+		if repos != "" {
+			s.Repos = json.RawMessage(repos)
 		}
 		out = append(out, &s)
 	}
@@ -541,8 +549,8 @@ func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
 // CreateSnapshot inserts a snapshot.
 func (s *Store) CreateSnapshot(ctx context.Context, sn *Snapshot) error {
 	sn.CreatedAt = now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, template_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`, sn.ID, sn.TemplateID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, template_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at, repos_json)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`, sn.ID, sn.TemplateID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt, string(sn.Repos))
 	return mapErr(err)
 }
 

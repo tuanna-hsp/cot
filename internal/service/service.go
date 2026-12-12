@@ -17,6 +17,7 @@ import (
 
 	"github.com/sugetek/twinbox/internal/audit"
 	"github.com/sugetek/twinbox/internal/authz"
+	"github.com/sugetek/twinbox/internal/github"
 	"github.com/sugetek/twinbox/internal/harness"
 	"github.com/sugetek/twinbox/internal/ident"
 	"github.com/sugetek/twinbox/internal/runner"
@@ -48,6 +49,7 @@ type Service struct {
 	Audit     *audit.Log
 	Defaults  Defaults
 	Log       *slog.Logger
+	GitHub    github.Client
 
 	liveOnce sync.Once
 	live     *live
@@ -607,6 +609,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req Cre
 	if _, err := s.requireLock(ctx, actor, t); err != nil {
 		return nil, err
 	}
+	repos := s.templateRepos(ctx, t)
 	res, err := s.Runner.Snapshot(ctx, runner.SnapshotReq{TemplateRef: t.DriverRef, Label: req.Label, AllowPaths: req.AllowPaths})
 	if err != nil {
 		var se *runner.ScanError
@@ -618,7 +621,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req Cre
 	}
 	scan, _ := json.Marshal(map[string]any{"ok": true, "overridden": res.Overridden, "scan_ms": res.ScanMS})
 	sn := &store.Snapshot{ID: ident.Random(8), TemplateID: t.ID, OriginRunnerID: s.RunnerID, Label: req.Label,
-		DriverSnapshotRef: res.Ref, ScanResultJSON: string(scan), Notes: req.Notes, CreatedByUserID: actor.ID}
+		DriverSnapshotRef: res.Ref, ScanResultJSON: string(scan), Notes: req.Notes, Repos: repos, CreatedByUserID: actor.ID}
 	if err := s.Store.CreateSnapshot(ctx, sn); err != nil {
 		_ = s.Runner.DeleteSnapshot(context.WithoutCancel(ctx), t.DriverRef, req.Label)
 		return nil, err
@@ -885,6 +888,7 @@ func (s *Service) sandboxEnv(ctx context.Context, owner *store.User) map[string]
 	if owner.GitEmail != "" {
 		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = owner.GitEmail, owner.GitEmail
 	}
+	gitEnv(env)
 	return env
 }
 

@@ -35,6 +35,13 @@ for u in alice:2001 bob:2002; do
 done
 rm -rf "$SHOTS" && install -d -m0777 "$SHOTS"
 
+# GitHub is faked: the API here, its repositories as bare ones in the template.
+GHPORT=7799 GHTOKEN=github_pat_e2e
+python3 scripts/e2e/fake-github.py "$GHPORT" "$GHTOKEN" &
+GHPID=$!
+trap 'kill $GHPID 2>/dev/null || true' EXIT
+export TWINBOX_GITHUB_API="http://127.0.0.1:$GHPORT"
+
 IDLE=30m
 start_twinboxd() {
   twinboxd --bootstrap-admin root:0 --data-dir "$DATA" --web-listen "$WEB" --idle-timeout "$IDLE" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >>"$LOG" 2>&1 &
@@ -56,8 +63,17 @@ echo "==> template $TPL (base image + twinbox-agent with the echo harness)"
 t0=$(date +%s)
 twinbox template create "$TPL" --image debian/12 >/dev/null
 twinbox template shell "$TPL" -- sh -c 'apt-get update -qq && apt-get install -y -qq git' >/dev/null 2>&1
+twinbox template shell "$TPL" -- su dev -c 'set -e; mkdir -p /home/dev/.hub/acme && cd /home/dev/.hub
+git config --global user.name T; git config --global user.email t@example.com; git config --global init.defaultBranch main
+git config --global url./home/dev/.hub/.insteadOf https://github.com/
+git init -q seed; cd seed; printf "one\ntwo\nthree\n" >README.md; git add .; git commit -qm "First commit"
+for r in app web; do git init -q --bare ../acme/$r; git push -q ../acme/$r main; mv ../acme/$r ../acme/$r.git; done
+rm -rf ../seed; git init -q /home/dev/notes; cd /home/dev/notes; echo n >n; git add .; git commit -qm notes; git init -q /home/dev/other
+git config --global --unset user.name; git config --global --unset user.email' >/dev/null
 twinbox snapshot create "$TPL" --notes "e2e: debian with git" >/dev/null
 echo "    ready in $(( $(date +%s) - t0 ))s"
+
+echo "$GHTOKEN" | runuser -u alice -- twinbox auth set-token gh >/dev/null
 
 echo "==> web guards"
 http_is "alice is identified by her socket's uid" 200 alice "http://$WEB/api/v1/whoami"
@@ -92,6 +108,15 @@ echo "==> restart twinboxd: history is durable and pumps resume"
 stop_twinboxd
 start_twinboxd
 if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs resume "http://$WEB" "$SHOTS"; then ok "session resumes after twinboxd restart"; else bad "session resumes after twinboxd restart"; fi
+
+echo "==> repositories: pick, change, commit, push, pull request"
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs repos "http://$WEB" "$SHOTS"; then ok "from picked repositories to a pull request"; else bad "from picked repositories to a pull request"; fi
+for p in changes files; do
+  http_is "bob cannot read the $p of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/$p"
+done
+for a in 'commit {"path":"/home/dev/notes","message":"x"}' 'push {"path":"/home/dev/notes"}' 'pr {"path":"/home/dev/notes","title":"x"}' 'config {"id":"model","value":"large"}'; do
+  http_is "bob cannot ${a%% *} in alice's session" 404 bob -X POST -H 'X-Twinbox-Request: 1' "http://$WEB/api/v1/sessions/$SID/${a%% *}" -d "${a#* }"
+done
 
 echo "==> an inactive session is paused, and a message resumes it (up to 2 minutes)"
 http_is "bob cannot delete alice's session" 404 bob -X DELETE -H 'X-Twinbox-Request: 1' "http://$WEB/api/v1/sessions/$SID"
