@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sugetek/twinbox/internal/audit"
@@ -193,11 +194,15 @@ func TestCredentialsReachOnlyTheirOwner(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.template(t, e.alice, "myapp")
-	if _, err := e.svc.SetToken(ctx, e.alice, "claude", "sk-alice\n", "alice@example.com"); err != nil {
+	if _, err := e.svc.SetToken(ctx, e.alice, "claude", "sk-ant-oat01-alice\n", "alice@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.SetToken(ctx, e.alice, "codex", "x", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("token for dir_mount harness: %v", err)
+	}
+	// The one-time code from the browser login page is not the token.
+	if _, err := e.svc.SetToken(ctx, e.alice, "claude", "code#state", ""); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "code#state") {
+		t.Fatalf("login code accepted or echoed: %v", err)
 	}
 	if _, err := e.svc.SetToken(ctx, e.alice, "claude", "a\nb", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("multi-line token: %v", err)
@@ -210,7 +215,7 @@ func TestCredentialsReachOnlyTheirOwner(t *testing.T) {
 	if _, err := e.svc.SandboxExec(ctx, e.alice, "s", ExecReq{Command: []string{"env"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.fr.LastEnv["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-alice" {
+	if got := e.fr.LastEnv["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-ant-oat01-alice" {
 		t.Fatalf("alice's token in her sandbox = %q", got)
 	}
 	if e.fr.LastEnv["GIT_AUTHOR_EMAIL"] != "alice@example.com" || e.fr.LastEnv["CODEX_HOME"] != "/opt/twinbox/auth/codex" {
@@ -225,7 +230,7 @@ func TestCredentialsReachOnlyTheirOwner(t *testing.T) {
 	// Audit never contains the token.
 	evs, _ := e.svc.ListAudit(ctx, e.admin, 100)
 	for _, ev := range evs {
-		if slices.Contains([]string{ev.DetailsJSON, ev.ResourceID}, "sk-alice") {
+		if slices.Contains([]string{ev.DetailsJSON, ev.ResourceID}, "sk-ant-oat01-alice") {
 			t.Fatal("token in audit log")
 		}
 	}

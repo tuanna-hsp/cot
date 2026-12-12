@@ -89,7 +89,14 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 `twinboxd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.
 
-Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapter in your template (`npm install -g @zed-industries/claude-agent-acp` or `@zed-industries/codex-acp`), snapshot it, and connect your credentials on the Credentials page.
+Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, snapshot it, and create a Sandbox from the new snapshot:
+
+```bash
+twinbox template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"   # Node 22, Claude and Codex adapters
+twinbox snapshot create myapp
+```
+
+Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page.
 
 To add a teammate, an admin runs `twinbox user add bob --unix-uid 1001`. Bob then uses his own `twinbox` against the same socket. Behind a TLS-intercepting proxy, start `twinboxd` with `--trust-bundle /path/ca.pem`.
 

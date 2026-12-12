@@ -42,6 +42,8 @@ type Harness struct {
 	Strategy    Strategy `json:"strategy"`
 	// TokenEnv is the variable set to the token for EnvToken.
 	TokenEnv string `json:"token_env,omitempty"`
+	// TokenPrefix is how every valid token starts, when the format is fixed.
+	TokenPrefix string `json:"token_prefix,omitempty"`
 	// ConfigDirEnv is the variable pointing the CLI at its config dir for
 	// DirMountRW / CopyInWriteback.
 	ConfigDirEnv string `json:"config_dir_env,omitempty"`
@@ -73,10 +75,11 @@ var builtin = []Harness{
 	{
 		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
 		TokenEnv:    "CLAUDE_CODE_OAUTH_TOKEN",
-		LoginHint:   "run `claude setup-token` on any machine and paste the token into `twinbox auth set-token claude`",
+		TokenPrefix: "sk-ant-oat",
+		LoginHint:   "run `claude setup-token` in a terminal, finish the browser login, and save the token it prints at the end (starts with sk-ant-oat), not the code from the browser page",
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
-		InstallHint: "npm install -g @zed-industries/claude-agent-acp",
+		InstallHint: "npm install -g @agentclientprotocol/claude-agent-acp",
 	},
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
@@ -84,7 +87,7 @@ var builtin = []Harness{
 		LoginHint:    "run `codex login --device-auth` inside one of your Sandboxes; the login is kept in your vault",
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
-		InstallHint:  "npm install -g @zed-industries/codex-acp",
+		InstallHint:  "npm install -g @agentclientprotocol/codex-acp",
 	},
 	{
 		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,

@@ -205,7 +205,7 @@ A small, zero-dependency static Go binary injected into every Template and Sandb
 - **Harness / ACP Runner (`internal/acp`):**
   - Spawns configured coding agent harnesses in ACP mode (stdio JSON-RPC 2.0) with the environment produced by their Credential Adapter (config-dir variable, injected tokens, merged secrets):
     - Native ACP: `opencode acp`, custom ACP binaries.
-    - Bridged ACP: Claude Code (`@agentclientprotocol/claude-agent-acp` or native stream-json adapter), Codex (`codex app-server` / `@zed-industries/codex-acp`), Cursor CLI (ACP or adapter).
+    - Bridged ACP: Claude Code (`@agentclientprotocol/claude-agent-acp` or native stream-json adapter), Codex (`codex app-server` / `@agentclientprotocol/codex-acp`), Cursor CLI (ACP or adapter).
   - Translates raw ACP notifications (`session/update`, `session/request_permission`, tool calls, diffs, plans) into Twinbox's normalized event schema.
   - Handles permission responses (`allow_once`, `allow_session`, `deny`), cancellation (`session/cancel`), model/mode switching, and `session/load` on restart for harnesses that support it.
 - **Durable Outbox (`internal/outbox`):**

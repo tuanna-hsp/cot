@@ -305,6 +305,9 @@ func (s *Session) start(req proto.StartSessionReq) error {
 	s.stderr = &tailBuffer{max: 4096}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("%s is not installed in this sandbox: install it here, or in the template and create a new sandbox from a new snapshot", req.Command[0])
+		}
 		return fmt.Errorf("start %s: %w", req.Command[0], err)
 	}
 	s.cmd = cmd

@@ -965,6 +965,9 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 	if token == "" || strings.ContainsAny(token, "\n\r\x00") || len(token) > 8192 {
 		return nil, invalid("token must be a single non-empty line")
 	}
+	if !strings.HasPrefix(token, h.TokenPrefix) {
+		return nil, invalid("this is not a %s token (it should start with %s): %s", h.DisplayName, h.TokenPrefix, h.LoginHint)
+	}
 	if err := s.Runner.WriteVaultFile(ctx, actor.ID, h.ID, harness.TokenFile, []byte(token+"\n")); err != nil {
 		return nil, err
 	}
