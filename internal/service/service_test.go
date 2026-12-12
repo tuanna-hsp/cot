@@ -14,6 +14,7 @@ import (
 	"github.com/sugetek/cot/internal/authz"
 	"github.com/sugetek/cot/internal/harness"
 	"github.com/sugetek/cot/internal/runner/fake"
+	"github.com/sugetek/cot/internal/seal"
 	"github.com/sugetek/cot/internal/store"
 )
 
@@ -35,6 +36,9 @@ func setup(t *testing.T) *env {
 	fr := fake.New()
 	svc := &Service{Store: st, Runner: fr, RunnerID: "local", Harnesses: harness.Builtin(),
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: Defaults{MaxRunning: 2}, Log: log}
+	if svc.Secrets, err = seal.New(make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
 	svc.GitHub.BaseURL = "http://127.0.0.1:1" // never the real one
 	if err := svc.RegisterRunner(ctx); err != nil {
 		t.Fatal(err)
@@ -257,6 +261,36 @@ func TestQuota(t *testing.T) {
 	}
 	if _, err := e.svc.SetSandboxRunning(ctx, e.alice, "a", true); !errors.Is(err, store.ErrQuota) {
 		t.Fatalf("restart over quota: %v", err)
+	}
+}
+
+func TestSetTailscaleLogin(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.SetTailscaleLogin(ctx, e.alice, "alice", "alice@example.com"); err == nil {
+		t.Fatal("a member set a login")
+	}
+	u, err := e.svc.SetTailscaleLogin(ctx, e.admin, "alice", " Alice@Example.com ")
+	if err != nil || u.TailscaleLogin != "alice@example.com" {
+		t.Fatalf("%+v %v", u, err)
+	}
+	for id, login := range map[string]string{"bob": "alice@example.com", "alice": "alice"} {
+		if _, err := e.svc.SetTailscaleLogin(ctx, e.admin, id, login); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s as %q: %v", id, login, err)
+		}
+	}
+	if _, err := e.svc.SetTailscaleLogin(ctx, e.admin, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Store.UserByTailscaleLogin(ctx, "alice@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a removed login still works: %v", err)
+	}
+	// Without a uid, the login is the only way in.
+	if _, err := e.svc.AddUser(ctx, e.admin, AddUserReq{ID: "carol", TailscaleLogin: "carol@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetTailscaleLogin(ctx, e.admin, "carol", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("locked out: %v", err)
 	}
 }
 

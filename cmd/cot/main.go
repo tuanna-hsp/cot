@@ -42,7 +42,7 @@ Usage: cot [--socket PATH] [--json] <command> ...
   harness   ls
   runner    ls
   user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--git-name ..] [--git-email ..]
-            ls | set-role <id> <role> | rm <id>   (admin)
+            ls | set-role <id> <role> | set-tailscale <id> [login] | rm <id>   (admin)
   audit     [--limit 50]   (admin)
 `
 
@@ -533,6 +533,18 @@ func (a *cli) user(sub string, args []string) error {
 		}
 		var u store.User
 		if err := a.do("PUT", "/api/v1/users/"+pos[0]+"/role", map[string]string{"role": pos[1]}, &u); err != nil {
+			return err
+		}
+		return printUsers([]store.User{u})
+	case "set-tailscale":
+		if len(pos) == 1 {
+			pos = append(pos, "")
+		}
+		if err := need(pos, 2, "cot user set-tailscale <id> [login] (without a login: remove it)"); err != nil {
+			return err
+		}
+		var u store.User
+		if err := a.do("PUT", "/api/v1/users/"+pos[0]+"/tailscale", map[string]string{"login": pos[1]}, &u); err != nil {
 			return err
 		}
 		return printUsers([]store.User{u})

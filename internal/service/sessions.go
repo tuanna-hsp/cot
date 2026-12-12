@@ -630,7 +630,7 @@ func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *s
 	if err != nil {
 		return err
 	}
-	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner),
+	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner, x),
 		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID,
 		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks}
 	if err := s.agentDo(ctx, x, "POST", "/v1/sessions", req, nil); err != nil {

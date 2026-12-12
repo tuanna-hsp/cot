@@ -86,7 +86,7 @@ Single lightweight binary running as a `systemd` service (either co-located on y
   - Because transcripts live in `cotd`, session history remains readable even if a Sandbox's Runner goes offline.
 - **Identity (`internal/auth`):**
   - Embeds **`tsnet`**; every connection's source address is resolved with `WhoIs` to a Tailscale login and matched against the `users` allowlist. Identity headers from `tailscale serve` are not used or trusted.
-  - Requests from **tagged nodes** (no user identity) are rejected on all user APIs. Remote runners authenticate on a separate endpoint with an admin-issued join token plus their Tailscale tag.
+  - Requests from **tagged nodes** (no user identity) are rejected on all user APIs, and so are requests from the host's own addresses: all its accounts share the host's Tailscale device, so its owner's login would stand for each of them. They use the loopback listener, where the kernel tells accounts apart. Remote runners authenticate on a separate endpoint with an admin-issued join token plus their Tailscale tag.
   - The CLI may also connect over a local Unix socket (`/run/cot/cotd.sock`), where identity comes from the peer's Unix uid mapped to a configured user.
   - A `--dev-user` / `X-Cot-Dev-User` mode for testing multi-user isolation in the macOS dev VM exists **only in dev builds** and only on loopback.
 - **Authorization (`internal/authz`):**
@@ -268,7 +268,7 @@ All Sandboxes and Auth Helpers attach to a **dedicated sandbox bridge** (`twbxbr
 | Auth Helper → internet | Only the adapter's `login_egress` domains |
 | Clients → Sandbox | Never direct; only through `cotd` → runner → agent tunnel |
 
-Because `cotd` listens only on its `tsnet` interface and a local Unix socket, Sandboxes have no path to the control plane at all.
+Because `cotd` listens only on its `tsnet` interface, loopback and a local Unix socket, Sandboxes have no path to the control plane at all.
 
 ### 3.6 Local macOS Development & Testing Harness
 Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effortless without building a separate macOS virtualization backend:
@@ -292,7 +292,8 @@ Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effort
   - Uses `xterm.js` (with WebGL/canvas renderer) for interactive terminals.
 - **Desktop App (`apps/desktop`) — Tauri v2:**
   - Wraps `apps/web` in a lightweight native Rust shell (tiny RAM footprint vs. Electron).
-  - Adds native OS notifications (when an agent needs permission or finishes a turn, or a connection expires), keyboard shortcuts, and multi-host bookmarking.
+  - Adds native OS notifications (when an agent needs permission or finishes a turn), keyboard shortcuts, and multi-host bookmarking.
+  - Loads the UI from the chosen server and treats it as a web site: its pages may call one command, `notify`. Choosing a server is a local page with its own permissions. Plain HTTP is allowed only to this computer and tailnet addresses.
 - **CLI (`cmd/cot`) — Go:**
   - Talks to the exact same `cotd` API (locally via Unix socket or remotely over Tailscale).
   - Enables scripting, quick `cot shell`, `cot auth login/status`, and CI/automation testing.
@@ -454,9 +455,7 @@ cot/
 
 > **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, templates with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `scripts/e2e/m1.sh` validation. Still open:
 >
-> - `tsnet` identity
 > - the Auth Helper (`cot auth login`); until it lands, tokens are set with `cot auth set-token`, and `dir_mount_rw` logins such as `codex login` are run inside a Sandbox, where they persist to the vault
-> - the Lima dev VM
 > - per-template default limits
 > - Op handles and `op_id` idempotency; Runner calls are synchronous for now
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
@@ -496,7 +495,7 @@ cot/
 >
 > A lock per Sandbox serializes these. Saving a new token restarts that harness's idle agents.
 >
-> Still open: OpenCode, verifying that saved credentials are accepted, layered secrets, startup hooks and the diff view. `cot chat` and `tsnet` are deferred (see Requirements, "Current focus").
+> Still open: OpenCode and verifying that saved credentials are accepted. `cot chat` is deferred (see Requirements, "Current focus").
 - `cot-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.

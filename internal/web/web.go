@@ -1,8 +1,8 @@
-// Package web serves the browser UI and the API on cotd's loopback TCP
-// listener.
+// Package web serves the browser UI and the API, on cotd's loopback TCP
+// listener and in the tailnet.
 //
-// Identity comes from the kernel (auth.TCPConnContext): only local users, or
-// users tunnelling with `ssh -L`, reach it, as themselves. The guards here
+// Identity comes from the kernel (auth.TCPConnContext) for local users and
+// `ssh -L`, and from Tailscale (package tailnet) for the rest. The guards here
 // stop other web sites from using a user's browser against it:
 //
 //   - Host must be a configured name (defeats DNS rebinding);
@@ -35,15 +35,17 @@ type Config struct {
 	// Hosts are the accepted Host header values besides loopback names on
 	// the listener's port (e.g. "devbox:7780" for an SSH tunnel alias).
 	Hosts []string
-	// Port is the listener's port, used for loopback Host names.
+	// Port is the loopback listener's port. Empty: no loopback Host names.
 	Port string
 }
 
 // Handler returns the guarded UI and API handler.
 func Handler(cfg Config) http.Handler {
 	allowed := map[string]bool{}
-	for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
-		allowed[h+":"+cfg.Port] = true
+	if cfg.Port != "" {
+		for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
+			allowed[h+":"+cfg.Port] = true
+		}
 	}
 	for _, h := range cfg.Hosts {
 		allowed[strings.ToLower(h)] = true

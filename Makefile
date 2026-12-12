@@ -7,7 +7,7 @@ PREFIX ?= /usr/local
 # Build output directory (the dev VM builds from a read-only mount).
 BIN ?= bin
 
-.PHONY: build build-dev web web-dev test test-dev vet install e2e e2e-ui clean
+.PHONY: build build-dev web web-dev test test-dev vet install desktop e2e e2e-ui clean
 
 # The web UI is embedded into cotd; run `make web` before `make build` to
 # include it (without it cotd serves a placeholder page).
@@ -35,11 +35,18 @@ test-dev:
 vet:
 	$(GO) vet ./... && $(GO) vet -tags dev ./...
 
-install: build
+# Builds nothing, because root often has no Go: run `make web build` first.
+install:
 	install -D -m0755 $(BIN)/cotd $(DESTDIR)$(PREFIX)/bin/cotd
 	install -D -m0755 $(BIN)/cot $(DESTDIR)$(PREFIX)/bin/cot
 	install -D -m0755 $(BIN)/cot-agent $(DESTDIR)/usr/lib/cot/cot-agent
 	install -D -m0644 scripts/host-setup/cotd.service $(DESTDIR)/etc/systemd/system/cotd.service
+	test -e $(DESTDIR)/etc/cot/cotd.env || { install -D -m0644 scripts/host-setup/cotd.env $(DESTDIR)/etc/cot/cotd.env && \
+		sed -i "s/@ADMIN@/$${SUDO_USER:-root}:$${SUDO_UID:-0}/" $(DESTDIR)/etc/cot/cotd.env; }
+
+# The desktop app for this computer (needs Rust and Node).
+desktop:
+	cd apps/desktop && npm ci --no-audit --no-fund && npm run build
 
 # Milestone 1 validation on a prepared host (needs root and Incus).
 e2e: build

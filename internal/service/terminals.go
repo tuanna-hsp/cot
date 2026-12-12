@@ -163,7 +163,7 @@ func (s *Service) SessionShell(ctx context.Context, actor *store.User, id string
 	if err != nil {
 		return nil, err
 	}
-	env := s.sandboxEnv(ctx, actor)
+	env := s.sandboxEnv(ctx, actor, x)
 	// The prompt would show the sandbox's name. Runs once, after .bashrc.
 	env["PROMPT_COMMAND"] = `PS1=${PS1//\\h/cot}; unset PROMPT_COMMAND`
 	ar := attachReq(req, env)

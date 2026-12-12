@@ -1,12 +1,13 @@
 [Unit]
 Description=Cot control plane (embedded local Incus runner)
+Wants=network-online.target
 After=network-online.target incus.service
 Requires=incus.service
 
 [Service]
-# Replace <you> with your user id and $(id -u) on first start; it is ignored
-# once any user exists.
-ExecStart=/usr/local/bin/cotd --bootstrap-admin <you>:1000
+# Options go in /etc/cot/cotd.env, which an upgrade does not replace.
+EnvironmentFile=-/etc/cot/cotd.env
+ExecStart=/usr/local/bin/cotd $COT_FLAGS
 Restart=on-failure
 RuntimeDirectory=cot
 RuntimeDirectoryPreserve=yes

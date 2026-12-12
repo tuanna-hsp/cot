@@ -140,6 +140,23 @@ check "the idle session's sandbox is stopped" test "$(state)" = Stopped
 if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs paused "http://$WEB" "$SHOTS"; then ok "paused session resumes, then is deleted"; else bad "paused session resumes, then is deleted"; fi
 check "deleting the session removed its sandbox" bash -c "! incus info $REF"
 
+echo "==> secrets and the startup script"
+write() { local u=$1 m=$2 p=$3; shift 3; runuser -u "$u" -- curl -s -o /dev/null -w '%{http_code}' -X "$m" -H 'X-Cot-Request: 1' "http://$WEB/api/v1/$p" "$@"; }
+check "an admin shares a secret" test "$(write root PUT secrets -d '{"scope":"team","name":"E2E_TEAM","value":"team-hunter2"}')" = 200
+check "a member cannot share one" test "$(write alice PUT secrets -d '{"scope":"team","name":"X","value":"x"}')" = 403
+check "a member cannot change the startup script" test "$(write alice PUT "templates/$TPL/startup" -d '{"script":"true"}')" = 403
+write root PUT "templates/$TPL/maintainers/alice" >/dev/null
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs startup "http://$WEB" "$SHOTS"; then ok "secret and startup script set in the UI reach a session"; else bad "secret and startup script set in the UI reach a session"; fi
+SID=$(sed -n 's#.*/sessions/##p' "$SHOTS/session-url")
+SBX=$(runuser -u alice -- curl -s "http://$WEB/api/v1/sessions/$SID" | sed -n 's/.*"sandbox": *"\([^"]*\)".*/\1/p')
+REF=$(runuser -u alice -- cot --json sandbox show "$SBX" | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
+check "the agent has the shared secret" incus exec "$REF" -- sh -c 'cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n" | grep -qx E2E_TEAM=team-hunter2'
+check "secrets are not in instance config" bash -c "! incus config show $REF | grep -q hunter2"
+check "secrets are not readable in the database" bash -c "! grep -aq hunter2 $DATA/cot.db*"
+check "secrets are not in the daemon's log" bash -c "! grep -q hunter2 $LOG"
+for _ in $(seq 1 60); do [ "$(state)" = Stopped ] && break; sleep 2; done
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs restarted "http://$WEB" "$SHOTS"; then ok "the startup script runs again after a pause"; else bad "the startup script runs again after a pause"; fi
+
 if [ -z "${KEEP:-}" ]; then
   runuser -u alice -- cot sandbox rm "$SBX" >/dev/null 2>&1 || true
   cot template rm "$TPL" >/dev/null 2>&1 || true

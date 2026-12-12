@@ -327,17 +327,20 @@ type Template struct {
 	Maintainers     []string `json:"maintainers"`
 	LockHolder      string   `json:"lock_holder,omitempty"`
 	LockAcquiredAt  string   `json:"lock_acquired_at,omitempty"`
+	// StartupScript runs in every session before its agent ("" = none).
+	StartupScript  string `json:"startup_script"`
+	StartupTimeout int    `json:"startup_timeout"` // seconds
 }
 
 const tplCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
-	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, '')`
+	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, ''), t.startup_script, t.startup_timeout`
 
 func (s *Store) scanTemplates(ctx context.Context, rows *sql.Rows) ([]*Template, error) {
 	defer rows.Close()
 	var out []*Template
 	for rows.Next() {
 		var t Template
-		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt, &t.StartupScript, &t.StartupTimeout); err != nil {
 			return nil, err
 		}
 		out = append(out, &t)
@@ -417,6 +420,12 @@ func (s *Store) ListTemplates(ctx context.Context) ([]*Template, error) {
 // SetTemplateStatus updates a template's status.
 func (s *Store) SetTemplateStatus(ctx context.Context, id, status string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE templates SET status=? WHERE id=?`, status, id)
+	return err
+}
+
+// SetTemplateStartup updates a template's startup script.
+func (s *Store) SetTemplateStartup(ctx context.Context, id, script string, timeout int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE templates SET startup_script=?, startup_timeout=? WHERE id=?`, script, timeout, id)
 	return err
 }
 
@@ -612,6 +621,7 @@ const (
 // Sandbox is a user-owned clone of a snapshot.
 type Sandbox struct {
 	ID          string `json:"id"`
+	TemplateID  string `json:"template_id"` // "" if it was deleted
 	SnapshotID  string `json:"snapshot_id"`
 	Snapshot    string `json:"snapshot"` // "<template>@<label>" for display
 	RunnerID    string `json:"runner_id"`
@@ -628,7 +638,7 @@ type Sandbox struct {
 	WorkJSON string `json:"-"`
 }
 
-const sbxCols = `x.id, coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
+const sbxCols = `x.id, coalesce(x.template_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
 const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
 func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
@@ -636,7 +646,7 @@ func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
 	var out []*Sandbox
 	for rows.Next() {
 		var x Sandbox
-		if err := rows.Scan(&x.ID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
+		if err := rows.Scan(&x.ID, &x.TemplateID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)
@@ -657,8 +667,8 @@ func (s *Store) CreateSandbox(ctx context.Context, x *Sandbox, maxRunning int) e
 		if maxRunning > 0 && n >= maxRunning {
 			return fmt.Errorf("%w: %d of %d running sandboxes in use", ErrQuota, n, maxRunning)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed)
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed, template_id)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,nullif(?, ''))`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed, x.TemplateID)
 		return mapErr(err)
 	})
 }

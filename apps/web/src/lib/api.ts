@@ -23,7 +23,17 @@ export type Template = {
   maintainers: string[];
   lock_holder?: string;
   lock_acquired_at?: string;
+  startup_script: string;
+  startup_timeout: number; // seconds
   created_at: string;
+};
+
+export type Secret = {
+  scope: "team" | "template" | "personal";
+  template?: string;
+  name: string;
+  updated_by: string;
+  updated_at: string;
 };
 
 export type Snapshot = {

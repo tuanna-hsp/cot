@@ -163,6 +163,15 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.SetRole(r.Context(), u, r.PathValue("id"), req.Role)
 	}))
+	m.HandleFunc("PUT "+v+"/users/{id}/tailscale", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Login string `json:"login"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetTailscaleLogin(r.Context(), u, r.PathValue("id"), req.Login)
+	}))
 	m.HandleFunc("DELETE "+v+"/users/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.RemoveUser(r.Context(), u, r.PathValue("id"))
 	}))
@@ -203,6 +212,13 @@ func (s *Server) Handler() http.Handler {
 			return s.upgrade(w, r, f)
 		}
 		return nil, store.ErrNotFound
+	}))
+	m.HandleFunc("PUT "+v+"/templates/{name}/startup", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.StartupReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetStartup(r.Context(), u, r.PathValue("name"), req)
 	}))
 	m.HandleFunc("PUT "+v+"/templates/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), true)
@@ -267,6 +283,20 @@ func (s *Server) Handler() http.Handler {
 	}))
 
 	// Credentials (always the caller's own)
+	m.HandleFunc("GET "+v+"/secrets", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListSecrets(r.Context(), u)
+	}))
+	m.HandleFunc("PUT "+v+"/secrets", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.SecretReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetSecret(r.Context(), u, req)
+	}))
+	m.HandleFunc("DELETE "+v+"/secrets", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		q := r.URL.Query()
+		return nil, svc.DeleteSecret(r.Context(), u, service.SecretReq{Scope: q.Get("scope"), Template: q.Get("template"), Name: q.Get("name")})
+	}))
 	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListAuth(r.Context(), u)
 	}))

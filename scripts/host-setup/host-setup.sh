@@ -6,7 +6,7 @@
 #   - starts incusd via systemd when available, otherwise in the background
 # cotd creates the sandbox bridge (twbxbr0), its ACL and the nftables guard
 # at startup. Afterwards: `make install` and
-#   systemctl enable --now cotd   (edit --bootstrap-admin in the unit first)
+#   systemctl enable --now cotd   (options: /etc/cot/cotd.env)
 #
 # Usage: sudo scripts/host-setup/host-setup.sh [pool-size, default 30GiB]
 set -euo pipefail

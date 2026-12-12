@@ -10,6 +10,7 @@ import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
 import { TemplatesPage } from "./pages/Templates";
 import { CredentialsPage } from "./pages/Credentials";
+import { SecretsPage } from "./pages/Secrets";
 import { UsersPage } from "./pages/Users";
 import { AuditPage } from "./pages/Audit";
 
@@ -121,10 +122,14 @@ export function App() {
           <Logo />
           <h1 className="mt-6 text-display">You are not signed in to this Cot</h1>
           <p className="mt-4">{me.error.message}</p>
+          {location.hostname !== "localhost" && location.hostname !== "127.0.0.1" ? (
+            <p className="mt-3 text-ink-soft">Over Tailscale, Cot recognizes you by the account your device is signed in with.</p>
+          ) : <>
           <p className="mt-3 text-ink-soft">
             Cot recognizes you by your account on this machine. Open the UI from a browser running as your user, or tunnel it:
           </p>
           <pre className="mt-3 overflow-x-auto rounded-tile bg-machine px-3 py-2.5 text-code text-machine-ink shadow-machine">ssh -L 7780:127.0.0.1:7780 you@host</pre>
+          </>}
           <DevSwitcher />
         </Panel>
       </div>
@@ -159,6 +164,7 @@ export function App() {
               <nav className="flex flex-col" onClick={close}>
                 <NavItem to="/templates">Templates</NavItem>
                 <NavItem to="/credentials">Credentials</NavItem>
+                <NavItem to="/secrets">Secrets</NavItem>
                 {u.role === "admin" && (
                   <>
                     <NavItem to="/users">Users</NavItem>
@@ -185,6 +191,7 @@ export function App() {
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
+          <Route path="/secrets" element={<SecretsPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,10 +1,10 @@
 // Package auth resolves the identity of API callers.
 //
-// Milestone 1 authenticates local callers on cotd's Unix socket by the
-// peer's kernel-verified uid (SO_PEERCRED), mapped to users.unix_uid. Remote
-// callers over tsnet (WhoIs → users.tailscale_login) are added next; identity
-// headers are never trusted, except X-Cot-Dev-User in binaries built with
-// the "dev" tag.
+// Local callers are identified by the kernel-verified uid behind their
+// connection, mapped to users.unix_uid. Callers in the tailnet are identified
+// by Tailscale (package tailnet), mapped to users.tailscale_login. Identity
+// headers are never trusted, except X-Cot-Dev-User from local callers of
+// binaries built with the "dev" tag.
 package auth
 
 import (
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -21,7 +22,21 @@ import (
 
 type ctxKey int
 
-const peerKey ctxKey = 0
+const (
+	peerKey ctxKey = iota
+	tailnetKey
+)
+
+// tailnetCaller is what Tailscale knows about the caller.
+type tailnetCaller struct {
+	login string
+	err   error // why there is no login
+}
+
+// WithTailnet marks a request as one from the tailnet, sent by login.
+func WithTailnet(ctx context.Context, login string, err error) context.Context {
+	return context.WithValue(ctx, tailnetKey, tailnetCaller{login, err})
+}
 
 // Peer is what the transport knows about the caller.
 type Peer struct {
@@ -73,6 +88,17 @@ func DevBuild() bool { return devBuild }
 // Resolve maps a request to an active user.
 func Resolve(r *http.Request, s *store.Store) (*store.User, error) {
 	ctx := r.Context()
+	// Before anything else: no header or socket may stand in for the login.
+	if t, ok := ctx.Value(tailnetKey).(tailnetCaller); ok {
+		if t.err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrUnauthenticated, t.err)
+		}
+		u, err := s.UserByTailscaleLogin(ctx, strings.ToLower(t.login))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%w: the Tailscale login %s belongs to no active Cot user (ask an admin: cot user set-tailscale <id> %s)", ErrUnauthenticated, t.login, t.login)
+		}
+		return u, err
+	}
 	name := r.Header.Get(DevUserHeader)
 	if name == "" && devBuild {
 		// Browsers cannot set headers on WebSocket requests.
