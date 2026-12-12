@@ -241,27 +241,6 @@ func (c *Client) FindPR(ctx context.Context, token, repo, branch string) (*PR, e
 	return pr, nil
 }
 
-// NewPR describes a pull request to open.
-type NewPR struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	Head  string `json:"head"`
-	Base  string `json:"base"`
-	Draft bool   `json:"draft"`
-}
-
-// CreatePR opens a pull request.
-func (c *Client) CreatePR(ctx context.Context, token, repo string, in NewPR) (*PR, error) {
-	if !ValidRepo(repo) {
-		return nil, errors.New("invalid repository name")
-	}
-	var p apiPR
-	if err := c.do(ctx, token, "POST", "/repos/"+repo+"/pulls", in, &p); err != nil {
-		return nil, err
-	}
-	return p.pr(), nil
-}
-
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
 // ValidRepo reports whether s is an owner/name pair.

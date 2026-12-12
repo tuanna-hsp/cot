@@ -62,6 +62,8 @@ type Runner interface {
 	// Vault access. The runner derives every path from (owner, harness).
 	WriteVaultFile(ctx context.Context, owner, harnessID, name string, data []byte) error
 	ReadVaultFile(ctx context.Context, owner, harnessID, name string) ([]byte, error)
+	// HasVaultFile reports whether a credential file exists.
+	HasVaultFile(ctx context.Context, owner, harnessID, name string) bool
 	RemoveVaultHarness(ctx context.Context, owner, harnessID string) error
 	WipeUserVault(ctx context.Context, owner string) error
 
@@ -170,6 +172,7 @@ type ExecReq struct {
 	UID     uint32
 	Env     map[string]string
 	Cwd     string
+	Stdin   string // file contents go here: arguments are visible to others
 }
 
 // ExecResult is a finished command.

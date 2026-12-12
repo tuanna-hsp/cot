@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, del, get, post, put, type Snapshot, type Template } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, Button, Card, cx, Empty, ErrorText, Field, inputCls, Modal, PageHeader, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, Modal, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
 
 function NewTemplateModal({ onClose }: { onClose: () => void }) {
@@ -51,21 +51,21 @@ function SnapshotModal({ t, onClose }: { t: Template; onClose: () => void }) {
   return (
     <Modal title={`Snapshot ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); snap.mutate(); }}>
-        <p className="text-sm text-slate-400">
+        <p className="text-ink-soft">
           The template is frozen briefly, snapshotted and scanned for credentials. New sessions start from the latest snapshot.
         </p>
         <Field label="Notes"><input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="node 22, deps installed" /></Field>
         {findings.length > 0 ? (
           <div className="space-y-2">
-            <p className="text-sm text-rose-200">The credential scan found files that look like secrets. Remove them in the template, or (admins) allow them with a reason.</p>
-            <ul className="max-h-40 space-y-1 overflow-auto rounded-md bg-slate-950 p-2 font-mono text-xs">
+            <p className="text-danger-text">The credential scan found files that look like secrets. Remove them in the template, or (admins) allow them with a reason.</p>
+            <ul className="max-h-40 space-y-1 overflow-auto rounded-tile bg-fill p-2.5 font-mono text-code-small">
               {findings.map((f) => (
                 <li key={f.path} className="flex items-center gap-2">
                   {me.data?.role === "admin" && (
                     <input type="checkbox" checked={allow.includes(f.path)} onChange={(e) => setAllow(e.target.checked ? [...allow, f.path] : allow.filter((p) => p !== f.path))} />
                   )}
-                  <span className="text-slate-200">{f.path}</span>
-                  <span className="text-slate-500">{f.why}</span>
+                  <span>{f.path}</span>
+                  <span className="text-ink-soft">{f.why}</span>
                 </li>
               ))}
             </ul>
@@ -91,6 +91,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const me = useMe();
   const snaps = useQuery({ queryKey: ["snapshots", t.name], queryFn: () => get<Snapshot[]>(`/snapshots?template=${t.name}`) });
   const [addM, setAddM] = useState("");
+  const [breaking, setBreaking] = useState(false);
   const isMaint = !!me.data && (t.maintainers.includes(me.data.id) || me.data.role === "admin");
   const act = useMutation({
     mutationFn: (a: string) => (a === "delete" ? del(`/templates/${t.name}`) : post(`/templates/${t.name}/${a}`)),
@@ -105,18 +106,22 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const lockedByMe = t.lock_holder && t.lock_holder === me.data?.id;
   return (
     <Card className="p-4">
+      {breaking && (
+        <ConfirmModal title={`Break ${t.lock_holder}'s edit lock?`} action="Break lock" onClose={() => setBreaking(false)}
+          run={() => post(`/templates/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["templates"] }))}>
+          They may still be working in this template. Ask them first if you can.
+        </ConfirmModal>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium text-slate-100">{t.name}</h3>
+        <h2 className="text-title">{t.name}</h2>
         <Badge status={t.status} />
-        <span className="font-mono text-xs text-slate-500">{t.image}</span>
+        <span className="font-mono text-code-small text-ink-soft">{t.image}</span>
         {t.lock_holder && (
-          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300 ring-1 ring-amber-500/30">
-            🔒 edited by {t.lock_holder}
-          </span>
+          <Badge status="locked">Edited by {t.lock_holder}</Badge>
         )}
         {isMaint && (
           <div className="ml-auto flex flex-wrap gap-1.5">
-            <Button size="sm" variant="primary" onClick={onShell} disabled={!!t.lock_holder && !lockedByMe}>Open shell</Button>
+            <Button size="sm" onClick={onShell} disabled={!!t.lock_holder && !lockedByMe}>Open shell</Button>
             <Button size="sm" onClick={onSnapshot} disabled={!!t.lock_holder && !lockedByMe}>Snapshot</Button>
             {t.status === "running" ? (
               <Button size="sm" variant="ghost" busy={act.isPending && act.variables === "stop"} onClick={() => act.mutate("stop")}>Stop</Button>
@@ -125,7 +130,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
             )}
             {lockedByMe && <Button size="sm" variant="ghost" onClick={() => act.mutate("unlock")}>Release lock</Button>}
             {t.lock_holder && !lockedByMe && me.data?.role === "admin" && (
-              <Button size="sm" variant="ghost" onClick={() => confirm(`Break ${t.lock_holder}'s edit lock?`) && post(`/templates/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["templates"] }))}>
+              <Button size="sm" variant="ghost" onClick={() => setBreaking(true)}>
                 Break lock
               </Button>
             )}
@@ -134,33 +139,33 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
       </div>
       <div className="mt-3 grid gap-4 md:grid-cols-2">
         <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Snapshots</div>
-          {snaps.data?.length === 0 && <p className="text-xs text-slate-500">None yet.</p>}
-          <ul className="space-y-1 text-sm">
+          <div className="mb-1.5 text-label">Snapshots</div>
+          {snaps.data?.length === 0 && <p className="text-caption text-ink-soft">None yet.</p>}
+          <ul className="space-y-1">
             {snaps.data?.slice().reverse().map((s) => (
-              <li key={s.id} className="flex gap-2">
-                <span className="font-mono text-slate-200">@{s.label}</span>
-                <span className="truncate text-slate-400">{s.notes}</span>
-                <span className="ml-auto shrink-0 text-xs text-slate-500">{s.created_by_user_id} · {timeAgo(s.created_at)}</span>
+              <li key={s.id} className="flex items-baseline gap-2">
+                <span className="font-mono">@{s.label}</span>
+                <span className="truncate text-ink-soft">{s.notes}</span>
+                <span className="ml-auto shrink-0 text-caption text-ink-soft">{s.created_by_user_id} · {timeAgo(s.created_at)}</span>
               </li>
             ))}
           </ul>
         </div>
         <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Maintainers</div>
+          <div className="mb-1.5 text-label">Maintainers</div>
           <div className="flex flex-wrap gap-1.5">
             {t.maintainers.map((m) => (
-              <span key={m} className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-xs">
+              <span key={m} className="inline-flex items-center gap-1 rounded-pill bg-fill px-2.5 py-0.5 text-caption text-ink-medium">
                 {m}
                 {isMaint && t.maintainers.length > 1 && (
-                  <button className="text-slate-500 hover:text-rose-300" onClick={() => maint.mutate({ user: m, add: false })} aria-label={`Remove ${m}`}>✕</button>
+                  <button className="rounded-pill text-ink-soft hover:text-danger-text" onClick={() => maint.mutate({ user: m, add: false })} aria-label={`Remove ${m}`}>✕</button>
                 )}
               </span>
             ))}
           </div>
           {isMaint && (
             <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (addM) maint.mutate({ user: addM, add: true }); }}>
-              <input className={cx(inputCls, "h-7 py-0 text-xs")} placeholder="add maintainer (user id)" value={addM} onChange={(e) => setAddM(e.target.value)} />
+              <input className={cx(inputCls, "h-7 py-0")} placeholder="Add a maintainer by user id" value={addM} onChange={(e) => setAddM(e.target.value)} />
               <Button size="sm" type="submit">Add</Button>
             </form>
           )}
@@ -178,10 +183,10 @@ export function TemplatesPage() {
   const [snap, setSnap] = useState<Template | null>(null);
   if (shell) {
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-3">
-          <h1 className="text-base font-semibold">Template {shell}</h1>
-          <span className="text-xs text-amber-300">You hold the edit lock while this shell is open. Snapshot when you're done.</span>
+      <Panel className="flex h-full flex-col">
+        <div className="flex flex-wrap items-center gap-3 px-4 pt-3 pb-1">
+          <h1 className="text-title">Template {shell}</h1>
+          <span className="text-ink-soft">You hold the edit lock while this shell is open. Snapshot when you're done.</span>
           <div className="ml-auto flex gap-2">
             <Button size="sm" onClick={() => setSnap(q.data?.find((t) => t.name === shell) ?? null)}>Snapshot</Button>
             <Button size="sm" variant="ghost" onClick={() => { setShell(null); qc.invalidateQueries({ queryKey: ["templates"] }); }}>Close</Button>
@@ -189,24 +194,23 @@ export function TemplatesPage() {
         </div>
         <div className="min-h-0 flex-1"><Terminal kind="templates" name={shell} root /></div>
         {snap && <SnapshotModal t={snap} onClose={() => { setSnap(null); setShell(null); }} />}
-      </div>
+      </Panel>
     );
   }
   return (
-    <div className="h-full overflow-y-auto">
-      <PageHeader
+    <Page
         title="Templates"
         subtitle="Shared, mutable environments maintained by the team. Sessions start from their latest snapshot."
         actions={<Button variant="primary" onClick={() => setOpen(true)}>New template</Button>}
-      />
-      <div className="space-y-3 p-6">
+      >
+      <div className="space-y-2.5">
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error} />
-        {q.data?.length === 0 && <Empty title="No templates yet">Create one, install your project's toolchain in it, then snapshot it.</Empty>}
+        {q.data?.length === 0 && <Empty title="No templates yet.">Create one, install your project's toolchain in it, then snapshot it.</Empty>}
         {q.data?.map((t) => <TemplateCard key={t.id} t={t} onShell={() => setShell(t.name)} onSnapshot={() => setSnap(t)} />)}
       </div>
       {open && <NewTemplateModal onClose={() => setOpen(false)} />}
       {snap && <SnapshotModal t={snap} onClose={() => setSnap(null)} />}
-    </div>
+    </Page>
   );
 }

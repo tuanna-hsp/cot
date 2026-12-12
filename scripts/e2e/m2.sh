@@ -39,7 +39,8 @@ rm -rf "$SHOTS" && install -d -m0777 "$SHOTS"
 GHPORT=7799 GHTOKEN=github_pat_e2e
 python3 scripts/e2e/fake-github.py "$GHPORT" "$GHTOKEN" &
 GHPID=$!
-trap 'kill $GHPID 2>/dev/null || true' EXIT
+COTD=
+trap 'kill $GHPID $COTD 2>/dev/null || true' EXIT
 export COT_GITHUB_API="http://127.0.0.1:$GHPORT"
 
 IDLE=30m
@@ -92,6 +93,13 @@ http_is "alice reads her session" 200 alice "http://$WEB/api/v1/sessions/$SID"
 http_is "bob cannot read alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID"
 http_is "bob cannot stream alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/events"
 http_is "bob cannot prompt alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/prompt" -d '{"text":"hi"}'
+http_is "bob cannot rename alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/title" -d '{"title":"x"}'
+http_is "bob cannot mark alice's session as seen" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/seen"
+http_is "bob cannot send alice's waiting messages" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/queue/q1/send"
+http_is "bob cannot remove alice's waiting messages" 404 bob -X DELETE -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/queue/q1"
+IMG=$(runuser -u alice -- curl -sN --max-time 3 "http://$WEB/api/v1/sessions/$SID/events" | sed -n 's/.*"images": *\["\([^"]*\)".*/\1/p' | head -1 || true) # the stream never ends
+http_is "alice sees the image she sent" 200 alice "http://$WEB/api/v1/sessions/$SID/images/${IMG:-none}"
+http_is "bob cannot see alice's image" 404 bob "http://$WEB/api/v1/sessions/$SID/images/${IMG:-none}"
 http_is "admin cannot read alice's conversation either" 404 root "http://$WEB/api/v1/sessions/$SID"
 SBX=$(runuser -u alice -- curl -s "http://$WEB/api/v1/sessions/$SID" | sed -n 's/.*"sandbox": *"\([^"]*\)".*/\1/p')
 REF=$(runuser -u alice -- cot --json sandbox show "$SBX" | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
@@ -114,7 +122,10 @@ if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs repos "http:
 for p in changes files; do
   http_is "bob cannot read the $p of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/$p"
 done
-for a in 'commit {"path":"/home/dev/notes","message":"x"}' 'push {"path":"/home/dev/notes"}' 'pr {"path":"/home/dev/notes","title":"x"}' 'config {"id":"model","value":"large"}'; do
+http_is "bob cannot open a file of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/file?path=echo-1.txt"
+http_is "bob cannot save a file in alice's session" 404 bob -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/file" -d '{"path":"echo-1.txt","content":"x","version":""}'
+http_is "saving a file needs the CSRF header" 403 alice -X PUT "http://$WEB/api/v1/sessions/$SID/file" -d '{"path":"csrf.txt","content":"x","version":""}'
+for a in 'config {"id":"model","value":"large"}'; do
   http_is "bob cannot ${a%% *} in alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/${a%% *}" -d "${a#* }"
 done
 

@@ -103,10 +103,14 @@ export type Harness = {
 };
 
 export type AuthStatus = Harness & {
-  connection?: { status: string; account_label?: string; updated_at: string };
+  connection?: { status: string; account_label?: string; last_verified_at?: string; updated_at: string };
 };
 
 export type Mode = { id: string; name: string; description?: string };
+
+export type QueuedMessage = { id: string; text: string; images?: string[] };
+export type TextFile = { path: string; content: string; version: string }; // version of the content
+export type ImageData = { mime_type: string; data: string }; // base64
 
 export type Session = {
   id: string;
@@ -115,16 +119,19 @@ export type Session = {
   harness: string;
   title: string;
   cwd: string;
+  repos?: string[]; // picked for this session, "owner/name"
   status: "starting" | "idle" | "running" | "waiting_permission" | "ended";
   provider_session_id?: string;
   modes?: { currentModeId: string; availableModes: Mode[] };
   mode_id?: string;
   config?: ConfigOption[];
   usage?: Usage;
-  changes?: { files: number; additions: number; deletions: number };
-  pending_prompt?: string; // the first message, until it is sent
+  changes?: { files: number; additions: number; deletions: number; repo_count?: number; branch?: string; git?: RepoChanges[] }; // git: without patches and commits
+  queue?: QueuedMessage[]; // not sent yet; missing in lists
+  unread?: boolean; // finished since the user last looked
+  step?: string; // what the agent does or asks for right now
   created_at: string;
-  updated_at: string;
+  active_at: string; // when something last happened in the conversation
 };
 
 export type SessionEvent = {
@@ -248,6 +255,11 @@ export function streamSession(
     stopped = true;
     ctrl?.abort();
   };
+}
+
+export function imageURL(session: string, image: string) {
+  const d = devUser.get(); // an <img> cannot send headers
+  return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
 export function terminalURL(kind: "sessions" | "templates", name: string, cols: number, rows: number, root = false) {

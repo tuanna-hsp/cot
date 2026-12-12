@@ -64,7 +64,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 	case "initialize":
 		return map[string]any{
 			"protocolVersion":   acp.ProtocolVersion,
-			"agentCapabilities": map[string]any{"loadSession": false, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}},
+			"agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}},
 			"agentInfo":         map[string]string{"name": "cot-echo", "version": "1"},
 			"authMethods":       []any{},
 		}, nil
@@ -148,10 +148,17 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 			return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: "unknown session"}
 		}
 		var text []string
+		images := 0
 		for _, b := range p.Prompt {
-			if b.Type == "text" {
+			switch b.Type {
+			case "text":
 				text = append(text, b.Text)
+			case "image":
+				images++
 			}
+		}
+		if images > 0 {
+			text = append(text, fmt.Sprintf("(with %d images)", images))
 		}
 		tctx, cancel := context.WithCancel(ctx)
 		a.mu.Lock()
@@ -160,7 +167,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		turn, mode := s.turn, s.mode
 		a.mu.Unlock()
 		defer cancel()
-		reason := a.turn(tctx, p.SessionID, s, turn, mode, strings.Join(text, "\n"))
+		reason := a.turn(tctx, p.SessionID, s, turn, mode, strings.Join(text, " "))
 		return map[string]any{"stopReason": reason}, nil
 	}
 	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
@@ -187,7 +194,7 @@ func (a *agent) usage(sid string, s *session, add int) {
 	}
 	used := s.used
 	a.mu.Unlock()
-	a.update(sid, map[string]any{"sessionUpdate": "usage_update", "used": used, "size": 100000})
+	a.update(sid, map[string]any{"sessionUpdate": "usage_update", "used": used, "size": 40000})
 }
 
 func (a *agent) get(id string) *session {

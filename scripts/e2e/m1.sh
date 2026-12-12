@@ -35,6 +35,9 @@ for u in alice:2001 bob:2002; do
 done
 as() { local u=$1; shift; runuser -u "$u" -- cot "$@"; }
 
+# The tokens below are made up: without an answer from GitHub, Cot saves them.
+export COT_GITHUB_API=http://127.0.0.1:1
+
 echo "==> starting cotd"
 pkill -x cotd 2>/dev/null || true
 sleep 1

@@ -50,6 +50,7 @@ git switch -qc dev; echo dev >dev.txt; git add .; git commit -qm dev; git push -
 	g.fr.ExecHook = func(_ string, req runner.ExecReq) (runner.ExecResult, error) {
 		c := exec.Command(req.Command[0], req.Command[1:]...)
 		c.Dir = g.home
+		c.Stdin = strings.NewReader(req.Stdin)
 		for i, a := range c.Args {
 			c.Args[i] = strings.ReplaceAll(a, "/home/dev", g.home)
 		}
@@ -180,6 +181,10 @@ func TestPickedReposToPullRequest(t *testing.T) {
 		t.Fatalf("fresh session: %+v", c)
 	}
 
+	if l, err := g.svc.Store.GetSession(ctx, s.ID); err != nil || strings.Join(l.Repos, " ") != "acme/app acme/web other/app" {
+		t.Fatalf("repositories: %v %v", l.Repos, err)
+	}
+
 	// Edits, deletions and untracked files are all in the diff.
 	g.sh(`printf '1\n2 changed\n3\n' >a.txt; rm dev.txt; mkdir sub; printf 'x\ny\n' >'sub/new file.txt'`, "app")
 	before := g.sh(`git status --porcelain`, "app")
@@ -197,65 +202,30 @@ func TestPickedReposToPullRequest(t *testing.T) {
 		t.Fatalf("looking at changes touched the index:\n%s\n%s", before, after)
 	}
 
-	pr := GitReq{Path: "/home/dev/app", Title: "Fix login", Body: "Because."}
-	if _, err := g.svc.CreatePR(ctx, g.alice, s.ID, pr); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("pull request with uncommitted work: %v", err)
-	}
-	if err := g.svc.Commit(ctx, g.alice, s.ID, GitReq{Path: "/home/dev/app", Message: "it's \"$(fixed)\""}); err != nil {
-		t.Fatal(err)
-	}
-	if got := g.sh(`git log -1 --format='%s|%an|%ae'`, "app"); got != `it's "$(fixed)"|Octo Cat|7+octo@users.noreply.github.com` {
-		t.Fatalf("commit: %s", got)
-	}
-	if err := g.svc.Commit(ctx, g.alice, s.ID, GitReq{Path: "/home/dev/app", Message: "again"}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("empty commit: %v", err)
-	}
-	if u := g.changes(s.ID, "uncommitted"); u.Files != 0 {
-		t.Fatalf("uncommitted after commit: %+v", u)
-	}
-	if c = g.changes(s.ID, "all"); c.Files != 3 || c.Repos[0].Ahead != 1 || c.Repos[0].Unpushed != 1 || c.Repos[0].Pushed {
+	// What the agent does with it: commit, push, open a pull request.
+	g.sh(`git add -A; git commit -qm "Fix login"`, "app")
+	if c = g.changes(s.ID, "all"); c.Repos[0].Ahead != 1 || c.Repos[0].Unpushed != 1 || c.Repos[0].Uncommitted != 0 || c.Repos[0].LastCommit != "Fix login" {
 		t.Fatalf("after commit: %+v", c.Repos[0])
 	}
-
-	got, err := g.svc.CreatePR(ctx, g.alice, s.ID, pr)
-	if err != nil || got.Number != 12 {
-		t.Fatalf("pull request: %+v %v", got, err)
-	}
-	in := g.prs[0]["in"].(map[string]any)
-	if in["head"] != s.Branch || in["base"] != "dev" || in["title"] != "Fix login" {
-		t.Fatalf("pull request: %v", in)
-	}
+	g.sh(`git push -q `+g.hub+`/acme/app.git HEAD; git update-ref refs/remotes/origin/`+s.Branch+` HEAD`, "app")
+	g.prs = append(g.prs, map[string]any{"number": 12, "html_url": "https://github.com/acme/app/pull/12", "title": "Fix login", "state": "open"})
 	if g.sh(`git rev-parse refs/heads/`+s.Branch, g.hub, "acme/app.git") == "" {
 		t.Fatal("not pushed")
 	}
 	if c = g.changes(s.ID, "all"); c.Repos[0].PR == nil || c.Repos[0].PR.State != "open" || c.Repos[0].Unpushed != 0 {
 		t.Fatalf("after pull request: %+v", c.Repos[0])
 	}
-	// Asking again returns the open one.
-	if _, err := g.svc.CreatePR(ctx, g.alice, s.ID, pr); err != nil || len(g.prs) != 1 {
-		t.Fatalf("second pull request: %v, %d", err, len(g.prs))
-	}
-
-	// Work on the base branch is moved off it.
-	g.sh(`git switch -q main; git branch -qD `+s.Branch+`; echo z >z`, "web")
-	if err := g.svc.Commit(ctx, g.alice, s.ID, GitReq{Path: "/home/dev/web", Message: "z"}); err != nil {
+	// The session remembers it, without the diff, for the button in the chat.
+	var left Totals
+	if e, err := g.svc.Store.GetSession(ctx, s.ID); err != nil || json.Unmarshal(e.Changes, &left) != nil {
 		t.Fatal(err)
 	}
-	if b := g.sh(`git branch --show-current`, "web"); b != s.Branch {
-		t.Fatalf("committed on %s", b)
-	}
-	if err := g.svc.Push(ctx, g.alice, s.ID, GitReq{Path: "/home/dev/web"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := g.svc.Commit(ctx, g.alice, s.ID, GitReq{Path: "/etc", Message: "x"}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("foreign path: %v", err)
+	if len(left.Git) != 3 || left.Git[0].PR == nil || left.Git[0].Uncommitted+left.Git[0].Unpushed != 0 || left.Git[0].Patch != "" {
+		t.Fatalf("remembered: %+v", left.Git)
 	}
 	for name, err := range map[string]error{
 		"changes": func() error { _, err := g.svc.SessionChanges(ctx, g.bob, s.ID, ""); return err }(),
 		"files":   func() error { _, err := g.svc.SessionFiles(ctx, g.bob, s.ID); return err }(),
-		"commit":  g.svc.Commit(ctx, g.bob, s.ID, GitReq{Path: "/home/dev/app", Message: "x"}),
-		"push":    g.svc.Push(ctx, g.bob, s.ID, GitReq{Path: "/home/dev/app"}),
 		"config":  g.svc.SetConfig(ctx, g.bob, s.ID, proto.ConfigReq{ID: "model", Value: "large"}),
 	} {
 		if !errors.Is(err, store.ErrNotFound) {
@@ -290,9 +260,6 @@ cd ..; git init -q -b main notes; cd notes; echo n >n; git add .; git commit -qm
 	if len(c.Repos) != 3 || c.Files != 2 || c.Repos[2].Base != "main" || c.Repos[2].Additions != 1 {
 		t.Fatalf("changes: %+v", c)
 	}
-	if err := g.svc.Push(context.Background(), g.alice, s.ID, GitReq{Path: "/home/dev/notes"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no remote") {
-		t.Fatalf("push without a remote: %v", err)
-	}
 }
 
 func TestFailedSetupCanBeRetried(t *testing.T) {
@@ -300,7 +267,7 @@ func TestFailedSetupCanBeRetried(t *testing.T) {
 	ctx := context.Background()
 	s := g.start(StartSessionReq{Prompt: "hello", Repos: []RepoPick{{Repo: "acme/app"}, {Repo: "acme/missing"}}})
 	s = waitStatus(t, g.env, s.ID, store.SessionEnded)
-	if s.PendingPrompt != "hello" {
+	if len(s.Queue) != 1 || s.Queue[0].Text != "hello" {
 		t.Fatalf("first message lost: %+v", s)
 	}
 	evs, _ := g.svc.Store.ListSessionEvents(ctx, s.ID, 0, 0)
@@ -308,11 +275,11 @@ func TestFailedSetupCanBeRetried(t *testing.T) {
 		t.Fatalf("notice: %s", last)
 	}
 	g.sh(`git init -q --bare -b main acme/missing.git`, g.hub) // empty repository
-	if err := g.svc.Prompt(ctx, g.alice, s.ID, "hello"); err != nil {
+	if err := g.svc.SendQueued(ctx, g.alice, s.ID, s.Queue[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	s = waitStatus(t, g.env, s.ID, store.SessionWaiting)
-	if s.PendingPrompt != "" || s.Cwd != "/home/dev/app" || g.sh(`git branch --show-current`, "missing") != s.Branch {
+	if len(s.Queue) != 0 || s.Cwd != "/home/dev/app" || g.sh(`git branch --show-current`, "missing") != s.Branch {
 		t.Fatalf("retried: %+v", s)
 	}
 }
@@ -392,7 +359,7 @@ func TestChoicesSurviveRestart(t *testing.T) {
 	if current(s) != "model=small effort=high" || s.ModeID != "yolo" {
 		t.Fatalf("restarted with %s, mode %s", current(s), s.ModeID)
 	}
-	if !strings.Contains(string(s.Usage), `"size":100000`) {
+	if !strings.Contains(string(s.Usage), `"size":40000`) {
 		t.Fatalf("usage: %s", s.Usage)
 	}
 	if o, _ := e.svc.HarnessOptions(ctx, e.alice); len(o["echo"].Config) == 0 || len(o["echo"].Modes) == 0 {
@@ -406,8 +373,18 @@ func TestChoicesSurviveRestart(t *testing.T) {
 func TestGitHubPicker(t *testing.T) {
 	g := newGitEnv(t)
 	ctx := context.Background()
+	if as, _ := g.svc.ListAuth(ctx, g.alice); connection(as, "gh") == nil || connection(as, "gh").Status != "ok" || connection(as, "gh").AccountLabel != "octo" {
+		t.Fatalf("a good token is not shown as working: %+v", connection(as, "gh"))
+	}
+	if _, err := g.svc.SetToken(ctx, g.alice, "gh", "github_pat_typo", ""); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "typo") {
+		t.Fatalf("a rejected token was saved, or the error shows it: %v", err)
+	}
+	_ = g.svc.Store.SetAuthStatus(ctx, "alice", "gh", "unverified")
 	if rs, err := g.svc.GitHubRepos(ctx, g.alice); err != nil || len(rs) != 1 || rs[0].FullName != "acme/app" {
 		t.Fatalf("%v %v", rs, err)
+	}
+	if as, _ := g.svc.ListAuth(ctx, g.alice); connection(as, "gh").Status != "ok" {
+		t.Fatal("listing repositories did not show that the token works")
 	}
 	if bs, err := g.svc.GitHubBranches(ctx, g.alice, "acme/app"); err != nil || len(bs) != 2 {
 		t.Fatalf("%v %v", bs, err)
@@ -440,17 +417,5 @@ func TestGitCredentials(t *testing.T) {
 	}
 	if got := ask("example.com"); strings.Contains(got, "secret") {
 		t.Fatalf("token sent to another host: %q", got)
-	}
-}
-
-func TestPushDenied(t *testing.T) {
-	denied := &gitError{Exit: 128, Msg: "remote: Permission to a/b.git denied to a.\nfatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403"}
-	if !pushDenied(denied) {
-		t.Fatal("not recognized")
-	}
-	for _, err := range []error{nil, errors.New("x"), &gitError{Exit: 1, Msg: "! [rejected] main -> main (fetch first)"}} {
-		if pushDenied(err) {
-			t.Fatalf("%v", err)
-		}
 	}
 }

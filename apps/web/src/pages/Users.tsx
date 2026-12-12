@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, post, put, type User } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, Button, Card, ErrorText, Field, inputCls, Modal, PageHeader, Spinner, useToast } from "../components/ui";
+import { Badge, Button, Card, ConfirmModal, ErrorText, Field, inputCls, Modal, Page, Spinner, useToast } from "../components/ui";
 
 function AddUserModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -46,38 +46,34 @@ export function UsersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
     onError: (e) => toast((e as Error).message, "error"),
   });
-  const remove = useMutation({
-    mutationFn: (id: string) => del<{ sandboxes_destroyed: string[]; errors?: string[] }>(`/users/${id}`),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["users"] }); toast(`Offboarded. Sessions destroyed: ${r.sandboxes_destroyed.length}`); },
-    onError: (e) => toast((e as Error).message, "error"),
-  });
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const offboard = (id: string) => del<{ sandboxes_destroyed: string[]; errors?: string[] }>(`/users/${id}`)
+    .then((r) => { qc.invalidateQueries({ queryKey: ["users"] }); toast(`Offboarded. Sessions destroyed: ${r.sandboxes_destroyed.length}`); });
   return (
-    <div className="h-full overflow-y-auto">
-      <PageHeader title="Users" subtitle="People who can use this Cot." actions={<Button variant="primary" onClick={() => setOpen(true)}>Add user</Button>} />
-      <div className="p-6">
+    <Page title="Users" subtitle="People who can use this Cot." actions={<Button variant="primary" onClick={() => setOpen(true)}>Add user</Button>}>
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error} />
-        <Card>
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-slate-500">
-              <tr className="border-b border-slate-800">
+        <Card className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="text-left text-caption text-ink-soft">
+              <tr className="border-b border-line">
                 <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Unix uid</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Status</th><th />
               </tr>
             </thead>
             <tbody>
               {q.data?.map((u) => (
-                <tr key={u.id} className="border-b border-slate-800/60 last:border-0">
-                  <td className="px-4 py-2"><div className="text-slate-100">{u.display_name || u.id}</div><div className="text-xs text-slate-500">{u.id}{u.git_email ? ` · ${u.git_email}` : ""}</div></td>
-                  <td className="px-4 py-2 font-mono text-slate-300">{u.unix_uid ?? "—"}</td>
+                <tr key={u.id} className="border-b border-line last:border-0">
+                  <td className="px-4 py-2"><div>{u.display_name || u.id}</div><div className="text-caption text-ink-soft">{u.id}{u.git_email ? ` · ${u.git_email}` : ""}</div></td>
+                  <td className="px-4 py-2 font-mono text-ink-medium">{u.unix_uid ?? "—"}</td>
                   <td className="px-4 py-2"><Badge status={u.role} /></td>
-                  <td className="px-4 py-2 text-slate-400">{u.status}</td>
+                  <td className="px-4 py-2 text-ink-soft">{u.status}</td>
                   <td className="px-4 py-2 text-right">
                     {u.status === "active" && u.id !== me.data?.id && (
                       <div className="flex justify-end gap-1.5">
                         <Button size="sm" variant="ghost" onClick={() => role.mutate({ id: u.id, role: u.role === "admin" ? "member" : "admin" })}>
                           Make {u.role === "admin" ? "member" : "admin"}
                         </Button>
-                        <Button size="sm" variant="ghost" className="text-rose-300" onClick={() => confirm(`Offboard ${u.id}? Their sessions and credentials are destroyed.`) && remove.mutate(u.id)}>
+                        <Button size="sm" variant="ghost" onClick={() => setLeaving(u.id)}>
                           Offboard
                         </Button>
                       </div>
@@ -88,8 +84,12 @@ export function UsersPage() {
             </tbody>
           </table>
         </Card>
-      </div>
+      {leaving && (
+        <ConfirmModal title={`Offboard ${leaving}?`} action="Offboard" onClose={() => setLeaving(null)} run={() => offboard(leaving)}>
+          This permanently deletes their sessions and credentials.
+        </ConfirmModal>
+      )}
       {open && <AddUserModal onClose={() => setOpen(false)} />}
-    </div>
+    </Page>
   );
 }

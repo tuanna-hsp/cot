@@ -98,6 +98,17 @@ func (v Vault) ReadFile(userID, harness, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(p, name))
 }
 
+// HasFile reports whether a user's vault has a credential file. The directory
+// may be writable from a sandbox, so it does not follow links.
+func (v Vault) HasFile(userID, harness, name string) bool {
+	p, err := v.Path(userID, harness)
+	if err != nil || filepath.Base(name) != name {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(p, name))
+	return err == nil && st.Mode().IsRegular()
+}
+
 // RemoveHarness deletes one harness's credentials for a user.
 func (v Vault) RemoveHarness(userID, harness string) error {
 	p, err := v.Path(userID, harness)

@@ -322,13 +322,18 @@ Harness definitions and Credential Adapters live in a versioned registry file sh
 - `session_repos` (`session_id`, `position`, `path`, `picked`, `url`, `base_branch`, `base_sha`, `ready`) — the repositories of a session and the commit its changes start from
 - `harness_options` (`user_id`, `harness_id`, `config_json`, `modes_json`) — what a harness last offered a user, for the new-session form
 
+- `session_queue` (`id`, `session_id`, `position`, `text`, `images_json`) — user messages that the agent has not been given yet
+- `session_images` (`id`, `session_id`, `mime_type`, `data`) — images of messages; events only carry their ids
+
+**Messages.** An idle agent gets a message at once. While a turn runs (or the session is set up), messages wait in `session_queue`; the end of a turn sends the next one, under the workspace lock. After a turn that was stopped or failed the queue waits for the user. "Send now" cancels the turn and sends that message next. When nothing is left to send, the session is marked `unread` until its owner opens it.
+
 **Git in sessions.** Starting a session returns at once; cloning, branching and starting the agent follow in the background and can be stopped and retried. All Git commands run inside the Sandbox as `dev`, so a repository's hooks and configuration never run on the host. `GH_TOKEN` reaches Git through a credential helper that is set in the process environment and scoped to `github.com`; it is not written to disk. `cotd` itself only calls the GitHub API (repositories, branches, pull requests). The diff covers everything since the base, including uncommitted and untracked files, and uses a scratch index so that looking at it does not change the repository.
 
 **Agent updates.** The runner replaces `cot-agent` in a stopped Sandbox when its hash differs from the installed one, so older Sandboxes and Snapshots get new agent features on their next start.
 
 ### 4.2 Normalized Session Event Stream (`kind`)
 Decoupling the UI from harness-specific formats keeps the UI simple and supports future harnesses cleanly:
-- `user.message` — prompt text + attachments
+- `user.message` — prompt text + image ids
 - `agent.delta` — streaming assistant text (live only; not stored individually)
 - `agent.message` — coalesced assistant text block (durable)
 - `agent.thought` — reasoning/thinking block
@@ -485,6 +490,7 @@ cot/
 >
 > - start: clone, then create the session, then send the first message; a failure removes the Sandbox;
 > - pause: a one-minute timer stops Sandboxes whose sessions are idle past `--idle-timeout`, and the running cap pauses the longest-inactive one;
+> - terminal: `cotd` keeps one shell per session with its latest output, shared by all viewers, and hangs it up on a pause or restart;
 > - resume: a message or a terminal starts the Sandbox again, and the harness reloads its conversation with `session/load`;
 > - delete: the session goes with its Sandbox, guarded by a Git check that is also stored at pause (`sandboxes.work_json`).
 >

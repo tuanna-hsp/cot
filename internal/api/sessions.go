@@ -31,7 +31,7 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	}))
 	m.HandleFunc("POST "+v+"/sessions", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req service.StartSessionReq
-		if err := decode(r, &req); err != nil {
+		if err := decodeMax(r, &req, maxMessage); err != nil {
 			return nil, err
 		}
 		// Finish (or clean up) even if the browser goes away.
@@ -52,6 +52,18 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	m.HandleFunc("GET "+v+"/sessions/{id}/files", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionFiles(r.Context(), u, r.PathValue("id"))
 	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/file", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ReadFile(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("path"))
+	}))
+	m.HandleFunc("PUT "+v+"/sessions/{id}/file", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.File
+		// In JSON one byte takes up to six.
+		if err := decodeMax(r, &req, 8*service.MaxFile); err != nil {
+			return nil, err
+		}
+		// Do not stop halfway if the browser goes away.
+		return svc.WriteFile(context.WithoutCancel(r.Context()), u, r.PathValue("id"), req)
+	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/work", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionWork(r.Context(), u, r.PathValue("id"))
 	}))
@@ -66,10 +78,20 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		switch r.PathValue("action") {
 		case "prompt":
 			var req proto.PromptReq
+			if err := decodeMax(r, &req, maxMessage); err != nil {
+				return nil, err
+			}
+			return nil, svc.Prompt(context.WithoutCancel(ctx), u, id, req.Text, req.Images...)
+		case "title":
+			var req struct {
+				Title string `json:"title"`
+			}
 			if err := decode(r, &req); err != nil {
 				return nil, err
 			}
-			return nil, svc.Prompt(context.WithoutCancel(ctx), u, id, req.Text)
+			return nil, svc.RenameSession(ctx, u, id, req.Title)
+		case "seen":
+			return nil, svc.SeeSession(ctx, u, id)
 		case "cancel":
 			return nil, svc.CancelTurn(ctx, u, id)
 		case "permission":
@@ -90,25 +112,31 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 				return nil, err
 			}
 			return nil, svc.SetConfig(ctx, u, id, req)
-		case "commit", "push", "pr":
-			var req service.GitReq
-			if err := decode(r, &req); err != nil {
-				return nil, err
-			}
-			ctx = context.WithoutCancel(ctx)
-			switch r.PathValue("action") {
-			case "commit":
-				return nil, svc.Commit(ctx, u, id, req)
-			case "push":
-				return nil, svc.Push(ctx, u, id, req)
-			}
-			return svc.CreatePR(ctx, u, id, req)
 		case "stop":
 			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
 		case "resume":
 			return svc.ResumeSession(context.WithoutCancel(ctx), u, id)
 		}
 		return nil, store.ErrNotFound
+	}))
+	m.HandleFunc("POST "+v+"/sessions/{id}/queue/{message}/send", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.SendQueued(context.WithoutCancel(r.Context()), u, r.PathValue("id"), r.PathValue("message"))
+	}))
+	m.HandleFunc("DELETE "+v+"/sessions/{id}/queue/{message}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.RemoveQueued(r.Context(), u, r.PathValue("id"), r.PathValue("message"))
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/images/{image}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		i, err := svc.SessionImage(r.Context(), u, r.PathValue("id"), r.PathValue("image"))
+		if err != nil {
+			return nil, err
+		}
+		h := w.Header()
+		h.Set("Content-Type", i.MimeType)
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "private, max-age=86400, immutable")
+		_, _ = w.Write(i.Data)
+		return hijacked, nil
 	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/events", s.wrap(s.sessionEvents))
 }

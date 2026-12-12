@@ -53,7 +53,7 @@ Still to come in Milestone 1:
 
 - `cot-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `cotd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
 - `cotd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
-- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. It also covers templates, snapshots, credentials, users and the audit log.
+- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers templates, snapshots, credentials, users and the audit log.
 - Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
 
 Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
@@ -62,8 +62,11 @@ In a session you can:
 
 - **Pick repositories** when you start: several at once, from the environment, your GitHub account or an https URL, each with a base branch. Cot clones what is missing and puts each one on a new `cot/...` branch.
 - **Choose the model, effort and mode** at the start or at any time, also while the session is paused. The choices survive restarts. The agent itself says what it offers, so the first session with an agent starts with its defaults.
-- **See the context usage** and compact the conversation.
-- **Review the changes** per repository, then commit, push and open a pull request. Cot never commits to the base branch and never force-pushes.
+- **Keep writing while the agent works.** Messages wait in a queue, which you can edit, and are sent one by one as turns finish. "Stop and send" interrupts the agent. Stop (or Esc) holds the rest of the queue back.
+- **Attach images**: paste, drop or pick them.
+- **See the context usage** once it is half full, and compact the conversation.
+- **Review the changes** per repository, comment on lines and send the comments to the agent, then have the agent commit, push and open a pull request with the button above the message box. Cot tells the agent not to commit to the base branch and never to force-push. To enforce it, protect the branch on GitHub.
+- **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.
 
 The current focus is local use on one box. Next: checking saved credentials, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
@@ -96,7 +99,7 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 ### Web UI
 
-`cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.
+`cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, and snapshot it. New sessions use the latest snapshot:
 

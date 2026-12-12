@@ -54,7 +54,7 @@ type Runner struct {
 	// AttachHook, if set, serves Attach.
 	// ExecHook, if set, serves Exec.
 	ExecHook   func(ref string, req runner.ExecReq) (runner.ExecResult, error)
-	AttachHook func(req runner.AttachReq, stream io.ReadWriter) (int, error)
+	AttachHook func(ctx context.Context, req runner.AttachReq, stream io.ReadWriter) (int, error)
 }
 
 var _ runner.Runner = (*Runner)(nil)
@@ -294,6 +294,11 @@ func (r *Runner) ReadVaultFile(_ context.Context, owner, h, name string) ([]byte
 	return d, nil
 }
 
+func (r *Runner) HasVaultFile(ctx context.Context, owner, h, name string) bool {
+	_, err := r.ReadVaultFile(ctx, owner, h, name)
+	return err == nil
+}
+
 func (r *Runner) RemoveVaultHarness(_ context.Context, owner, h string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -341,13 +346,13 @@ func (r *Runner) Exec(_ context.Context, ref string, req runner.ExecReq) (runner
 	return runner.ExecResult{Stdout: strings.Join(req.Command, " ")}, nil
 }
 
-func (r *Runner) Attach(_ context.Context, ref string, req runner.AttachReq, stream io.ReadWriter) (int, error) {
+func (r *Runner) Attach(ctx context.Context, ref string, req runner.AttachReq, stream io.ReadWriter) (int, error) {
 	r.mu.Lock()
 	r.LastEnv = req.Env
 	hook := r.AttachHook
 	r.mu.Unlock()
 	if hook != nil {
-		return hook(req, stream)
+		return hook(ctx, req, stream)
 	}
 	return 0, nil
 }

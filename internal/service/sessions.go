@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,8 +42,10 @@ type live struct {
 	agents map[string]*http.Client                          // sandbox driver ref -> client
 
 	locks    map[string]*sync.Mutex        // sandbox id -> lifecycle lock
+	shells   map[string]*shell             // session id -> its terminal
 	attached map[string]int                // sandbox id -> open terminals and running git actions
 	setups   map[string]context.CancelFunc // session id -> cancels its setup
+	sendNext map[string]string             // session id -> queued message to send when its turn stops
 }
 
 type pump struct {
@@ -52,7 +56,7 @@ type pump struct {
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
 		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
-			locks: map[string]*sync.Mutex{}, attached: map[string]int{}, setups: map[string]context.CancelFunc{}}
+			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}}
 	})
 	return s.live
 }
@@ -375,13 +379,13 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 			u.Config = p.Config
 		}
 		_ = s.Store.UpdateSession(ctx, sessionID, u)
-		s.rememberOptions(ctx, sessionID)
+		s.rememberOptions(ctx, sessionID, p.DefaultModeID)
 		status = store.SessionIdle
 	case proto.KindConfigUpdated:
 		var p proto.ConfigPayload
 		if json.Unmarshal(ev.Payload, &p) == nil && len(p.Options) > 0 && string(p.Options) != "null" {
 			_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Config: p.Options})
-			s.rememberOptions(ctx, sessionID)
+			s.rememberOptions(ctx, sessionID, "")
 		}
 	case proto.KindUsage:
 		_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Usage: ev.Payload})
@@ -392,13 +396,32 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 		if json.Unmarshal(ev.Payload, &p) == nil && p.ModeID != "" {
 			_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{ModeID: &p.ModeID})
 		}
-	case proto.KindTurnStarted, proto.KindPermissionRes:
+	case proto.KindTurnStarted:
+		s.setStep(ctx, sessionID, "")
 		status = store.SessionRunning
+	case proto.KindPermissionRes:
+		status = store.SessionRunning
+	case proto.KindToolStart, proto.KindToolUpdate:
+		var p proto.ToolPayload
+		if json.Unmarshal(ev.Payload, &p) == nil && p.Title != "" {
+			s.setStep(ctx, sessionID, p.Title)
+		}
 	case proto.KindPermissionReq:
+		var p proto.PermissionRequestedPayload
+		if json.Unmarshal(ev.Payload, &p) == nil {
+			s.setStep(ctx, sessionID, p.Tool.Title)
+		}
 		status = store.SessionWaiting
 	case proto.KindTurnCompleted, proto.KindTurnFailed:
 		status = store.SessionIdle
 		go s.refreshTotals(sessionID)
+		var p proto.TurnPayload
+		_ = json.Unmarshal(ev.Payload, &p)
+		s.setStep(ctx, sessionID, "")
+		if p.StopReason != "cancelled" {
+			s.credentialUsed(ctx, sessionID, ev.Kind == proto.KindTurnFailed, p.Error)
+		}
+		defer func() { go s.turnEnded(sessionID, p.StopReason == "cancelled", ev.Kind == proto.KindTurnFailed) }()
 	case proto.KindSessionEnded:
 		status = store.SessionEnded
 	}
@@ -407,12 +430,36 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 	}
 }
 
-// rememberOptions keeps what the harness offers, to choose from in the next
-// new session.
-func (s *Service) rememberOptions(ctx context.Context, sessionID string) {
-	if e, err := s.Store.GetSession(ctx, sessionID); err == nil && len(e.Config)+len(e.Modes) > 0 {
-		_ = s.Store.SetHarnessOptions(ctx, e.OwnerUserID, e.HarnessID, store.HarnessOptions{Config: e.Config, Modes: e.Modes})
+// setStep keeps one line about what the agent is doing.
+func (s *Service) setStep(ctx context.Context, sessionID, step string) {
+	step = strings.Join(strings.Fields(step), " ")
+	if r := []rune(step); len(r) > 200 {
+		step = string(r[:200])
 	}
+	_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Step: &step})
+}
+
+// rememberOptions keeps what the harness offers, to choose from in the next
+// new session. The current mode in it is the harness's default, not the one
+// chosen for this session; defaultMode "" keeps the known one.
+func (s *Service) rememberOptions(ctx context.Context, sessionID, defaultMode string) {
+	e, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil || len(e.Config)+len(e.Modes) == 0 {
+		return
+	}
+	modes := e.Modes
+	if defaultMode == "" {
+		if known, err := s.Store.ListHarnessOptions(ctx, e.OwnerUserID); err == nil && len(known[e.HarnessID].Modes) > 0 {
+			modes = known[e.HarnessID].Modes
+		}
+	} else {
+		var m map[string]any
+		if json.Unmarshal(modes, &m) == nil && m != nil {
+			m["currentModeId"] = defaultMode
+			modes, _ = json.Marshal(m)
+		}
+	}
+	_ = s.Store.SetHarnessOptions(ctx, e.OwnerUserID, e.HarnessID, store.HarnessOptions{Config: e.Config, Modes: modes})
 }
 
 // HarnessOptions returns the models, modes etc. each harness offered the actor
@@ -433,6 +480,7 @@ func (s *Service) endSessions(ctx context.Context, x *store.Sandbox, reason stri
 	}
 	var live []*store.Session
 	for _, e := range sessions {
+		s.closeShells(e.ID)
 		if e.Status != store.SessionEnded {
 			live = append(live, e)
 		}
@@ -494,7 +542,9 @@ func (s *Service) Shutdown() {
 	for _, p := range l.pumps {
 		ps = append(ps, p)
 	}
+	ids := slices.Collect(maps.Keys(l.shells))
 	l.mu.Unlock()
+	s.closeShells(ids...)
 	for _, p := range ps {
 		p.cancel()
 		<-p.done
@@ -663,74 +713,6 @@ func (s *Service) waitStarted(ctx context.Context, id string, timeout time.Durat
 	}
 }
 
-const maxPrompt = 1 << 20
-
-func titleFrom(text string) string {
-	t := strings.Join(strings.Fields(text), " ")
-	if r := []rune(t); len(r) > 60 {
-		t = string(r[:60]) + "…"
-	}
-	return t
-}
-
-// Prompt sends a user message. A paused sandbox is resumed and an ended session is restarted first,
-// resuming the harness conversation when the harness supports it.
-func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string) error {
-	e, x, err := s.ownSession(ctx, actor, id)
-	if err != nil {
-		return err
-	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return invalid("empty prompt")
-	}
-	if len(text) > maxPrompt {
-		return invalid("prompt too long")
-	}
-	defer s.lockWorkspace(x.ID)()
-	if err := s.ensureRunning(ctx, actor, x); err != nil {
-		return err
-	}
-	// The session may have been paused while we waited for the lock.
-	if e, err = s.Store.GetSession(ctx, id); err != nil {
-		return err
-	}
-	switch e.Status {
-	case store.SessionEnded:
-		s.setSessionStatus(ctx, e.ID, store.SessionStarting)
-		if e.AgentRef != "" {
-			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Restarting the agent", Level: "info"})
-		}
-		if err := s.launch(ctx, actor, x, e); err != nil {
-			return err
-		}
-	case store.SessionStarting:
-		if err := s.waitStarted(ctx, e.ID, 90*time.Second); err != nil {
-			return err
-		}
-	}
-	return s.deliver(ctx, x, e, text)
-}
-
-// deliver sends a message to a ready agent.
-func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Session, text string) error {
-	none := ""
-	u := store.SessionUpdate{PendingPrompt: &none}
-	if e.Title == "" && !strings.HasPrefix(text, "/") {
-		t := titleFrom(text)
-		u.Title = &t
-	}
-	_ = s.Store.UpdateSession(ctx, e.ID, u)
-	s.record(ctx, e.ID, proto.KindUserMessage, proto.TextPayload{Text: text})
-	err := s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/prompt", proto.PromptReq{Text: text}, nil)
-	var ae *agentError
-	if errors.As(err, &ae) && ae.Code == http.StatusConflict {
-		s.record(context.WithoutCancel(ctx), e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Message not sent: " + ae.Msg, Level: "warn"})
-		return fmt.Errorf("%w: %s", store.ErrConflict, ae.Msg)
-	}
-	return err
-}
-
 func (s *Service) liveSession(ctx context.Context, actor *store.User, id string) (*store.Session, *store.Sandbox, error) {
 	e, x, err := s.ownSession(ctx, actor, id)
 	if err != nil {
@@ -748,6 +730,10 @@ func (s *Service) CancelTurn(ctx context.Context, actor *store.User, id string) 
 	if err != nil {
 		return err
 	}
+	l := s.state()
+	l.mu.Lock()
+	delete(l.sendNext, id) // stop means stop
+	l.mu.Unlock()
 	return s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/cancel", nil, nil)
 }
 

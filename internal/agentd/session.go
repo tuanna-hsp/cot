@@ -59,6 +59,7 @@ type Session struct {
 	thoughtBuf strings.Builder
 	perms      map[string]chan string // request id -> option id ("" = cancelled)
 	loading    bool
+	images     bool                // the harness accepts images
 	usage      *proto.UsagePayload // latest, not yet stored durably
 
 	conn   *acp.Conn
@@ -359,7 +360,10 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	var init struct {
 		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession         bool `json:"loadSession"`
+			LoadSession        bool `json:"loadSession"`
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
 				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
 			} `json:"sessionCapabilities"`
@@ -419,14 +423,19 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		}
 	}
 	s.mu.Lock()
+	s.images = init.AgentCapabilities.PromptCapabilities.Image
 	s.providerID = sess.SessionID
 	s.mu.Unlock()
 	sess.Config = s.applyConfig(ctx, sess.SessionID, sess.Config, req.Config)
+	var before struct {
+		Current string `json:"currentModeId"`
+	}
+	_ = json.Unmarshal(sess.Modes, &before)
 	sess.Modes = s.applyMode(ctx, sess.SessionID, sess.Modes, req.ModeID)
 	sess.Config = syncMode(sess.Config, sess.Modes)
 	s.emit(proto.KindSessionStarted, proto.SessionStartedPayload{
 		ProviderSessionID: sess.SessionID, AgentName: init.AgentInfo.Name, AgentVersion: init.AgentInfo.Version,
-		Modes: sess.Modes, Config: sess.Config, Resumed: resumed,
+		Modes: sess.Modes, DefaultModeID: before.Current, Config: sess.Config, Resumed: resumed,
 	}, true)
 	s.setState(StateIdle)
 }
@@ -574,8 +583,19 @@ func (s *Session) Stop() {
 // Turns
 
 // Prompt starts a turn and returns once it is accepted.
-func (s *Session) Prompt(text string) error {
+func (s *Session) Prompt(req proto.PromptReq) error {
+	blocks := []map[string]any{}
+	if req.Text != "" {
+		blocks = append(blocks, map[string]any{"type": "text", "text": req.Text})
+	}
+	for _, i := range req.Images {
+		blocks = append(blocks, map[string]any{"type": "image", "mimeType": i.MimeType, "data": i.Data})
+	}
 	s.mu.Lock()
+	if len(req.Images) > 0 && !s.images && s.state == StateIdle {
+		s.mu.Unlock()
+		return errors.New("this agent does not accept images")
+	}
 	switch s.state {
 	case StateEnded:
 		s.mu.Unlock()
@@ -597,16 +617,21 @@ func (s *Session) Prompt(text string) error {
 		}
 		err := s.conn.Call(context.Background(), "session/prompt", map[string]any{
 			"sessionId": sid,
-			"prompt":    []map[string]string{{"type": "text", "text": text}},
+			"prompt":    blocks,
 		}, &res)
 		s.flush()
 		s.storeUsage()
-		if err != nil {
-			s.emit(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
-		} else {
-			s.emit(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
+		// Both at once: cotd may send the next prompt as soon as it knows.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state != StateEnded {
+			s.state = StateIdle
 		}
-		s.setState(StateIdle)
+		if err != nil {
+			s.emitLocked(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
+		} else {
+			s.emitLocked(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
+		}
 	}()
 	return nil
 }
@@ -615,9 +640,8 @@ func (s *Session) Prompt(text string) error {
 func (s *Session) Cancel() error {
 	s.mu.Lock()
 	sid := s.providerID
-	for id, ch := range s.perms {
-		close(ch)
-		delete(s.perms, id)
+	for id := range s.perms {
+		s.settleLocked(id, "")
 	}
 	s.mu.Unlock()
 	if s.conn == nil {
@@ -629,15 +653,32 @@ func (s *Session) Cancel() error {
 // ResolvePermission answers a pending permission request.
 func (s *Session) ResolvePermission(reqID, optionID string) error {
 	s.mu.Lock()
-	ch, ok := s.perms[reqID]
-	delete(s.perms, reqID)
-	s.mu.Unlock()
-	if !ok {
+	defer s.mu.Unlock()
+	if !s.settleLocked(reqID, optionID) {
 		return fmt.Errorf("no pending permission request %q", reqID)
 	}
-	ch <- optionID
-	close(ch)
 	return nil
+}
+
+// settleLocked ends a permission request; no option means cancelled. State and
+// event change before the agent hears of it: afterwards it may end the turn at
+// any moment, and a late change would mark the finished session as running.
+func (s *Session) settleLocked(reqID, optionID string) bool {
+	ch, ok := s.perms[reqID]
+	if !ok {
+		return false
+	}
+	delete(s.perms, reqID)
+	if s.state == StateWaiting {
+		s.state = StateRunning
+	}
+	outcome := "selected"
+	if optionID == "" {
+		outcome = "cancelled"
+	}
+	s.emitLocked(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: optionID, Outcome: outcome}, true)
+	ch <- optionID
+	return true
 }
 
 // SetMode switches the harness mode.
@@ -833,18 +874,16 @@ func (s *Session) onPermission(ctx context.Context, params json.RawMessage) (any
 	s.mu.Unlock()
 
 	var opt string
-	var ok bool
 	select {
-	case opt, ok = <-ch:
+	case opt = <-ch:
 	case <-ctx.Done():
+		s.mu.Lock()
+		s.settleLocked(reqID, "")
+		s.mu.Unlock()
 	}
-	s.setState(StateRunning)
-	cancelled := map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-	if !ok || opt == "" {
-		s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, Outcome: "cancelled"}, true)
-		return cancelled, nil
+	if opt == "" {
+		return map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}, nil
 	}
-	s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: opt, Outcome: "selected"}, true)
 	return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": opt}}, nil
 }
 
