@@ -1,0 +1,329 @@
+// Package api is cotd's HTTP/JSON transport. Handlers resolve the caller,
+// decode input and call the service, which performs every authorization check.
+package api
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sugetek/cot/internal/auth"
+	"github.com/sugetek/cot/internal/authz"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/service"
+	"github.com/sugetek/cot/internal/store"
+)
+
+// UpgradeProto is the Upgrade token for raw PTY streams.
+const UpgradeProto = "cot-pty"
+
+// DevHeader selects a user in dev builds of cotd only.
+const DevHeader = auth.DevUserHeader
+
+// ErrorBody is the JSON error shape.
+type ErrorBody struct {
+	Error    string `json:"error"`
+	Code     string `json:"code"`
+	Findings any    `json:"findings,omitempty"`
+}
+
+// Server serves the API.
+type Server struct {
+	Svc *service.Service
+	Log *slog.Logger
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error)
+
+func (s *Server) wrap(h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		u, err := auth.Resolve(r, s.Svc.Store)
+		var out any
+		if err == nil {
+			out, err = h(w, r, u)
+		}
+		who := ""
+		if u != nil {
+			who = u.ID
+		}
+		if err != nil {
+			status, body := toError(err)
+			s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "user", who, "status", status, "err", err, "ms", time.Since(start).Milliseconds())
+			writeJSON(w, status, body)
+			return
+		}
+		s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "user", who, "status", 200, "ms", time.Since(start).Milliseconds())
+		if out == hijacked {
+			return
+		}
+		if out == nil {
+			out = map[string]bool{"ok": true}
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+var hijacked = new(struct{})
+
+func toError(err error) (int, ErrorBody) {
+	var sf service.ScanFailed
+	var uw service.UnsavedWork
+	switch {
+	case errors.As(err, &uw):
+		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "unsaved_work"}
+	case errors.As(err, &sf):
+		return http.StatusUnprocessableEntity, ErrorBody{Error: err.Error(), Code: "scan_failed", Findings: sf.Findings}
+	case errors.Is(err, auth.ErrUnauthenticated):
+		return http.StatusUnauthorized, ErrorBody{Error: err.Error(), Code: "unauthenticated"}
+	case errors.Is(err, authz.ErrDenied):
+		return http.StatusForbidden, ErrorBody{Error: err.Error(), Code: "denied"}
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, runner.ErrNotFound):
+		return http.StatusNotFound, ErrorBody{Error: err.Error(), Code: "not_found"}
+	case errors.Is(err, store.ErrLocked):
+		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "locked"}
+	case errors.Is(err, store.ErrConflict):
+		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "conflict"}
+	case errors.Is(err, store.ErrQuota):
+		return http.StatusTooManyRequests, ErrorBody{Error: err.Error(), Code: "quota"}
+	case errors.Is(err, service.ErrInvalid):
+		return http.StatusBadRequest, ErrorBody{Error: err.Error(), Code: "invalid"}
+	}
+	return http.StatusInternalServerError, ErrorBody{Error: err.Error(), Code: "internal"}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("%w: bad JSON body: %v", service.ErrInvalid, err)
+	}
+	return nil
+}
+
+// Handler returns the API routes.
+func (s *Server) Handler() http.Handler {
+	m := http.NewServeMux()
+	v := "/api/v1"
+	svc := s.Svc
+
+	m.HandleFunc("GET "+v+"/whoami", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return u, nil
+	}))
+	m.HandleFunc("GET "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListRunners(r.Context(), u)
+	}))
+	m.HandleFunc("GET "+v+"/harnesses", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		if err := authz.Can(u, authz.ReadShared, authz.Resource{}); err != nil {
+			return nil, err
+		}
+		return svc.Harnesses.List(), nil
+	}))
+	m.HandleFunc("GET "+v+"/audit", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		return svc.ListAudit(r.Context(), u, n)
+	}))
+
+	// Users
+	m.HandleFunc("GET "+v+"/users", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListUsers(r.Context(), u)
+	}))
+	m.HandleFunc("POST "+v+"/users", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.AddUserReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.AddUser(r.Context(), u, req)
+	}))
+	m.HandleFunc("PUT "+v+"/users/{id}/role", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Role string `json:"role"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetRole(r.Context(), u, r.PathValue("id"), req.Role)
+	}))
+	m.HandleFunc("DELETE "+v+"/users/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.RemoveUser(r.Context(), u, r.PathValue("id"))
+	}))
+
+	// Templates
+	m.HandleFunc("GET "+v+"/templates", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListTemplates(r.Context(), u)
+	}))
+	m.HandleFunc("POST "+v+"/templates", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.CreateTemplateReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.CreateTemplate(r.Context(), u, req)
+	}))
+	m.HandleFunc("GET "+v+"/templates/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetTemplate(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("DELETE "+v+"/templates/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteTemplate(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("POST "+v+"/templates/{name}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		ctx, name := r.Context(), r.PathValue("name")
+		switch r.PathValue("action") {
+		case "start":
+			return svc.SetTemplateRunning(ctx, u, name, true)
+		case "stop":
+			return svc.SetTemplateRunning(ctx, u, name, false)
+		case "lock":
+			return svc.LockTemplate(ctx, u, name)
+		case "unlock":
+			return svc.UnlockTemplate(ctx, u, name, r.URL.Query().Get("force") == "true")
+		case "shell":
+			f, err := svc.TemplateShell(ctx, u, name, shellReq(r))
+			if err != nil {
+				return nil, err
+			}
+			return s.upgrade(w, r, f)
+		}
+		return nil, store.ErrNotFound
+	}))
+	m.HandleFunc("PUT "+v+"/templates/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), true)
+	}))
+	m.HandleFunc("DELETE "+v+"/templates/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), false)
+	}))
+
+	// Snapshots
+	m.HandleFunc("GET "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListSnapshots(r.Context(), u, r.URL.Query().Get("template"))
+	}))
+	m.HandleFunc("POST "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.CreateSnapshotReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.CreateSnapshot(r.Context(), u, req)
+	}))
+	m.HandleFunc("DELETE "+v+"/snapshots/{template}/{label}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteSnapshot(r.Context(), u, r.PathValue("template"), r.PathValue("label"))
+	}))
+
+	// Sandboxes (always the caller's own)
+	m.HandleFunc("GET "+v+"/sandboxes", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListSandboxes(r.Context(), u)
+	}))
+	m.HandleFunc("POST "+v+"/sandboxes", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.CloneReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.CreateSandbox(r.Context(), u, req)
+	}))
+	m.HandleFunc("GET "+v+"/sandboxes/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetSandbox(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("DELETE "+v+"/sandboxes/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteSandbox(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("POST "+v+"/sandboxes/{name}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		ctx, name := r.Context(), r.PathValue("name")
+		switch r.PathValue("action") {
+		case "start":
+			return svc.SetSandboxRunning(ctx, u, name, true)
+		case "stop":
+			return svc.SetSandboxRunning(ctx, u, name, false)
+		case "exec":
+			var req service.ExecReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return svc.SandboxExec(ctx, u, name, req)
+		case "shell":
+			f, err := svc.SandboxShell(ctx, u, name, shellReq(r))
+			if err != nil {
+				return nil, err
+			}
+			return s.upgrade(w, r, f)
+		}
+		return nil, store.ErrNotFound
+	}))
+
+	// Credentials (always the caller's own)
+	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListAuth(r.Context(), u)
+	}))
+	m.HandleFunc("PUT "+v+"/auth/{harness}/token", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Token string `json:"token"`
+			Label string `json:"label,omitempty"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetToken(r.Context(), u, r.PathValue("harness"), req.Token, req.Label)
+	}))
+	m.HandleFunc("DELETE "+v+"/auth/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.RemoveAuth(r.Context(), u, r.PathValue("harness"))
+	}))
+	s.sessionRoutes(m, v)
+	s.terminalRoutes(m, v)
+	return m
+}
+
+func shellReq(r *http.Request) service.ShellReq {
+	q := r.URL.Query()
+	w, _ := strconv.Atoi(q.Get("w"))
+	h, _ := strconv.Atoi(q.Get("h"))
+	req := service.ShellReq{Root: q.Get("root") == "true", Width: w, Height: h}
+	if c := q["cmd"]; len(c) > 0 {
+		req.Command = c
+	}
+	return req
+}
+
+// upgrade switches the connection to a raw bidirectional PTY stream.
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, run service.AttachFunc) (any, error) {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), UpgradeProto) {
+		return nil, fmt.Errorf("%w: shell needs Upgrade: %s", service.ErrInvalid, UpgradeProto)
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return nil, errors.New("connection does not support hijacking")
+	}
+	conn, rw, err := hj.Hijack()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + UpgradeProto + "\r\n\r\n")
+	if err := rw.Flush(); err != nil {
+		return hijacked, nil
+	}
+	code, err := run(r.Context(), &rawStream{r: rw.Reader, c: conn})
+	if err != nil {
+		s.Log.Warn("attach ended with error", "err", err)
+	}
+	s.Log.Info("attach ended", "path", r.URL.Path, "exit", code)
+	return hijacked, nil
+}
+
+type rawStream struct {
+	r *bufio.Reader
+	c interface{ Write([]byte) (int, error) }
+}
+
+func (s *rawStream) Read(p []byte) (int, error)  { return s.r.Read(p) }
+func (s *rawStream) Write(p []byte) (int, error) { return s.c.Write(p) }

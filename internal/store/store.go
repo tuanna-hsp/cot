@@ -1,0 +1,832 @@
+// Package store persists cotd state in SQLite (WAL mode).
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// ErrNotFound is returned when a row does not exist.
+var ErrNotFound = errors.New("not found")
+
+// ErrConflict is returned when a unique constraint is violated.
+var ErrConflict = errors.New("already exists")
+
+// Store wraps the database.
+type Store struct{ db *sql.DB }
+
+// Open opens (and migrates) the database at path. Use ":memory:" in tests.
+func Open(path string) (*Store, error) {
+	// Transactions take the write lock at once: one that reads first and then
+	// writes fails with SQLITE_BUSY, without waiting, if another wrote between.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	if path == ":memory:" {
+		dsn = "file::memory:?_pragma=foreign_keys(1)"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if path == ":memory:" {
+		db.SetMaxOpenConns(1)
+	}
+	s := &Store{db: db}
+	if err := s.migrate(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	names, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		var x string
+		err := s.db.QueryRowContext(ctx, `SELECT version FROM schema_migrations WHERE version = ?`, n).Scan(&x)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		body, err := migrations.ReadFile(n)
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %s: %w", n, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (?, ?)`, n, now()); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+func mapErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case strings.Contains(err.Error(), "UNIQUE constraint failed"), strings.Contains(err.Error(), "PRIMARY KEY"):
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
+}
+
+// Tx runs fn in a transaction.
+func (s *Store) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---------------------------------------------------------------------------
+// Users
+
+// Roles.
+const (
+	RoleAdmin  = "admin"
+	RoleMember = "member"
+)
+
+// User statuses.
+const (
+	UserActive  = "active"
+	UserRemoved = "removed"
+)
+
+// User is an allowlisted teammate.
+type User struct {
+	ID                  string `json:"id"`
+	TailscaleLogin      string `json:"tailscale_login,omitempty"`
+	UnixUID             *int   `json:"unix_uid,omitempty"`
+	DisplayName         string `json:"display_name,omitempty"`
+	GitName             string `json:"git_name,omitempty"`
+	GitEmail            string `json:"git_email,omitempty"`
+	Role                string `json:"role"`
+	Status              string `json:"status"`
+	MaxRunningSandboxes int    `json:"max_running_sandboxes"`
+	CreatedAt           string `json:"created_at"`
+}
+
+// IsAdmin reports whether u is an active admin.
+func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin && u.Status == UserActive }
+
+const userCols = `id, tailscale_login, unix_uid, display_name, git_name, git_email, role, status, max_running_sandboxes, created_at`
+
+func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
+	var u User
+	var login sql.NullString
+	var uid sql.NullInt64
+	if err := sc.Scan(&u.ID, &login, &uid, &u.DisplayName, &u.GitName, &u.GitEmail, &u.Role, &u.Status, &u.MaxRunningSandboxes, &u.CreatedAt); err != nil {
+		return nil, mapErr(err)
+	}
+	u.TailscaleLogin = login.String
+	if uid.Valid {
+		v := int(uid.Int64)
+		u.UnixUID = &v
+	}
+	return &u, nil
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullInt(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// CreateUser inserts a user.
+func (s *Store) CreateUser(ctx context.Context, u *User) error {
+	if u.Status == "" {
+		u.Status = UserActive
+	}
+	u.CreatedAt = now()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		u.ID, nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, u.CreatedAt)
+	return mapErr(err)
+}
+
+// UpdateUser updates mutable fields.
+func (s *Store) UpdateUser(ctx context.Context, u *User) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET tailscale_login=?, unix_uid=?, display_name=?, git_name=?, git_email=?, role=?, status=?, max_running_sandboxes=? WHERE id=?`,
+		nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, u.ID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetUser loads a user by ID.
+func (s *Store) GetUser(ctx context.Context, id string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id=?`, id))
+}
+
+// UserByUnixUID resolves a local Unix peer to an active user.
+func (s *Store) UserByUnixUID(ctx context.Context, uid int) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE unix_uid=? AND status='active'`, uid))
+}
+
+// UserByTailscaleLogin resolves a tsnet WhoIs login to an active user.
+func (s *Store) UserByTailscaleLogin(ctx context.Context, login string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE tailscale_login=? AND status='active'`, login))
+}
+
+// ListUsers lists all users.
+func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+userCols+` FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CountUsers counts users.
+func (s *Store) CountUsers(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// CountActiveAdmins counts active admins.
+func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE role='admin' AND status='active'`).Scan(&n)
+	return n, err
+}
+
+// ---------------------------------------------------------------------------
+// Runners
+
+// Runner is a compute node record.
+type Runner struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Mode       string `json:"mode"`
+	Driver     string `json:"driver"`
+	OS         string `json:"os"`
+	Arch       string `json:"arch"`
+	LabelsJSON string `json:"labels_json"`
+	Status     string `json:"status"`
+	Capacity   string `json:"capacity_json"`
+	LastSeenAt string `json:"last_seen_at"`
+}
+
+// UpsertRunner records a runner heartbeat.
+func (s *Store) UpsertRunner(ctx context.Context, r *Runner) error {
+	r.LastSeenAt = now()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runners (id, name, mode, driver, os, arch, labels_json, status, capacity_json, last_seen_at, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, mode=excluded.mode, driver=excluded.driver, os=excluded.os, arch=excluded.arch,
+		labels_json=excluded.labels_json, status=excluded.status, capacity_json=excluded.capacity_json, last_seen_at=excluded.last_seen_at`,
+		r.ID, r.Name, r.Mode, r.Driver, r.OS, r.Arch, r.LabelsJSON, r.Status, r.Capacity, r.LastSeenAt, r.LastSeenAt)
+	return mapErr(err)
+}
+
+// ListRunners lists runners.
+func (s *Store) ListRunners(ctx context.Context) ([]*Runner, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, mode, driver, os, arch, labels_json, status, capacity_json, last_seen_at FROM runners ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Runner
+	for rows.Next() {
+		var r Runner
+		if err := rows.Scan(&r.ID, &r.Name, &r.Mode, &r.Driver, &r.OS, &r.Arch, &r.LabelsJSON, &r.Status, &r.Capacity, &r.LastSeenAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &r)
+	}
+	return out, rows.Err()
+}
+
+// ---------------------------------------------------------------------------
+// Templates
+
+// Template statuses.
+const (
+	TemplateCreating = "creating"
+	TemplateRunning  = "running"
+	TemplateStopped  = "stopped"
+	TemplateError    = "error"
+)
+
+// Template is a team-shared, mutable environment.
+type Template struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	OriginRunnerID  string   `json:"origin_runner_id"`
+	InstanceType    string   `json:"instance_type"`
+	Image           string   `json:"image"`
+	Status          string   `json:"status"`
+	DriverRef       string   `json:"driver_ref"`
+	CreatedByUserID string   `json:"created_by_user_id"`
+	CreatedAt       string   `json:"created_at"`
+	Maintainers     []string `json:"maintainers"`
+	LockHolder      string   `json:"lock_holder,omitempty"`
+	LockAcquiredAt  string   `json:"lock_acquired_at,omitempty"`
+}
+
+const tplCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
+	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, '')`
+
+func (s *Store) scanTemplates(ctx context.Context, rows *sql.Rows) ([]*Template, error) {
+	defer rows.Close()
+	var out []*Template
+	for rows.Next() {
+		var t Template
+		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for _, t := range out {
+		m, err := s.Maintainers(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		t.Maintainers = m
+	}
+	return out, nil
+}
+
+// CreateTemplate inserts a template and its creator as maintainer.
+func (s *Store) CreateTemplate(ctx context.Context, t *Template) error {
+	t.CreatedAt = now()
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO templates (id, name, origin_runner_id, instance_type, image, status, driver_ref, created_by_user_id, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, t.OriginRunnerID, t.InstanceType, t.Image, t.Status, t.DriverRef, t.CreatedByUserID, t.CreatedAt); err != nil {
+			return mapErr(err)
+		}
+		for _, m := range t.Maintainers {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO template_maintainers (template_id, user_id) VALUES (?,?)`, t.ID, m); err != nil {
+				return mapErr(err)
+			}
+		}
+		return nil
+	})
+}
+
+// GetTemplateByName loads a template.
+func (s *Store) GetTemplateByName(ctx context.Context, name string) (*Template, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id WHERE t.name=?`, name)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := s.scanTemplates(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(ts) == 0 {
+		return nil, ErrNotFound
+	}
+	return ts[0], nil
+}
+
+// GetTemplate loads a template by ID.
+func (s *Store) GetTemplate(ctx context.Context, id string) (*Template, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id WHERE t.id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := s.scanTemplates(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(ts) == 0 {
+		return nil, ErrNotFound
+	}
+	return ts[0], nil
+}
+
+// ListTemplates lists templates.
+func (s *Store) ListTemplates(ctx context.Context) ([]*Template, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id ORDER BY t.name`)
+	if err != nil {
+		return nil, err
+	}
+	return s.scanTemplates(ctx, rows)
+}
+
+// SetTemplateStatus updates a template's status.
+func (s *Store) SetTemplateStatus(ctx context.Context, id, status string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE templates SET status=? WHERE id=?`, status, id)
+	return err
+}
+
+// DeleteTemplate deletes a template (cascading maintainers, lock, snapshots).
+func (s *Store) DeleteTemplate(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM templates WHERE id=?`, id)
+	return err
+}
+
+// Maintainers lists a template's maintainers.
+func (s *Store) Maintainers(ctx context.Context, templateID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id FROM template_maintainers WHERE template_id=? ORDER BY user_id`, templateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// AddMaintainer adds a maintainer (idempotent).
+func (s *Store) AddMaintainer(ctx context.Context, templateID, userID string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO template_maintainers (template_id, user_id) VALUES (?,?)`, templateID, userID)
+	return mapErr(err)
+}
+
+// RemoveMaintainer removes a maintainer.
+func (s *Store) RemoveMaintainer(ctx context.Context, templateID, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM template_maintainers WHERE template_id=? AND user_id=?`, templateID, userID)
+	return err
+}
+
+// SoleMaintainedTemplates lists templates whose only maintainer is userID.
+func (s *Store) SoleMaintainedTemplates(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.name FROM templates t
+		JOIN template_maintainers m ON m.template_id = t.id
+		GROUP BY t.id HAVING count(*) = 1 AND max(m.user_id) = ? ORDER BY t.name`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ErrLocked is returned when another user holds a template's edit lock.
+var ErrLocked = errors.New("template is locked by another user")
+
+// AcquireLock takes the edit lock. Re-acquiring your own lock succeeds.
+func (s *Store) AcquireLock(ctx context.Context, templateID, userID string) error {
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		var holder string
+		err := tx.QueryRowContext(ctx, `SELECT holder_user_id FROM template_locks WHERE template_id=?`, templateID).Scan(&holder)
+		switch {
+		case err == nil && holder == userID:
+			return nil
+		case err == nil:
+			return fmt.Errorf("%w (%s)", ErrLocked, holder)
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO template_locks (template_id, holder_user_id, acquired_at) VALUES (?,?,?)`, templateID, userID, now())
+		return mapErr(err)
+	})
+}
+
+// ReleaseLock drops the edit lock (whoever holds it).
+func (s *Store) ReleaseLock(ctx context.Context, templateID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM template_locks WHERE template_id=?`, templateID)
+	return err
+}
+
+// ReleaseLocksHeldBy drops every lock held by a user (offboarding).
+func (s *Store) ReleaseLocksHeldBy(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM template_locks WHERE holder_user_id=?`, userID)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots
+
+// Snapshot is an immutable, credential-scanned capture of a template.
+type Snapshot struct {
+	ID                string          `json:"id"`
+	TemplateID        string          `json:"template_id"`
+	TemplateName      string          `json:"template"`
+	OriginRunnerID    string          `json:"origin_runner_id"`
+	Label             string          `json:"label"`
+	DriverSnapshotRef string          `json:"driver_snapshot_ref"`
+	ScanResultJSON    string          `json:"scan_result_json"`
+	Notes             string          `json:"notes,omitempty"`
+	Repos             json.RawMessage `json:"repos,omitempty"` // repositories in the environment
+	CreatedByUserID   string          `json:"created_by_user_id"`
+	CreatedAt         string          `json:"created_at"`
+}
+
+const snapCols = `s.id, s.template_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at, s.repos_json`
+
+func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
+	defer rows.Close()
+	var out []*Snapshot
+	for rows.Next() {
+		var s Snapshot
+		var repos string
+		if err := rows.Scan(&s.ID, &s.TemplateID, &s.TemplateName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt, &repos); err != nil {
+			return nil, err
+		}
+		if repos != "" {
+			s.Repos = json.RawMessage(repos)
+		}
+		out = append(out, &s)
+	}
+	return out, rows.Err()
+}
+
+// CreateSnapshot inserts a snapshot.
+func (s *Store) CreateSnapshot(ctx context.Context, sn *Snapshot) error {
+	sn.CreatedAt = now()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, template_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at, repos_json)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`, sn.ID, sn.TemplateID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt, string(sn.Repos))
+	return mapErr(err)
+}
+
+// ListSnapshots lists snapshots, optionally of one template.
+func (s *Store) ListSnapshots(ctx context.Context, templateID string) ([]*Snapshot, error) {
+	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN templates t ON t.id = s.template_id`
+	var args []any
+	if templateID != "" {
+		q += ` WHERE s.template_id=?`
+		args = append(args, templateID)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY t.name, s.created_at`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanSnapshots(rows)
+}
+
+// GetSnapshot loads a snapshot by template and label; label "" means latest.
+func (s *Store) GetSnapshot(ctx context.Context, templateID, label string) (*Snapshot, error) {
+	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN templates t ON t.id = s.template_id WHERE s.template_id=?`
+	args := []any{templateID}
+	if label != "" {
+		q += ` AND s.label=?`
+		args = append(args, label)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanSnapshots(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return out[0], nil
+}
+
+// DeleteSnapshot deletes a snapshot row.
+func (s *Store) DeleteSnapshot(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM snapshots WHERE id=?`, id)
+	return mapErr(err)
+}
+
+// ---------------------------------------------------------------------------
+// Sandboxes
+
+// Sandbox statuses (FR-2.2).
+const (
+	SandboxProvisioning = "provisioning"
+	SandboxRunning      = "running"
+	SandboxStopped      = "stopped"
+	SandboxUnreachable  = "unreachable"
+	SandboxError        = "error"
+)
+
+// Sandbox is a user-owned clone of a snapshot.
+type Sandbox struct {
+	ID          string `json:"id"`
+	SnapshotID  string `json:"snapshot_id"`
+	Snapshot    string `json:"snapshot"` // "<template>@<label>" for display
+	RunnerID    string `json:"runner_id"`
+	OwnerUserID string `json:"owner_user_id"`
+	Name        string `json:"name"`
+	DriverRef   string `json:"driver_ref"`
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
+	LimitsJSON  string `json:"limits_json"`
+	CreatedAt   string `json:"created_at"`
+	// Managed sandboxes belong to one session and live and die with it.
+	Managed bool `json:"managed"`
+	// WorkJSON is the git work found at the last stop ("" = not known).
+	WorkJSON string `json:"-"`
+}
+
+const sbxCols = `x.id, coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
+const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
+
+func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
+	defer rows.Close()
+	var out []*Sandbox
+	for rows.Next() {
+		var x Sandbox
+		if err := rows.Scan(&x.ID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, &x)
+	}
+	return out, rows.Err()
+}
+
+// CreateSandbox inserts a sandbox, enforcing the owner's running cap
+// atomically: it fails with ErrQuota if the owner already has max sandboxes
+// that are provisioning or running.
+func (s *Store) CreateSandbox(ctx context.Context, x *Sandbox, maxRunning int) error {
+	x.CreatedAt = now()
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sandboxes WHERE owner_user_id=? AND status IN ('provisioning','running')`, x.OwnerUserID).Scan(&n); err != nil {
+			return err
+		}
+		if maxRunning > 0 && n >= maxRunning {
+			return fmt.Errorf("%w: %d of %d running sandboxes in use", ErrQuota, n, maxRunning)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed)
+		return mapErr(err)
+	})
+}
+
+// ErrQuota is returned when a user is at their running-sandbox cap.
+var ErrQuota = errors.New("running sandbox quota exceeded")
+
+// CountRunning counts a user's provisioning or running sandboxes.
+func (s *Store) CountRunning(ctx context.Context, owner string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sandboxes WHERE owner_user_id=? AND status IN ('provisioning','running')`, owner).Scan(&n)
+	return n, err
+}
+
+// GetSandbox loads an owner's sandbox by name.
+func (s *Store) GetSandbox(ctx context.Context, owner, name string) (*Sandbox, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sbxCols+sbxFrom+` WHERE x.owner_user_id=? AND x.name=?`, owner, name)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanSandboxes(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return out[0], nil
+}
+
+// ListSandboxes lists sandboxes, optionally of one owner.
+func (s *Store) ListSandboxes(ctx context.Context, owner string) ([]*Sandbox, error) {
+	q := `SELECT ` + sbxCols + sbxFrom
+	var args []any
+	if owner != "" {
+		q += ` WHERE x.owner_user_id=?`
+		args = append(args, owner)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY x.owner_user_id, x.name`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanSandboxes(rows)
+}
+
+// CountSandboxesOfSnapshot counts sandboxes cloned from a snapshot.
+func (s *Store) CountSandboxesOfSnapshot(ctx context.Context, snapshotID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sandboxes WHERE snapshot_id=?`, snapshotID).Scan(&n)
+	return n, err
+}
+
+// SetSandboxStatus updates a sandbox's status and error text.
+func (s *Store) SetSandboxStatus(ctx context.Context, id, status, errText string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET status=?, error=? WHERE id=?`, status, errText, id)
+	return err
+}
+
+// SetSandboxWork stores the git work found in a sandbox ("" = not known).
+func (s *Store) SetSandboxWork(ctx context.Context, id, workJSON string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET work_json=? WHERE id=?`, workJSON, id)
+	return err
+}
+
+// DeleteSandbox deletes a sandbox row.
+func (s *Store) DeleteSandbox(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sandboxes WHERE id=?`, id)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Auth connections
+
+// AuthConnection records that a user connected a harness.
+type AuthConnection struct {
+	UserID         string `json:"user_id"`
+	HarnessID      string `json:"harness_id"`
+	Strategy       string `json:"strategy"`
+	Status         string `json:"status"`
+	AccountLabel   string `json:"account_label,omitempty"`
+	LastVerifiedAt string `json:"last_verified_at,omitempty"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// UpsertAuthConnection records a connection.
+func (s *Store) UpsertAuthConnection(ctx context.Context, a *AuthConnection) error {
+	a.UpdatedAt = now()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO auth_connections (user_id, harness_id, strategy, status, account_label, last_verified_at, updated_at)
+		VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(user_id, harness_id) DO UPDATE SET strategy=excluded.strategy, status=excluded.status, account_label=excluded.account_label,
+		last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`,
+		a.UserID, a.HarnessID, a.Strategy, a.Status, a.AccountLabel, a.LastVerifiedAt, a.UpdatedAt)
+	return mapErr(err)
+}
+
+// ListAuthConnections lists a user's connections.
+func (s *Store) ListAuthConnections(ctx context.Context, userID string) ([]*AuthConnection, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, harness_id, strategy, status, account_label, last_verified_at, updated_at FROM auth_connections WHERE user_id=? ORDER BY harness_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*AuthConnection
+	for rows.Next() {
+		var a AuthConnection
+		if err := rows.Scan(&a.UserID, &a.HarnessID, &a.Strategy, &a.Status, &a.AccountLabel, &a.LastVerifiedAt, &a.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &a)
+	}
+	return out, rows.Err()
+}
+
+// DeleteAuthConnection removes one connection.
+func (s *Store) DeleteAuthConnection(ctx context.Context, userID, harnessID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM auth_connections WHERE user_id=? AND harness_id=?`, userID, harnessID)
+	return err
+}
+
+// DeleteAuthConnections removes all of a user's connections.
+func (s *Store) DeleteAuthConnections(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM auth_connections WHERE user_id=?`, userID)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Audit
+
+// AuditEvent is one append-only audit record.
+type AuditEvent struct {
+	ID           int64  `json:"id"`
+	TS           string `json:"ts"`
+	ActorUserID  string `json:"actor_user_id"`
+	Action       string `json:"action"`
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	DetailsJSON  string `json:"details_json,omitempty"`
+}
+
+// AppendAudit appends an audit event.
+func (s *Store) AppendAudit(ctx context.Context, e *AuditEvent) error {
+	e.TS = now()
+	res, err := s.db.ExecContext(ctx, `INSERT INTO audit_events (ts, actor_user_id, action, resource_type, resource_id, details_json) VALUES (?,?,?,?,?,?)`,
+		e.TS, e.ActorUserID, e.Action, e.ResourceType, e.ResourceID, e.DetailsJSON)
+	if err != nil {
+		return err
+	}
+	e.ID, _ = res.LastInsertId()
+	return nil
+}
+
+// ListAudit returns the most recent audit events, newest first.
+func (s *Store) ListAudit(ctx context.Context, limit int) ([]*AuditEvent, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, ts, actor_user_id, action, resource_type, resource_id, details_json FROM audit_events ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*AuditEvent
+	for rows.Next() {
+		var e AuditEvent
+		if err := rows.Scan(&e.ID, &e.TS, &e.ActorUserID, &e.Action, &e.ResourceType, &e.ResourceID, &e.DetailsJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, &e)
+	}
+	return out, rows.Err()
+}

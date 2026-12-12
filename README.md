@@ -1,17 +1,17 @@
-# Twinbox
+# Cot
 
 > **Your local dev environment, replicated.**
 
-Twinbox is a self-hosted sandbox wrapper and remote control plane for AI coding agents that deploys to your own Linux dev box.
+Cot is a self-hosted sandbox wrapper and remote control plane for AI coding agents that deploys to your own Linux dev box.
 
-Instead of fighting cloud-environment drift or juggling local Git worktrees, port collisions, and shared databases, Twinbox lets you:
+Instead of fighting cloud-environment drift or juggling local Git worktrees, port collisions, and shared databases, Cot lets you:
 
 1. **Configure a Template box interactively** over a normal terminal—install any toolchains, local databases/services, and coding agent CLIs (Claude Code, Codex, OpenCode, Cursor CLI, etc.). No credentials go into the Template: each user's subscriptions and API keys are delivered per Sandbox.
 2. **Snapshot it** into an immutable golden image using copy-on-write storage (Incus + btrfs, ZFS optional), after an automatic credential scan.
-3. **Clone an exact, isolated sandbox** for every coding session in under 3 seconds—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
+3. **Just start a session.** Cot clones an exact, isolated sandbox for it in under 3 seconds, pauses it when idle, resumes it on your next message and deletes it with the session—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (rules/skills/hooks/MCP), and **Automations** designed in from day one.
 5. **Share one dev box with teammates on the same tailnet:** Templates, snapshots, and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
-6. **Scale out to a multi-device Runner Pool:** The control plane (`twinboxd`) is cleanly abstracted from compute (`twinbox-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
+6. **Scale out to a multi-device Runner Pool:** The control plane (`cotd`) is cleanly abstracted from compute (`cot-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
 
 ## Documentation
 
@@ -22,9 +22,9 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 | Layer | Technology |
 | --- | --- |
-| Control plane & CLI (`twinboxd`, `twinbox`) | Go (single static binary, ships with embedded local runner by default) |
-| Compute node (`twinbox-runner`) | Go (pluggable drivers: Incus Linux in v1; Tart macOS / GPU / cloud burst later) |
-| In-sandbox runtime (`twinbox-agent`) | Go (static Linux binary: ACP bridge, PTY, Git/diff, port watch) |
+| Control plane & CLI (`cotd`, `cot`) | Go (single static binary, ships with embedded local runner by default) |
+| Compute node (`cot-runner`) | Go (pluggable drivers: Incus Linux in v1; Tart macOS / GPU / cloud burst later) |
+| In-sandbox runtime (`cot-agent`) | Go (static Linux binary: ACP bridge, PTY, Git/diff, port watch) |
 | Sandbox isolation & snapshots | Linux **Incus** (nested-Docker system containers by default, optional KVM VMs) + **btrfs** CoW |
 | Local macOS dev & testing | **Lima** Linux dev VM hosting Incus + btrfs (clients run natively on macOS) |
 | Persistence | SQLite (WAL mode) — event-sourced session logs & metadata |
@@ -35,4 +35,96 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 ## Status
 
-**Phase 0 — Design & Architecture.** Drafting requirements and system design before scaffolding Milestone 1 (Incus template/snapshot/clone CLI with multi-user isolation).
+**Milestone 1 — in progress.** The proof of concept in [`poc/`](poc/README.md) validated the core assumptions ([findings](poc/FINDINGS.md)). The Milestone 1 core engine is implemented as a CLI-first MVP:
+
+- `cotd` is the control plane, with an embedded local Incus runner. It provides a SQLite store, `authz.Can` with a full matrix test, an append-only audit log, and preflight checks. Local users are identified by their Unix uid over the API socket.
+- Templates support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
+- Sandboxes are owned by one user and run in isolated idmaps on a dedicated bridge. That bridge's ACL rejects the host and the tailnet, and NIC port isolation plus an nftables guard block other traffic. Each Sandbox has resource limits and a per-user quota, and is generalized before first boot.
+- Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `gh`, `openai`) or a mounted config dir (`codex`).
+- Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
+
+Still to come in Milestone 1:
+
+- `tsnet` remote access
+- Auth Helper login flow (`cot auth login`)
+- Lima dev VM
+
+**Milestone 2 — first slice implemented: agent sessions and the web UI.**
+
+- `cot-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `cotd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
+- `cotd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
+- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. It also covers templates, snapshots, credentials, users and the audit log.
+- Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
+
+Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
+
+In a session you can:
+
+- **Pick repositories** when you start: several at once, from the environment, your GitHub account or an https URL, each with a base branch. Cot clones what is missing and puts each one on a new `cot/...` branch.
+- **Choose the model, effort and mode** at the start or at any time, also while the session is paused. The choices survive restarts. The agent itself says what it offers, so the first session with an agent starts with its defaults.
+- **See the context usage** and compact the conversation.
+- **Review the changes** per repository, then commit, push and open a pull request. Cot never commits to the base branch and never force-pushes.
+- Type `@` to mention a file and `/` to run one of the agent's commands.
+
+The current focus is local use on one box. Next: checking saved credentials, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
+
+## Getting started (Linux host)
+
+```bash
+sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs pool, nftables
+make build && sudo make install
+sudo cotd --bootstrap-admin "$USER:$(id -u)" &   # or: systemctl enable --now cotd
+cot whoami
+cot template create myapp --image debian/12
+cot template shell myapp                 # install toolchains, Docker, repos... (no logins!)
+cot snapshot create myapp                # credential scan → snapshot → releases the edit lock
+cot auth set-token claude < token.txt    # your own credentials, kept in your vault
+open http://localhost:7780                   # start a session
+```
+
+### macOS (Lima VM)
+
+Sandboxes need Linux, so on a Mac `cotd` and Incus run in a Lima VM and you use the UI in your browser:
+
+```bash
+brew install lima            # plus Node 22+ for the UI build
+scripts/dev-vm/dev-vm.sh up  # first run downloads Ubuntu and Incus (~10 min)
+open http://localhost:7780
+```
+
+After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`, `logs`, `stop`, `delete`. Inside the VM use `sudo cot ...`; you are the same admin user as in the browser. The UI is signed in as the uid that owns the connection, and Lima's port forward arrives as root, so the first admin is mapped to uid 0. Anything else running as root in that VM would act as that admin too, so treat the VM as a single-user dev box.
+
+### Web UI
+
+`cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.
+
+Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, and snapshot it. New sessions use the latest snapshot:
+
+```bash
+cot template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"   # Node 22, Claude and Codex adapters
+cot snapshot create myapp
+```
+
+Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
+
+To add a teammate, an admin runs `cot user add bob --unix-uid 1001`. Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
+
+`sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
+
+`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also goes from picked repositories to a pull request (against a fake GitHub), and checks the idle pause, the resume and the unsaved-work warning. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `cotd` restart. Screenshots go to `/tmp/cot-shots`.
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `cmd/cotd`, `cmd/cot`, `cmd/cot-agent` | Daemon, CLI, in-sandbox agent |
+| `internal/github` | The GitHub API calls: repositories, branches, pull requests |
+| `internal/acp`, `internal/agentd`, `internal/proto` | ACP JSON-RPC, the agent's session runtime and outbox, the cotd↔agent contract |
+| `internal/web`, `apps/web` | Guarded loopback web listener with the embedded UI, and the React UI source |
+| `internal/runner`, `internal/driver/incus` | Runner interface and the Incus driver |
+| `internal/service`, `internal/api`, `internal/client` | Use cases (authz + audit), HTTP API over the Unix socket, client |
+| `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
+| `internal/store` | SQLite schema and queries |
+| `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
+| `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 and 2 validation |
+| `poc/` | Proof of concept (separate Go module) |

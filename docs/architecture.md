@@ -1,17 +1,17 @@
-# Twinbox — System Architecture & Tech Stack
+# Cot — System Architecture & Tech Stack
 
 ## 1. Architectural Philosophy
 
-Twinbox is built around five deliberate architectural bets (informed by studying Boxes.dev, Paradev, Agnes, and T3 Code):
+Cot is built around five deliberate architectural bets (informed by studying Boxes.dev, Paradev, Agnes, and T3 Code):
 
 1. **CoW Full-Environment Cloning over Worktrees:** Instead of sharing one OS and isolating only Git directories, every coding session runs in an isolated sandbox cloned instantaneously from a copy-on-write snapshot of a user-configured Template—defaulting to **Incus + btrfs** with nested **Docker & Docker Compose** on Linux.
-2. **3-Layer Control Boundary (`twinboxd` ↔ `twinbox-runner` ↔ `twinbox-agent`):**
-   - **`twinboxd` (Control Plane):** Owns Tailscale identity, users, authorization, SQLite event logs, shared/personal secrets, scheduling, and client APIs.
-   - **`twinbox-runner` (Compute Pool):** Manages local Templates, Snapshots, Sandboxes, credential delivery, and tunnels sandbox traffic back to `twinboxd` behind a clean Go `Runner` interface. Ships **embedded inside `twinboxd`** by default (`--with-local-runner`) so single-box setup stays a single binary, while allowing additional Linux boxes, GPU homelabs, or Mac minis to join as remote runners later.
-   - **`twinbox-agent` (In-Sandbox Runtime):** A tiny static Go binary inside every Template and Sandbox owning PTYs, ACP harness subprocesses, a durable event outbox, and Git/diff inspection. Clients *only* talk to `twinboxd`.
-3. **Event-Sourced ACP Core:** All agent interactions are normalized from ACP JSON-RPC streams into an append-only event log in SQLite on `twinboxd`. UI clients (Web, Desktop, CLI, future Mobile) are thin reactive projections over this event stream—making disconnect/reconnect, multi-device viewing, offline runner resilience, and Automation run inspection trivial.
+2. **3-Layer Control Boundary (`cotd` ↔ `cot-runner` ↔ `cot-agent`):**
+   - **`cotd` (Control Plane):** Owns Tailscale identity, users, authorization, SQLite event logs, shared/personal secrets, scheduling, and client APIs.
+   - **`cot-runner` (Compute Pool):** Manages local Templates, Snapshots, Sandboxes, credential delivery, and tunnels sandbox traffic back to `cotd` behind a clean Go `Runner` interface. Ships **embedded inside `cotd`** by default (`--with-local-runner`) so single-box setup stays a single binary, while allowing additional Linux boxes, GPU homelabs, or Mac minis to join as remote runners later.
+   - **`cot-agent` (In-Sandbox Runtime):** A tiny static Go binary inside every Template and Sandbox owning PTYs, ACP harness subprocesses, a durable event outbox, and Git/diff inspection. Clients *only* talk to `cotd`.
+3. **Event-Sourced ACP Core:** All agent interactions are normalized from ACP JSON-RPC streams into an append-only event log in SQLite on `cotd`. UI clients (Web, Desktop, CLI, future Mobile) are thin reactive projections over this event stream—making disconnect/reconnect, multi-device viewing, offline runner resilience, and Automation run inspection trivial.
 4. **Shared Environments, Private Credentials:** Templates and Snapshots are team-shared and provably credential-free; credentials are delivered per Sandbox, only for its owner, through per-harness **Credential Adapters**, and every access decision goes through one authorization function.
-5. **Tailscale-Native Remote First:** Rather than building a relay, TLS PKI, and auth service on day one, `twinboxd` embeds **`tsnet`** for encrypted, authenticated, zero-port-forwarding access and uses `WhoIs` as the single source of caller identity.
+5. **Tailscale-Native Remote First:** Rather than building a relay, TLS PKI, and auth service on day one, `cotd` embeds **`tsnet`** for encrypted, authenticated, zero-port-forwarding access and uses `WhoIs` as the single source of caller identity.
 
 ---
 
@@ -22,11 +22,11 @@ flowchart TB
     subgraph Clients["Remote Clients (Teammates over Tailscale)"]
         WEB["Web / PWA Client\n(React + Vite)"]
         DESK["Desktop App\n(Tauri v2)"]
-        CLI["twinbox CLI\n(Go)"]
+        CLI["cot CLI\n(Go)"]
         MOB["Future: Native Mobile\n(Expo / RN)"]
     end
 
-    subgraph CP["twinboxd — Control Plane (Single Lightweight Node)"]
+    subgraph CP["cotd — Control Plane (Single Lightweight Node)"]
         TS["tsnet Listener\n(WhoIs → User)"]
         AUTHZ["authz.Can(user, action, resource)\n+ Audit Log"]
         API["HTTP / WebSocket API"]
@@ -38,19 +38,19 @@ flowchart TB
 
     subgraph Pool["Runner Pool (Embedded Local Runner in v1 → Multi-Device Pool later)"]
         subgraph R1["Runner #1: hetzner-1 [linux, amd64, incus, docker] (embedded or remote)"]
-            R1D["twinbox-runner (Incus + btrfs)\n+ Per-User Auth Vaults"]
-            TMPL["Shared Template: myapp\n(maintainer edit lock, no credentials)\n└─ twinbox-agent"]
+            R1D["cot-runner (Incus + btrfs)\n+ Per-User Auth Vaults"]
+            TMPL["Shared Template: myapp\n(maintainer edit lock, no credentials)\n└─ cot-agent"]
             SNAP[("Shared Snapshots\nmyapp@v1, myapp@v2\n(credential-scanned)")]
-            SBX1["Alice's Sandbox #1\nfeat/auth (:3000, Compose)\n+ Alice's credentials only\n└─ twinbox-agent (Claude ACP)"]
-            SBX2["Bob's Sandbox #2\nfix/billing (:3000, Compose)\n+ Bob's credentials only\n└─ twinbox-agent (Codex ACP)"]
+            SBX1["Alice's Sandbox #1\nfeat/auth (:3000, Compose)\n+ Alice's credentials only\n└─ cot-agent (Claude ACP)"]
+            SBX2["Bob's Sandbox #2\nfix/billing (:3000, Compose)\n+ Bob's credentials only\n└─ cot-agent (Codex ACP)"]
         end
 
         subgraph R2["Future Runner #2: homelab-gpu\n[linux, amd64, incus, gpu]"]
-            R2D["twinbox-runner\n(Lazy btrfs Snapshot Sync)"]
+            R2D["cot-runner\n(Lazy btrfs Snapshot Sync)"]
         end
 
         subgraph R3["Future Runner #3: mac-mini\n[macos, arm64, tart, xcode]"]
-            R3D["twinbox-runner\n(Tart APFS CoW Driver)"]
+            R3D["cot-runner\n(Tart APFS CoW Driver)"]
         end
     end
 
@@ -70,25 +70,25 @@ flowchart TB
 
 ## 3. Core Components Deep Dive
 
-### 3.1 Control Plane (`twinboxd`) — Go
+### 3.1 Control Plane (`cotd`) — Go
 Single lightweight binary running as a `systemd` service (either co-located on your primary dev box with `--with-local-runner` enabled by default, or standalone on a small VPS coordinating remote runners).
 
 **Responsibilities:**
 - **Scheduler & Runner Registry (`internal/scheduler` + `internal/runner`):**
-  - Tracks all registered Runners (the embedded `"local"` runner in v1 plus any remote `twinbox-runner` nodes later), their advertised capability labels (`os`, `arch`, `driver`, `gpu`, `xcode`), live CPU/RAM/disk capacity, cached snapshot replicas, and which users may schedule onto them.
+  - Tracks all registered Runners (the embedded `"local"` runner in v1 plus any remote `cot-runner` nodes later), their advertised capability labels (`os`, `arch`, `driver`, `gpu`, `xcode`), live CPU/RAM/disk capacity, cached snapshot replicas, and which users may schedule onto them.
   - Enforces per-user running-sandbox caps and storage-pool headroom before placing a Sandbox.
   - Selects the best online Runner for a new Sandbox by matching required labels, preferring warm snapshot replicas + user affinity (see Section 3.2), and respecting explicit user runner selection.
   - Routes all Sandbox operations (lifecycle, ACP RPC, PTY streams) exclusively through the `Runner` interface—never talking to Incus directly.
 - **Session & Event Store (`internal/session` + `internal/store`):**
   - Persists Users, Runners, Templates, Snapshots, Snapshot Replicas, Sandboxes, Sessions, Auth Connections, the audit log, and an append-only `session_events` table in **SQLite (WAL mode)**.
   - Assigns monotonically increasing `seq` numbers per session so any client can connect with `?after_seq=N` and get exact gap-free replay + live tail over WebSocket.
-  - Acknowledges agent outbox batches only after they are committed, so no event is lost across `twinboxd`, runner, or tunnel restarts.
-  - Because transcripts live in `twinboxd`, session history remains readable even if a Sandbox's Runner goes offline.
+  - Acknowledges agent outbox batches only after they are committed, so no event is lost across `cotd`, runner, or tunnel restarts.
+  - Because transcripts live in `cotd`, session history remains readable even if a Sandbox's Runner goes offline.
 - **Identity (`internal/auth`):**
   - Embeds **`tsnet`**; every connection's source address is resolved with `WhoIs` to a Tailscale login and matched against the `users` allowlist. Identity headers from `tailscale serve` are not used or trusted.
   - Requests from **tagged nodes** (no user identity) are rejected on all user APIs. Remote runners authenticate on a separate endpoint with an admin-issued join token plus their Tailscale tag.
-  - The CLI may also connect over a local Unix socket (`/run/twinbox/twinboxd.sock`), where identity comes from the peer's Unix uid mapped to a configured user.
-  - A `--dev-user` / `X-Twinbox-Dev-User` mode for testing multi-user isolation in the macOS dev VM exists **only in dev builds** and only on loopback.
+  - The CLI may also connect over a local Unix socket (`/run/cot/cotd.sock`), where identity comes from the peer's Unix uid mapped to a configured user.
+  - A `--dev-user` / `X-Cot-Dev-User` mode for testing multi-user isolation in the macOS dev VM exists **only in dev builds** and only on loopback.
 - **Authorization (`internal/authz`):**
   - A single policy function `authz.Can(user, action, resource) error` is called by every REST handler, WebSocket subscription, and PTY attach; handlers cannot reach the store without passing through it.
   - Policy (mirrors FR-4.4):
@@ -100,7 +100,7 @@ Single lightweight binary running as a `systemd` service (either co-located on y
   - Covered by table-driven tests enumerating every `(role, ownership, action)` cell.
 - **Audit Log (`internal/audit`):** Append-only `audit_events` for logins, user/role changes, Template edit locks, snapshots and scan overrides, Auth Connection changes, offboarding, and runner joins.
 - **Secrets & Credential Adapters (`internal/secrets` + `internal/harness`):**
-  - **Layered Runtime Env Secrets:** Encrypts **shared** secret sets (team-wide or scoped to specific Templates, admin-managed) and optional **per-user** overrides at rest (age / AES-256-GCM with a host master key stored outside the data directory—systemd credential or TPM-sealed). On sandbox boot, `twinboxd` merges `shared → template-scoped → user override` + the owner's Git identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) and pushes them to `twinbox-agent` in memory—never into Templates or Snapshots.
+  - **Layered Runtime Env Secrets:** Encrypts **shared** secret sets (team-wide or scoped to specific Templates, admin-managed) and optional **per-user** overrides at rest (age / AES-256-GCM with a host master key stored outside the data directory—systemd credential or TPM-sealed). On sandbox boot, `cotd` merges `shared → template-scoped → user override` + the owner's Git identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) and pushes them to `cot-agent` in memory—never into Templates or Snapshots.
   - **Credential Adapter Registry:** Each harness entry declares how credentials are obtained, delivered, and verified:
 
     ```yaml
@@ -123,22 +123,22 @@ Single lightweight binary running as a `systemd` service (either co-located on y
     | Strategy | Delivery | Refresh behavior | Use when |
     | --- | --- | --- | --- |
     | `env_token` *(preferred)* | Token from vault injected into harness env in memory | None needed (long-lived) | CLI supports a long-lived token or API key |
-    | `dir_mount_rw` | Vault dir mounted at `/opt/twinbox/auth/<harness>` (`shift=true`); CLI pointed at it via `config_dir_env` | Shared live across the user's clones | CLI needs a refreshable OAuth session and tolerates shared files |
+    | `dir_mount_rw` | Vault dir mounted at `/opt/cot/auth/<harness>` (`shift=true`); CLI pointed at it via `config_dir_env` | Shared live across the user's clones | CLI needs a refreshable OAuth session and tolerates shared files |
     | `copy_in_writeback` | Copied in at boot; newest copy written back to vault on stop | Per-sandbox; last writer wins | CLI corrupts or locks shared credential files |
 
     Mounting at a neutral path instead of `$HOME/.claude` etc. means Template-installed dotfiles are never shadowed. The mount point must not be under `/run` or `/tmp`: systemd mounts a fresh tmpfs there at boot, hiding the device. The PoC verified that `CODEX_HOME`, `GH_CONFIG_DIR`, and `CLAUDE_CONFIG_DIR` are honoured (with `CLAUDE_CONFIG_DIR`, `.claude.json` also lives inside the config dir), and that `CLAUDE_CODE_OAUTH_TOKEN` and `GH_TOKEN` work as `env_token`s. Recommended defaults: Claude Code and `gh` → `env_token`; Codex → `env_token` (`OPENAI_API_KEY`) or `dir_mount_rw` for ChatGPT logins (Codex also writes helper binaries and session data into `CODEX_HOME`). See [`poc/FINDINGS.md`](../poc/FINDINGS.md) §3.4.
-  - **Auth Connections & Self-Service Login:** `twinbox auth login <harness>` (or **Connect** in the UI) asks the runner to start an **Auth Helper**:
+  - **Auth Connections & Self-Service Login:** `cot auth login <harness>` (or **Connect** in the UI) asks the runner to start an **Auth Helper**:
     - a minimal dedicated image (not a Template), in the user's isolated uid range;
     - mounting only `vault/<user_id>/<harness>`;
     - egress restricted to the adapter's `login_egress` domains;
     - 10-minute TTL, destroyed on exit;
     - running `login_cmd` in a PTY (device-code flows preferred—they work well from a phone).
 
-    On exit, Twinbox runs `status_cmd`, records an `auth_connections` row (`ok`/`expired`/`error`, account label, `last_verified_at`), and re-verifies periodically and before each session start so the UI can show **Reconnect** before a turn fails.
+    On exit, Cot runs `status_cmd`, records an `auth_connections` row (`ok`/`expired`/`error`, account label, `last_verified_at`), and re-verifies periodically and before each session start so the UI can show **Reconnect** before a turn fails.
   - **Credential Injection Proxy (v2):** A host-side HTTPS egress proxy keyed by `sandbox.owner_user_id` so autonomous sandboxes see placeholder tokens and real keys never touch sandbox memory or disk.
 - **Offboarding (`internal/users`):** Removing a user revokes access immediately, stops their Sandboxes (destroyed after a grace period), wipes their vault and Auth Connections through the runner, and blocks completion until Templates they solely maintain are reassigned.
 
-### 3.2 Compute Runner (`twinbox-runner` & `internal/runner` Seam) — Go
+### 3.2 Compute Runner (`cot-runner` & `internal/runner` Seam) — Go
 Every compute device (your primary Linux box, a homelab GPU machine, or a future Mac mini) is represented behind one explicit Go interface (`internal/runner.Runner`). Long-running calls return an operation handle that can be polled/streamed for progress and are idempotent on a caller-supplied `op_id`.
 
 ```go
@@ -178,10 +178,10 @@ type Runner interface {
 
 - **Preflight:** at startup the runner checks Incus ≥ 6.0.7, runs a real idmapped-mount probe on the vault and pool filesystems, and checks the storage driver and firewall backend. A failed probe disables isolated sandboxes, or degrades `dir_mount_rw` to `copy_in_writeback` with a visible admin warning; it never fails silently.
 - **Trust bundle:** an admin-managed CA bundle (for TLS-intercepting corporate proxies) is pushed into Templates and clones at create time and installed with `update-ca-certificates`, so registries, package managers and harness CLIs work behind such proxies.
-- **Credential delivery is runner-owned:** `CloneReq` carries `owner_user_id` and the harness list—never a filesystem path. The runner computes `/var/lib/twinbox/auth/<owner_user_id>/<harness>` itself and refuses to attach anything else, so an API-layer bug cannot mount Bob's vault into Alice's Sandbox. A dedicated test attempts exactly that.
-- **Embedded Mode (v1 Default):** `twinboxd --with-local-runner` instantiates the Incus driver directly in-process as the `"local"` runner—zero extra services, zero network hops.
-- **Remote Runner Mode (later):** Run `twinbox-runner join --server https://twinbox.<tailnet>.ts.net --token … --labels linux,amd64,gpu` on any extra machine.
-  - **Outbound-only connection:** The runner (a tagged Tailscale node) dials *out* to `twinboxd` and establishes a persistent multiplexed tunnel (**gRPC + Yamux** or WebSocket-backed Yamux). Home servers and laptops behind NAT need zero inbound ports or firewall rules.
+- **Credential delivery is runner-owned:** `CloneReq` carries `owner_user_id` and the harness list—never a filesystem path. The runner computes `/var/lib/cot/auth/<owner_user_id>/<harness>` itself and refuses to attach anything else, so an API-layer bug cannot mount Bob's vault into Alice's Sandbox. A dedicated test attempts exactly that.
+- **Embedded Mode (v1 Default):** `cotd --with-local-runner` instantiates the Incus driver directly in-process as the `"local"` runner—zero extra services, zero network hops.
+- **Remote Runner Mode (later):** Run `cot-runner join --server https://cot.<tailnet>.ts.net --token … --labels linux,amd64,gpu` on any extra machine.
+  - **Outbound-only connection:** The runner (a tagged Tailscale node) dials *out* to `cotd` and establishes a persistent multiplexed tunnel (**gRPC + Yamux** or WebSocket-backed Yamux). Home servers and laptops behind NAT need zero inbound ports or firewall rules.
   - **Per-runner user allowance:** Admins choose which users may schedule onto each remote runner; only those users' auth bundles are ever synced there. Cross-runner auth sync (`SyncUserAuth`) is added to the interface when remote runners ship, not in v1.
   - **Pluggable Compute Drivers:**
     - `internal/driver/incus` *(v1)*: Official Incus Go SDK (`github.com/lxc/incus/v6/client`) over `/var/lib/incus/unix.socket` — system containers with nested Docker (`btrfs`) + optional KVM VMs (`--vm`).
@@ -190,34 +190,34 @@ type Runner interface {
   - **Snapshot Distribution Across Runners:**
     - *Tier 1 (default):* Templates are created on an origin runner and pinned to compatible runners.
     - *Tier 2 (multi-Linux pool):* Lazy incremental `btrfs` snapshot transfer (via Incus's native incremental copy over Tailscale, or an optional S3/R2 cache). First clone on Runner B pulls the snapshot once; subsequent clones are local CoW, and `v3 → v4` transfers only changed blocks. *(Intentionally avoids Incus Raft clustering, which assumes homogeneous, always-online LAN nodes and breaks when spare devices sleep.)*
-  - **Live Sandbox Affinity & Offline Resilience:** Running sandboxes are never live-migrated between runners. If a runner disconnects or sleeps, `twinboxd` marks its sandboxes `unreachable` while keeping full event-sourced session history readable; on reconnect, `ListInstances` reconciles state and the agent outbox flushes any buffered events.
+  - **Live Sandbox Affinity & Offline Resilience:** Running sandboxes are never live-migrated between runners. If a runner disconnects or sleeps, `cotd` marks its sandboxes `unreachable` while keeping full event-sourced session history readable; on reconnect, `ListInstances` reconciles state and the agent outbox flushes any buffered events.
 
-### 3.3 In-Sandbox Agent (`twinbox-agent`) — Go
+### 3.3 In-Sandbox Agent (`cot-agent`) — Go
 A small, zero-dependency static Go binary injected into every Template and Sandbox (started via systemd inside the instance).
 
 **Why run an agent inside the sandbox instead of shelling out with `incus exec`?**
 - Avoids spawning hundreds of short-lived `incus exec` processes.
 - Keeps ACP harness subprocesses alive across control-plane or runner restarts.
 - Enables reliable PTY resize/reconnect, durable event buffering, and uniform Git/file inspection inside both containers and VMs (and across future non-Incus drivers like Tart).
-- Listens on **loopback only** inside the sandbox. The runner reaches it through an Incus `proxy` device that publishes it as a host Unix socket (`/run/twinbox/agents/<sandbox>.sock`, `bind=host`, `mode=0600`) for containers, or over vsock for KVM VMs. The runner tunnels frames up to `twinboxd` over `OpenAgentTunnel`. The sandbox therefore needs no network route to the host at all.
+- Listens on **loopback only** inside the sandbox. The runner reaches it through an Incus `proxy` device that publishes it as a host Unix socket (`/run/cot/agents/<sandbox>.sock`, `bind=host`, `mode=0600`) for containers, or over vsock for KVM VMs. The runner tunnels frames up to `cotd` over `OpenAgentTunnel`. The sandbox therefore needs no network route to the host at all.
 
 **Responsibilities:**
 - **Harness / ACP Runner (`internal/acp`):**
   - Spawns configured coding agent harnesses in ACP mode (stdio JSON-RPC 2.0) with the environment produced by their Credential Adapter (config-dir variable, injected tokens, merged secrets):
     - Native ACP: `opencode acp`, custom ACP binaries.
-    - Bridged ACP: Claude Code (`@agentclientprotocol/claude-agent-acp` or native stream-json adapter), Codex (`codex app-server` / `@zed-industries/codex-acp`), Cursor CLI (ACP or adapter).
-  - Translates raw ACP notifications (`session/update`, `session/request_permission`, tool calls, diffs, plans) into Twinbox's normalized event schema.
+    - Bridged ACP: Claude Code (`@agentclientprotocol/claude-agent-acp` or native stream-json adapter), Codex (`codex app-server` / `@agentclientprotocol/codex-acp`), Cursor CLI (ACP or adapter).
+  - Translates raw ACP notifications (`session/update`, `session/request_permission`, tool calls, diffs, plans) into Cot's normalized event schema.
   - Handles permission responses (`allow_once`, `allow_session`, `deny`), cancellation (`session/cancel`), model/mode switching, and `session/load` on restart for harnesses that support it.
 - **Durable Outbox (`internal/outbox`):**
-  - Every normalized event gets a per-session `seq` and is appended to an on-disk outbox (`/var/lib/twinbox-agent/outbox`) before being sent upstream.
-  - Events are deleted only after `twinboxd` acknowledges the commit of that `seq`; on reconnect the agent resends from the last acknowledged `seq`.
+  - Every normalized event gets a per-session `seq` and is appended to an on-disk outbox (`/var/lib/cot-agent/outbox`) before being sent upstream.
+  - Events are deleted only after `cotd` acknowledges the commit of that `seq`; on reconnect the agent resends from the last acknowledged `seq`.
   - Streaming `agent.delta` chunks are sent live but coalesced into a single `agent.message` event at block/turn end for durable storage.
 - **PTY Manager (`internal/pty`):**
   - Allocates real Linux PTYs (`creack/pty`) with ring-buffer scrollback, terminal resize, and multiple attached viewers (used for Template setup terminals, Sandbox debugging shells, Auth Helper logins, and non-ACP CLI fallback).
 - **Workspace & Git Inspector (`internal/git`):**
   - Fast `git status`, `git diff`, branch/commit listing, unpushed-work detection (for safe destroy warnings), and file reading for the UI diff/file viewer.
 - **Sandbox Authentication:**
-  - The agent has no network-facing listener. Only the runner (root, owner of the `0600` host socket) can reach it, so the runner ↔ agent hop needs no per-sandbox certificates. `twinbox-agent` cannot call any `twinboxd` API—it can only stream events and answer RPCs on its own socket.
+  - The agent has no network-facing listener. Only the runner (root, owner of the `0600` host socket) can reach it, so the runner ↔ agent hop needs no per-sandbox certificates. `cot-agent` cannot call any `cotd` API—it can only stream events and answer RPCs on its own socket.
 
 ### 3.4 Storage, Nested Docker Compose & Snapshot Mechanics (Incus + btrfs)
 
@@ -235,7 +235,7 @@ Template ("myapp")                     Snapshot ("myapp@v2")                 San
 - **Default mode — Incus System Containers with Nested Docker (`btrfs` pool):**
   - Every Template container is provisioned with `security.nesting=true`, `security.syscalls.intercept.mknod=true`, and `security.syscalls.intercept.setxattr=true`.
   - Every Sandbox and Auth Helper runs with **`security.idmap.isolated=true`**, giving it a unique host uid/gid range, so an escape from Alice's container lands as a host uid with no access to Bob's sandboxes.
-  - **Vault ownership with idmapped mounts:** vault files are owned on the host by the *unshifted* in-sandbox uid (1000), whatever each sandbox's isolated range; `shift=true` maps them into every sandbox of that user. Isolation comes from the `0700 root` parent (`/var/lib/twinbox/auth`), which shifted/escaped uids cannot traverse, plus the runner mounting only `<owner>/<harness>`. (Verified in the PoC.)
+  - **Vault ownership with idmapped mounts:** vault files are owned on the host by the *unshifted* in-sandbox uid (1000), whatever each sandbox's isolated range; `shift=true` maps them into every sandbox of that user. Isolation comes from the `0700 root` parent (`/var/lib/cot/auth`), which shifted/escaped uids cannot traverse, plus the runner mounting only `<owner>/<harness>`. (Verified in the PoC.)
   - **Host requirements:** working idmapped mounts and Incus **≥ 6.0.7 LTS** (Zabbly packages). Ubuntu 24.04's packaged 6.0.0 failed its idmap probe on a 6.18 kernel, which refuses `shift=true` mounts and makes every isolated clone chown-remap the whole rootfs (+~3 s). The runner runs a real idmapped-mount **preflight** at startup instead of trusting Incus' `kernel_features` flag. Templates must be stored *unshifted* on disk (created on a capable host), or every isolated clone pays the remap.
   - **Why `btrfs` as the primary storage driver (with ZFS optional):**
     1. **Docker Compose works inside every sandbox:** Each sandbox runs its own isolated Docker daemon, compose networks, volumes, and `:5432`/`:6379`/`:3000` ports without touching host Docker or colliding with sibling sandboxes.
@@ -244,15 +244,15 @@ Template ("myapp")                     Snapshot ("myapp@v2")                 San
     4. **Independent clones:** On btrfs a clone does not depend on its origin snapshot, so old snapshots can be deleted freely. (On ZFS, clones depend on their origin snapshot; `DeleteSnapshot` must refuse or promote.)
   - **Verified in the PoC:** Docker 29 inside the sandbox uses the containerd **overlayfs** snapshotter (not Docker's btrfs driver), so nested btrfs subvolumes don't arise. Pre-pulled images are captured in the snapshot, and a fresh clone adds ~8 MiB of exclusive data.
   - **Registry rate limits:** every sandbox on a box shares one public IP, and anonymous Docker Hub pulls hit HTTP 429 quickly. Templates should configure a registry mirror (`registry-mirrors`), or the runner should provide a pull-through cache reachable through an explicit ACL allow rule.
-- **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `twinbox-agent`. Available on KVM-enabled Linux hosts (`/dev/kvm`) when you want hardware-level kernel isolation for untrusted or fully autonomous runs. `dir_mount_rw` credentials use `virtiofs` here.
+- **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `cot-agent`. Available on KVM-enabled Linux hosts (`/dev/kvm`) when you want hardware-level kernel isolation for untrusted or fully autonomous runs. `dir_mount_rw` credentials use `virtiofs` here.
 - **Snapshot procedure (`Runner.Snapshot`):**
   1. Verify the caller holds the Template's edit lock.
-  2. Stop/flush `twinbox-agent` runtime state (outbox, tokens).
+  2. Stop/flush `cot-agent` runtime state (outbox, tokens).
   3. **Freeze** the Template (`incus pause`; ~10 ms), take the CoW snapshot (~80 ms), and **unfreeze** it. A frozen snapshot is crash-consistent; the PoC's Postgres recovered cleanly in every clone, so stopping is optional per Template.
   4. Run the **credential scan on the runner host against the immutable snapshot rootfs** (`…/containers-snapshots/<template>/<snapshot>/rootfs`): `.claude/.credentials.json`, `.codex/auth.json`, `.config/gh/hosts.yml` with tokens, `.ssh/id_*`, `.docker/config.json` with auths, `.git-credentials`, `.netrc`, `.npmrc` tokens, cloud CLI credentials, shell history files, plus any patterns added by admins. Exec-based scanning is not possible (Incus refuses exec into a frozen instance), and scanning the snapshot itself removes the scan/snapshot race.
   5. On a hit, delete the snapshot and return the list of paths (unless an admin records an audited per-path override); otherwise mark it published and release the edit lock.
-- **Clone generalization (before first boot):** the runner uses the Incus file API on the *stopped* clone to empty `/etc/machine-id` (systemd mints a new one) and drop a `/etc/twinbox/firstboot` marker. A oneshot unit shipped in Templates regenerates SSH host keys and Docker's engine ID before those services start. Verified unique per clone in the PoC (~60 ms).
-- **Warm pool (for bursts):** one clone reaches its agent in ~2.4–2.6 s p50 on a 4-vCPU host (outliers to 3.3 s), but 8 concurrent clones took ~3.5 s. The runner can keep N pre-started, **ownerless** sandboxes per hot snapshot. Claiming one hot-adds the owner's credential devices (measured 0.12 s), sets `user.twinbox.owner`, and pushes secrets. Unclaimed sandboxes never held credentials. Hot-removing devices (0.1 s) also gives instant credential revocation on offboarding.
+- **Clone generalization (before first boot):** the runner uses the Incus file API on the *stopped* clone to empty `/etc/machine-id` (systemd mints a new one) and drop a `/etc/cot/firstboot` marker. A oneshot unit shipped in Templates regenerates SSH host keys and Docker's engine ID before those services start. Verified unique per clone in the PoC (~60 ms).
+- **Warm pool (for bursts):** one clone reaches its agent in ~2.4–2.6 s p50 on a 4-vCPU host (outliers to 3.3 s), but 8 concurrent clones took ~3.5 s. The runner can keep N pre-started, **ownerless** sandboxes per hot snapshot. Claiming one hot-adds the owner's credential devices (measured 0.12 s), sets `user.cot.owner`, and pushes secrets. Unclaimed sandboxes never held credentials. Hot-removing devices (0.1 s) also gives instant credential revocation on offboarding.
 - **Resource limits:** Each Sandbox gets `limits.cpu`, `limits.memory`, and a root disk quota from Template defaults bounded by admin policy. The runner refuses new clones when the storage pool's free space falls below a reserved headroom (default 15%) and alerts admins—btrfs pools that hit 100% are painful to recover.
 
 ### 3.5 Sandbox Networking & Isolation
@@ -266,42 +266,42 @@ All Sandboxes and Auth Helpers attach to a **dedicated sandbox bridge** (`twbxbr
 | Sandbox → tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) | **Denied** (prevents acting with the dev box's tailnet identity) |
 | Sandbox → internet | Allowed, or restricted to a Template egress profile (FR-4.5) |
 | Auth Helper → internet | Only the adapter's `login_egress` domains |
-| Clients → Sandbox | Never direct; only through `twinboxd` → runner → agent tunnel |
+| Clients → Sandbox | Never direct; only through `cotd` → runner → agent tunnel |
 
-Because `twinboxd` listens only on its `tsnet` interface and a local Unix socket, Sandboxes have no path to the control plane at all.
+Because `cotd` listens only on its `tsnet` interface and a local Unix socket, Sandboxes have no path to the control plane at all.
 
 ### 3.6 Local macOS Development & Testing Harness
-Because Twinbox's sandbox engine is Linux Incus, testing on macOS should feel effortless without building a separate macOS virtualization backend:
+Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effortless without building a separate macOS virtualization backend:
 
 - **Linux Dev VM on macOS (`scripts/dev-vm/`):** A reproducible **Lima** config provisions an Ubuntu ARM64 VM on Apple Silicon with:
   - Incus initialized with a loopback `btrfs` CoW storage pool (e.g., 40 GB sparse file).
-  - The local `~/dev/twinbox` repo mounted into the VM via `virtiofs`.
-  - Port forwarding for `twinboxd` (e.g., `127.0.0.1:7700`) from the VM to macOS localhost.
+  - The local `~/dev/cot` repo mounted into the VM via `virtiofs`.
+  - Port forwarding for `cotd` (e.g., `127.0.0.1:7700`) from the VM to macOS localhost.
   - *(OrbStack machines are not a supported path until nested Incus is verified to work there.)*
 - **Fast Mac Dev Loop:**
   - Edit Go + TypeScript code natively on macOS.
-  - Cross-compile `twinboxd` and `twinbox-agent` for `linux/arm64` in ~1s (or run `go run` directly inside the VM over the shared mount).
-  - Run `twinbox` CLI, `apps/web` (`vite dev`), and `apps/desktop` (Tauri) **natively on macOS**, pointing at `http://127.0.0.1:7700` (local dev VM, dev build with `--dev-user` for multi-user testing) or your remote Linux box over Tailscale.
+  - Cross-compile `cotd` and `cot-agent` for `linux/arm64` in ~1s (or run `go run` directly inside the VM over the shared mount).
+  - Run `cot` CLI, `apps/web` (`vite dev`), and `apps/desktop` (Tauri) **natively on macOS**, pointing at `http://127.0.0.1:7700` (local dev VM, dev build with `--dev-user` for multi-user testing) or your remote Linux box over Tailscale.
   - Because Incus system containers + nested Docker Compose do **not** require nested `/dev/kvm`, the full Template → Snapshot → Clone → `docker compose up` → ACP workflow runs at near-native speed on Apple Silicon Macs.
 
 ### 3.7 Client Layer (Web PWA + Tauri Desktop + CLI)
 - **Web App (`apps/web`) — TypeScript + React + Vite + Tailwind:**
   - Responsive layout: multi-pane workbench on desktop (Sidebar: Templates & Sandboxes | Center: ACP Thread Timeline or PTY Terminal | Right: Diff Viewer / Files), adaptive single-column mobile PWA layout (thumb-friendly thread view, floating permission approval sheet, diff tabs).
   - Settings: **Connections** (per-harness Auth Connection status with Connect/Reconnect), Git identity, personal secret overrides; admin pages for users, roles, Template maintainers, shared secrets, quotas, and the audit log.
-  - Streams events over a single multiplexed WebSocket connection to `twinboxd`.
+  - Streams events over a single multiplexed WebSocket connection to `cotd`.
   - Uses `xterm.js` (with WebGL/canvas renderer) for interactive terminals.
 - **Desktop App (`apps/desktop`) — Tauri v2:**
   - Wraps `apps/web` in a lightweight native Rust shell (tiny RAM footprint vs. Electron).
   - Adds native OS notifications (when an agent needs permission or finishes a turn, or a connection expires), keyboard shortcuts, and multi-host bookmarking.
-- **CLI (`cmd/twinbox`) — Go:**
-  - Talks to the exact same `twinboxd` API (locally via Unix socket or remotely over Tailscale).
-  - Enables scripting, quick `twinbox shell`, `twinbox auth login/status`, and CI/automation testing.
+- **CLI (`cmd/cot`) — Go:**
+  - Talks to the exact same `cotd` API (locally via Unix socket or remotely over Tailscale).
+  - Enables scripting, quick `cot shell`, `cot auth login/status`, and CI/automation testing.
 
 ---
 
 ## 4. Data Model & Event-Sourced Protocol
 
-### 4.1 Core SQLite Tables (on `twinboxd`)
+### 4.1 Core SQLite Tables (on `cotd`)
 - `users` (`id`, `tailscale_login`, `display_name`, `git_name`, `git_email`, `role [admin|member]`, `status [active|offboarding|removed]`, `max_running_sandboxes`, `created_at`)
 - `runners` (`id`, `name`, `mode [embedded|remote]`, `driver [incus|tart|...]`, `os`, `arch`, `labels_json`, `allowed_user_ids_json`, `status [online|draining|offline]`, `capacity_json`, `last_seen_at`, `created_at`)
 - `templates` (`id`, `name`, `origin_runner_id`, `instance_type [container|vm]`, `status [running|stopped|snapshotting|error]`, `required_labels_json`, `driver_ref`, `startup_script`, `startup_timeout_sec`, `default_harness`, `egress_profile`, `default_limits_json`, `created_by_user_id`, `created_at`)
@@ -317,7 +317,14 @@ Because Twinbox's sandbox engine is Linux Incus, testing on macOS should feel ef
 - `audit_events` (`id`, `ts`, `actor_user_id`, `action`, `resource_type`, `resource_id`, `details_json`) — *append-only*
 - *(v2)* `profiles` (shared team & personal rules, skills, hooks, MCP definitions) & `automations` + `automation_runs` (scoped to `owner_user_id` so automated runs authenticate against the creator's own credentials)
 
-Harness definitions and Credential Adapters live in a versioned registry file shipped with `twinboxd` (plus admin-registered custom entries), not in per-user tables.
+Harness definitions and Credential Adapters live in a versioned registry file shipped with `cotd` (plus admin-registered custom entries), not in per-user tables.
+
+- `session_repos` (`session_id`, `position`, `path`, `picked`, `url`, `base_branch`, `base_sha`, `ready`) — the repositories of a session and the commit its changes start from
+- `harness_options` (`user_id`, `harness_id`, `config_json`, `modes_json`) — what a harness last offered a user, for the new-session form
+
+**Git in sessions.** Starting a session returns at once; cloning, branching and starting the agent follow in the background and can be stopped and retried. All Git commands run inside the Sandbox as `dev`, so a repository's hooks and configuration never run on the host. `GH_TOKEN` reaches Git through a credential helper that is set in the process environment and scoped to `github.com`; it is not written to disk. `cotd` itself only calls the GitHub API (repositories, branches, pull requests). The diff covers everything since the base, including uncommitted and untracked files, and uses a scratch index so that looking at it does not change the repository.
+
+**Agent updates.** The runner replaces `cot-agent` in a stopped Sandbox when its hash differs from the installed one, so older Sandboxes and Snapshots get new agent features on their next start.
 
 ### 4.2 Normalized Session Event Stream (`kind`)
 Decoupling the UI from harness-specific formats keeps the UI simple and supports future harnesses cleanly:
@@ -333,7 +340,7 @@ Decoupling the UI from harness-specific formats keeps the UI simple and supports
 - `turn.started` / `turn.completed` / `turn.failed` — lifecycle markers (trigger notifications & idle timers)
 - `system.notice` — sandbox boot logs, startup hook output, auth/connection warnings, harness errors, resume notices
 
-### 4.3 API Transport (`twinboxd` ↔ Clients)
+### 4.3 API Transport (`cotd` ↔ Clients)
 - **REST / JSON HTTP API** (OpenAPI with generated TypeScript types) for CRUD: templates, snapshots, sandboxes, sessions, git diffs, file trees, secrets, auth connections, users, audit log.
 - **WebSocket** (`/api/v1/ws`) for:
   - Session event subscriptions (`subscribe { session_id, after_seq }`) — each subscription is checked by `authz.Can`
@@ -348,10 +355,10 @@ Port preview / HTTP reverse proxying into Sandboxes is intentionally **not** par
 
 Even though **Customize** and **Automations** are v2 features, two small design choices in v1 make them almost effortless to add later:
 
-1. **Mountable Customization Overlay (`/etc/twinbox/overlay`):**
-   - On Sandbox boot, `twinboxd` can project a versioned bundle of **Rules, Skills, Hooks, and MCP configs** into the Sandbox without rebuilding the Snapshot—and run a lightweight adapter that maps them to each harness's expected paths (e.g., `CLAUDE.md`, `AGENTS.md`, MCP config JSON).
+1. **Mountable Customization Overlay (`/etc/cot/overlay`):**
+   - On Sandbox boot, `cotd` can project a versioned bundle of **Rules, Skills, Hooks, and MCP configs** into the Sandbox without rebuilding the Snapshot—and run a lightweight adapter that maps them to each harness's expected paths (e.g., `CLAUDE.md`, `AGENTS.md`, MCP config JSON).
 2. **Headless Session API = Automation Engine:**
-   - Because `twinboxd` owns the entire lifecycle (`CloneFromSnapshot` → `StartSession` → `SendPrompt` → `WaitTurnComplete` → `ReadDiff/Push` → `StopOrDestroy`), an **Automation** is just a scheduler/webhook listener calling the exact same internal Go service methods that the UI calls—through the same `authz.Can` checks, acting as the Automation's owner.
+   - Because `cotd` owns the entire lifecycle (`CloneFromSnapshot` → `StartSession` → `SendPrompt` → `WaitTurnComplete` → `ReadDiff/Push` → `StopOrDestroy`), an **Automation** is just a scheduler/webhook listener calling the exact same internal Go service methods that the UI calls—through the same `authz.Can` checks, acting as the Automation's owner.
    - Because every Automation produces a normal `sandbox` + `session` in SQLite, its owner can click into a running or failed Automation from desktop/phone and take over the thread.
 
 ---
@@ -374,12 +381,12 @@ Even though **Customize** and **Automations** are v2 features, two small design 
 ## 7. Proposed Monorepo Layout
 
 ```text
-twinbox/
+cot/
 ├── cmd/
-│   ├── twinboxd/           # Control plane daemon (includes embedded local runner by default)
-│   ├── twinbox-runner/     # Standalone remote compute runner (joins twinboxd outbound)
-│   ├── twinbox-agent/      # Static binary injected into templates & sandboxes
-│   └── twinbox/            # CLI client
+│   ├── cotd/           # Control plane daemon (includes embedded local runner by default)
+│   ├── cot-runner/     # Standalone remote compute runner (joins cotd outbound)
+│   ├── cot-agent/      # Static binary injected into templates & sandboxes
+│   └── cot/            # CLI client
 ├── internal/
 │   ├── auth/               # tsnet WhoIs identity, Unix-socket peer identity, dev-user (dev builds only)
 │   ├── authz/              # authz.Can policy + table-driven matrix tests
@@ -399,7 +406,7 @@ twinbox/
 │   ├── store/              # SQLite migrations & queries
 │   ├── secrets/            # Encrypted secret sets, vault management (v2: egress injection proxy)
 │   ├── api/                # HTTP + WebSocket handlers + OpenAPI spec
-│   └── proto/              # Shared RPC contracts (twinboxd <-> twinbox-runner <-> twinbox-agent)
+│   └── proto/              # Shared RPC contracts (cotd <-> cot-runner <-> cot-agent)
 ├── apps/
 │   ├── web/                # React + Vite + Tailwind PWA client
 │   └── desktop/            # Tauri v2 desktop wrapper (Milestone 4)
@@ -423,7 +430,7 @@ twinbox/
 | --- | --- | --- |
 | Agent reads its owner's tokens and exfiltrates them | Credentials limited to the owner and the harnesses they use; `env_token` preferred; optional egress profiles | Accepted in v1: a Sandbox can read its own user's credentials and the shared secrets it receives. Fixed by the v2 Credential Injection Proxy. |
 | Sandbox reaches a teammate's Sandbox | NIC port isolation; owner-only `authz` for PTY/ACP | — |
-| Sandbox reaches tailnet devices or the control plane | Tailnet ranges and host addresses dropped; `twinboxd` only on `tsnet` + Unix socket | — |
+| Sandbox reaches tailnet devices or the control plane | Tailnet ranges and host addresses dropped; `cotd` only on `tsnet` + Unix socket | — |
 | Container escape reaches another user's files | `security.idmap.isolated` per Sandbox; vault owned by owner's uid range; KVM mode for stronger isolation | Kernel-level escape in container mode remains possible; use `--vm` for high-risk work. |
 | API bug mounts the wrong vault | Runner derives vault path from `owner_user_id`; regression test | — |
 | Credentials baked into a shared Snapshot | No credentials in Templates; pre-snapshot credential scan; audited overrides | Unknown credential formats can slip past the scan; patterns are extensible. |
@@ -439,30 +446,60 @@ twinbox/
 
 ### Milestone 1 — Core Engine, Multi-User Isolation & Spikes (CLI-first MVP)
 *Goal: Prove the "your local, replicated" loop for two users on one box, with isolation enforced from day one.*
+
+> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, templates with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `scripts/e2e/m1.sh` validation. Still open:
+>
+> - `tsnet` identity
+> - the Auth Helper (`cot auth login`); until it lands, tokens are set with `cot auth set-token`, and `dir_mount_rw` logins such as `codex login` are run inside a Sandbox, where they persist to the vault
+> - the Lima dev VM
+> - per-template default limits
+> - Op handles and `op_id` idempotency; Runner calls are synchronous for now
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
 - `internal/runner.Runner` interface + runner-aware SQLite schema, backed by the **embedded local Incus driver**.
 - Identity & authorization: `tsnet` WhoIs (+ Unix socket, + dev-user in dev builds), `users` table, `authz.Can` with matrix tests, audit log.
 - Runner preflight (Incus ≥ 6.0.7, real idmapped-mount probe), `scripts/host-setup/` based on `poc/scripts/host-setup.sh`.
 - Isolation: `security.idmap.isolated`, dedicated sandbox bridge with ACL + NIC port isolation, host nftables input guard, tailnet/host-deny ACLs, resource limits and per-user caps, storage headroom checks.
-- Agent transport: loopback-only `twinbox-agent` reached through an Incus proxy-device Unix socket.
+- Agent transport: loopback-only `cot-agent` reached through an Incus proxy-device Unix socket.
 - Template defaults: trust bundle, registry mirror, first-boot generalization unit.
 - Templates: maintainers, edit lock, pause → credential scan → snapshot, clone generalization.
-- Credentials: per-user vault, runner-derived paths, Credential Adapter registry, `twinbox auth login/status <harness>` via Auth Helper (CLI PTY), `auth_connections`.
-- CLI: `twinbox template create / shell / lock / stop / rm`, `twinbox snapshot create / ls / rm`, `twinbox sandbox clone / ls / shell / stop / rm`, `twinbox auth login / status`, `twinbox user add / rm`.
+- Credentials: per-user vault, runner-derived paths, Credential Adapter registry, `cot auth login/status <harness>` via Auth Helper (CLI PTY), `auth_connections`.
+- CLI: `cot template create / shell / lock / stop / rm`, `cot snapshot create / ls / rm`, `cot sandbox clone / ls / shell / stop / rm`, `cot auth login / status`, `cot user add / rm`.
 - **Spikes:** ✅ done in [`poc/`](../poc/README.md). Results are in [`poc/RESULTS.md`](../poc/RESULTS.md), and findings and design changes in [`poc/FINDINGS.md`](../poc/FINDINGS.md). Remaining: real OAuth refresh races with real accounts, KVM/vsock, Lima on Apple Silicon.
 - Validation: two users' sandboxes running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently, unable to reach each other, the tailnet, or each other's credentials.
 
-### Milestone 2 — `twinbox-agent` + ACP Multi-Harness Runtime
+### Milestone 2 — `cot-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
-- `twinbox-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
+
+> **Status:** first slice implemented and validated by `scripts/e2e/m2.sh`:
+>
+> - the agent runs ACP harnesses as `dev`, with a durable JSONL outbox (seq/ack, compaction, recovery after an agent restart);
+> - the agent HTTP API needs a per-sandbox token. The token is pushed root-only before first boot and kept out of instance config, which the guest can read via `/dev/incus`. Known limit: `dev` is effectively root through Docker, so the token only keeps other sandboxes and host processes out, not the sandbox's own user;
+> - `cotd` runs one pump per session, with the event log in SQLite, `after` replay over SSE and coalesced deltas (ephemeral deltas, durable messages);
+> - permission round-trip, mode switching, and restart-on-prompt with `session/load` where supported;
+> - built-in `echo` harness;
+> - the web UI over a loopback listener. Identity comes from the uid that owns the connecting socket (`/proc/net/tcp`); the listener checks Host, Origin and Sec-Fetch-Site and requires a custom header on writes.
+>
+> Agent calls use plain HTTP over the proxy-device socket rather than a multiplexed tunnel.
+>
+> **Session-first (2026-12-12):** a session owns its Sandbox (`sandboxes.managed`). `internal/service/workspaces.go` holds the lifecycle:
+>
+> - start: clone, then create the session, then send the first message; a failure removes the Sandbox;
+> - pause: a one-minute timer stops Sandboxes whose sessions are idle past `--idle-timeout`, and the running cap pauses the longest-inactive one;
+> - resume: a message or a terminal starts the Sandbox again, and the harness reloads its conversation with `session/load`;
+> - delete: the session goes with its Sandbox, guarded by a Git check that is also stored at pause (`sandboxes.work_json`).
+>
+> A lock per Sandbox serializes these. Saving a new token restarts that harness's idle agents.
+>
+> Still open: OpenCode, verifying that saved credentials are accepted, layered secrets, startup hooks and the diff view. `cot chat` and `tsnet` are deferred (see Requirements, "Current focus").
+- `cot-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.
 - Layered secrets (shared → template → personal) & per-user Git (credential helper + author env).
 - Auth Connection re-verification before session start; `session/load` resume after Stop.
-- Validate end-to-end via CLI (`twinbox chat`).
+- Validate end-to-end via CLI (`cot chat`).
 
 ### Milestone 3 — Web / PWA Remote Control Plane (over Tailscale)
-*Goal: Daily-drive Twinbox from your laptop browser and phone, together with teammates.*
+*Goal: Daily-drive Cot from your laptop browser and phone, together with teammates.*
 - `apps/web` React + Vite PWA:
   - Templates & Snapshots view (embedded `xterm.js` setup terminal, edit lock indicator, one-click Snapshot with scan results).
   - Sandboxes & Unified ACP Thread UI (streaming markdown, collapsible tool calls, permission approval bar, model/harness picker).
@@ -474,11 +511,11 @@ twinbox/
 ### Milestone 4 — Desktop App (Tauri v2) & Polish
 *Goal: Native daily-driver feel.*
 - Wrap `apps/web` in Tauri v2 with native notifications (turn completed / permission requested / connection expired), keyboard shortcuts, and multi-host support.
-- Idle auto-stop policies, unpushed-git-work destroy guards, resource usage badges and quota UI, optional Incus KVM VM toggle, Template egress profiles.
+- Resource usage badges and quota UI, optional Incus KVM VM toggle, Template egress profiles.
 
-### Milestone 5 — Multi-Device Runner Pool (`twinbox-runner`)
+### Milestone 5 — Multi-Device Runner Pool (`cot-runner`)
 *Goal: Add extra Linux boxes, GPU homelabs, or Mac minis behind the same control plane.*
-- Standalone `twinbox-runner` joining `twinboxd` outbound over Tailscale with join tokens and tags (gRPC + Yamux multiplexed tunnel).
+- Standalone `cot-runner` joining `cotd` outbound over Tailscale with join tokens and tags (gRPC + Yamux multiplexed tunnel).
 - Label-based scheduler (capability matching, per-runner user allowance, warm-replica preference, user-runner affinity, capacity reporting) + Runner Pool status UI.
 - Lazy incremental `btrfs`/Incus snapshot sync between compatible Linux runners + `SyncUserAuth` for allowed users only.
 - Optional second driver: **Tart** (`internal/driver/tart`) for native macOS Apple Silicon VMs on a Mac mini runner.
@@ -501,7 +538,8 @@ twinbox/
 5. **`tsnet` WhoIs as the Only Identity Source:** One embedded listener gives HTTPS, per-request user identity, and tag-based runner identity; avoids trusting forwarded headers and keeps the control plane unreachable from Sandboxes.
 6. **Centralized Authorization (`authz.Can`) with Owner-Only Sandboxes:** Templates/Snapshots are shared, Template editing is limited to maintainers with an edit lock, and Sandboxes/PTYs/sessions are owner-only with no admin break-glass in v1, because entering a Sandbox means holding its owner's live credentials.
 7. **Credential-Free Snapshots by Scan, Not Convention:** Every snapshot is preceded by a pause and a credential scan; overrides are explicit and audited.
-8. **Durable Agent Outbox:** Events are persisted in the Sandbox until `twinboxd` acknowledges them, making "never lose output" hold across daemon, runner, and tunnel restarts.
+8. **Durable Agent Outbox:** Events are persisted in the Sandbox until `cotd` acknowledges them, making "never lose output" hold across daemon, runner, and tunnel restarts.
 9. **No Port Preview in v1:** Serving agent-written web apps from the control plane's origin would let them act as the viewing user. Previews are deferred until they can be served from a separate origin.
-10. **macOS Testing via Local Linux Dev VM:** macOS developers run the real Linux `twinboxd` + Incus + btrfs stack in a local Lima VM while running the CLI, Web UI, and Tauri Desktop natively. (A native macOS Tart runner driver slots in at Milestone 5 via the `Runner` interface.)
-11. **Control Plane / Runner Pool Separation (Embedded by Default):** `twinboxd` never talks to Incus directly—all compute calls flow through `internal/runner.Runner`, and SQLite tracks `runners`, `snapshot_replicas`, and `sandboxes.runner_id` from Day 1. Single-box deployments run an embedded local runner; extra machines later join as remote `twinbox-runner` nodes outbound over Tailscale (avoiding brittle Incus Raft clustering and keeping live sandboxes affinity-bound to their runner).
+10. **One Sandbox per Session, Managed by `cotd`:** Users asked to work with sessions only. Binding each Sandbox to one session gives isolation by default and lets Cot pause, resume and delete it safely. The cost is that two agents cannot share one working copy.
+11. **macOS Testing via Local Linux Dev VM:** macOS developers run the real Linux `cotd` + Incus + btrfs stack in a local Lima VM while running the CLI, Web UI, and Tauri Desktop natively. (A native macOS Tart runner driver slots in at Milestone 5 via the `Runner` interface.)
+12. **Control Plane / Runner Pool Separation (Embedded by Default):** `cotd` never talks to Incus directly—all compute calls flow through `internal/runner.Runner`, and SQLite tracks `runners`, `snapshot_replicas`, and `sandboxes.runner_id` from Day 1. Single-box deployments run an embedded local runner; extra machines later join as remote `cot-runner` nodes outbound over Tailscale (avoiding brittle Incus Raft clustering and keeping live sandboxes affinity-bound to their runner).

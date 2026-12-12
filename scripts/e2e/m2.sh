@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Milestone 2 validation: agent sessions through the web UI, driven by a real
+# browser running as the unix user alice (identity from the loopback socket's
+# owner, no headers). Uses the built-in echo agent, so it needs no AI account.
+#
+# Needs root on a host prepared with scripts/host-setup/host-setup.sh,
+# `make web build`, Node and Playwright with Chromium. Creates host users
+# alice (2001) and bob (2002) if missing, stops any running cotd and uses
+# its own state in $DATA.  Usage: sudo scripts/e2e/m2.sh
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+TPL=${TPL:-e2eui}
+DATA=${DATA:-/var/lib/cot-e2e2}
+SOCK=/run/cot/cotd.sock
+LOG=${LOG:-/tmp/cotd-e2e2.log}
+WEB=127.0.0.1:7780
+SHOTS=${SHOTS:-/tmp/cot-shots}
+pass=0 fail=0
+ok()  { echo "PASS  $*"; pass=$((pass+1)); }
+bad() { echo "FAIL  $*"; fail=$((fail+1)); }
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
+# http_is DESC CODE USER CURL-ARGS...: curl as USER must return CODE.
+http_is() {
+  local d=$1 want=$2 u=$3 got; shift 3
+  got=$(runuser -u "$u" -- curl -s -o /dev/null -w '%{http_code}' "$@" || true)
+  if [ "$got" = "$want" ]; then ok "$d"; else bad "$d (HTTP $got, want $want)"; fi
+}
+
+grep -q 'index.html' <(ls internal/web/dist) || { echo "run 'make web build' first" >&2; exit 1; }
+install -m0755 bin/cot bin/cotd /usr/local/bin/
+install -D -m0755 bin/cot-agent /usr/lib/cot/cot-agent
+for u in alice:2001 bob:2002; do
+  id "${u%%:*}" >/dev/null 2>&1 || useradd -m -u "${u##*:}" "${u%%:*}"
+done
+rm -rf "$SHOTS" && install -d -m0777 "$SHOTS"
+
+# GitHub is faked: the API here, its repositories as bare ones in the template.
+GHPORT=7799 GHTOKEN=github_pat_e2e
+python3 scripts/e2e/fake-github.py "$GHPORT" "$GHTOKEN" &
+GHPID=$!
+trap 'kill $GHPID 2>/dev/null || true' EXIT
+export COT_GITHUB_API="http://127.0.0.1:$GHPORT"
+
+IDLE=30m
+start_cotd() {
+  cotd --bootstrap-admin root:0 --data-dir "$DATA" --web-listen "$WEB" --idle-timeout "$IDLE" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >>"$LOG" 2>&1 &
+  COTD=$!
+  for _ in $(seq 1 50); do [ -S "$SOCK" ] && curl -s -o /dev/null "http://$WEB/" && break; sleep 0.2; done
+}
+stop_cotd() { kill "$COTD" 2>/dev/null || true; wait "$COTD" 2>/dev/null || true; }
+
+echo "==> starting cotd (web UI on http://$WEB)"
+pkill -x cotd 2>/dev/null || true
+sleep 1
+rm -rf "$DATA" "$LOG"
+incus delete -f "tpl-$TPL" >/dev/null 2>&1 || true
+start_cotd
+cot user add alice --unix-uid 2001 --git-name Alice --git-email alice@example.com >/dev/null
+cot user add bob --unix-uid 2002 >/dev/null
+
+echo "==> template $TPL (base image + cot-agent with the echo harness)"
+t0=$(date +%s)
+cot template create "$TPL" --image debian/12 >/dev/null
+cot template shell "$TPL" -- sh -c 'apt-get update -qq && apt-get install -y -qq git' >/dev/null 2>&1
+cot template shell "$TPL" -- su dev -c 'set -e; mkdir -p /home/dev/.hub/acme && cd /home/dev/.hub
+git config --global user.name T; git config --global user.email t@example.com; git config --global init.defaultBranch main
+git config --global url./home/dev/.hub/.insteadOf https://github.com/
+git init -q seed; cd seed; printf "one\ntwo\nthree\n" >README.md; git add .; git commit -qm "First commit"
+for r in app web; do git init -q --bare ../acme/$r; git push -q ../acme/$r main; mv ../acme/$r ../acme/$r.git; done
+rm -rf ../seed; git init -q /home/dev/notes; cd /home/dev/notes; echo n >n; git add .; git commit -qm notes; git init -q /home/dev/other
+git config --global --unset user.name; git config --global --unset user.email' >/dev/null
+cot snapshot create "$TPL" --notes "e2e: debian with git" >/dev/null
+echo "    ready in $(( $(date +%s) - t0 ))s"
+
+echo "$GHTOKEN" | runuser -u alice -- cot auth set-token gh >/dev/null
+
+echo "==> web guards"
+http_is "alice is identified by her socket's uid" 200 alice "http://$WEB/api/v1/whoami"
+http_is "nobody (unmapped uid) is rejected" 401 nobody "http://$WEB/api/v1/whoami"
+http_is "foreign Host header is refused (DNS rebinding)" 421 alice -H 'Host: evil.example:7780' "http://$WEB/api/v1/whoami"
+http_is "POST without the CSRF header is refused" 403 alice -X POST "http://$WEB/api/v1/sessions" -d '{}'
+http_is "cross-origin POST is refused" 403 alice -X POST -H 'X-Cot-Request: 1' -H 'Origin: http://evil.example' "http://$WEB/api/v1/sessions" -d '{}'
+http_is "release build ignores the dev identity header" 401 nobody -H 'X-Cot-Dev-User: root' "http://$WEB/api/v1/whoami"
+
+echo "==> browser as alice: start an echo session, approval, terminal"
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs create "http://$WEB" "$SHOTS"; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
+
+SID=$(sed -n 's#.*/sessions/##p' "$SHOTS/session-url" 2>/dev/null || true)
+echo "==> isolation (session $SID)"
+http_is "alice reads her session" 200 alice "http://$WEB/api/v1/sessions/$SID"
+http_is "bob cannot read alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID"
+http_is "bob cannot stream alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/events"
+http_is "bob cannot prompt alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/prompt" -d '{"text":"hi"}'
+http_is "admin cannot read alice's conversation either" 404 root "http://$WEB/api/v1/sessions/$SID"
+SBX=$(runuser -u alice -- curl -s "http://$WEB/api/v1/sessions/$SID" | sed -n 's/.*"sandbox": *"\([^"]*\)".*/\1/p')
+REF=$(runuser -u alice -- cot --json sandbox show "$SBX" | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
+check "agent token is root-only inside the sandbox" test "$(incus exec "$REF" -- stat -c '%U %a' /etc/cot/agent-token)" = "root 600"
+check "agent token is not in instance config" bash -c "! incus config show $REF | grep -qi token"
+check "agent refuses calls without the token" bash -c "curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/cot/agents/$REF.sock http://agent/v1/sessions | grep -q 401"
+harness_owner() {
+  # Processes whose command line starts with the echo harness (not this probe).
+  incus exec "$REF" -- sh -c 'for d in /proc/[0-9]*; do case "$(tr "\0" " " <"$d/cmdline" 2>/dev/null)" in "/usr/local/bin/cot-agent acp-echo"*) stat -c %U "$d";; esac; done'
+}
+check "harness runs as dev, not root" test "$(harness_owner | sort -u)" = "dev"
+
+echo "==> restart cotd: history is durable and pumps resume"
+stop_cotd
+start_cotd
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs resume "http://$WEB" "$SHOTS"; then ok "session resumes after cotd restart"; else bad "session resumes after cotd restart"; fi
+
+echo "==> repositories: pick, change, commit, push, pull request"
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs repos "http://$WEB" "$SHOTS"; then ok "from picked repositories to a pull request"; else bad "from picked repositories to a pull request"; fi
+for p in changes files; do
+  http_is "bob cannot read the $p of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/$p"
+done
+for a in 'commit {"path":"/home/dev/notes","message":"x"}' 'push {"path":"/home/dev/notes"}' 'pr {"path":"/home/dev/notes","title":"x"}' 'config {"id":"model","value":"large"}'; do
+  http_is "bob cannot ${a%% *} in alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/${a%% *}" -d "${a#* }"
+done
+
+echo "==> an inactive session is paused, and a message resumes it (up to 2 minutes)"
+http_is "bob cannot delete alice's session" 404 bob -X DELETE -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID"
+stop_cotd
+IDLE=20s
+start_cotd
+state() { incus query "/1.0/instances/$REF" | sed -n 's/.*"status": *"\([^"]*\)".*/\1/p'; }
+for _ in $(seq 1 60); do [ "$(state)" = Stopped ] && break; sleep 2; done
+check "the idle session's sandbox is stopped" test "$(state)" = Stopped
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs paused "http://$WEB" "$SHOTS"; then ok "paused session resumes, then is deleted"; else bad "paused session resumes, then is deleted"; fi
+check "deleting the session removed its sandbox" bash -c "! incus info $REF"
+
+if [ -z "${KEEP:-}" ]; then
+  runuser -u alice -- cot sandbox rm "$SBX" >/dev/null 2>&1 || true
+  cot template rm "$TPL" >/dev/null 2>&1 || true
+fi
+stop_cotd
+echo
+echo "screenshots: $SHOTS"
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
