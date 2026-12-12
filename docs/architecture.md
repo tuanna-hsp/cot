@@ -143,12 +143,13 @@ Every compute device (your primary Linux box, a homelab GPU machine, or a future
 
 ```go
 type Runner interface {
+    Preflight(ctx context.Context) (PreflightReport, error) // Incus version, real idmapped-mount probe, storage driver, firewall
     Capabilities(ctx context.Context) (RunnerInfo, error) // os, arch, driver, labels, live CPU/RAM/disk, pool headroom
     ListInstances(ctx context.Context) ([]InstanceState, error) // reconcile SQLite with reality after crashes
 
     // Templates & snapshots
     CreateTemplate(ctx context.Context, req CreateTemplateReq) (Op, error)
-    Snapshot(ctx context.Context, req SnapshotReq) (Op, error)   // pause/stop → credential scan → snapshot
+    Snapshot(ctx context.Context, req SnapshotReq) (Op, error)   // freeze → snapshot → unfreeze → host-side scan → publish/discard
     DeleteSnapshot(ctx context.Context, snapshotRef string) error
 
     // Sandboxes
@@ -159,7 +160,13 @@ type Runner interface {
     ApplyLimits(ctx context.Context, instanceID string, limits ResourceLimits) error
     ApplyNetworkPolicy(ctx context.Context, instanceID string, policy NetworkPolicy) error
 
+    // Warm pool: pre-started, ownerless sandboxes claimed by a user
+    FillWarmPool(ctx context.Context, snapshotRef string, size int) error
+    ClaimWarm(ctx context.Context, req ClaimReq) (InstanceRef, error) // attach owner's credentials + secrets, set owner
+
     // Credentials (runner derives vault paths from owner_user_id itself)
+    AttachCredentials(ctx context.Context, instanceID, ownerUserID string, harnesses []string) error // hot-add (~0.1s)
+    DetachCredentials(ctx context.Context, instanceID string) error // hot-remove: instant revocation
     StartAuthHelper(ctx context.Context, req AuthHelperReq) (InstanceRef, error)
     WipeUserVault(ctx context.Context, userID string) error
 
@@ -169,6 +176,8 @@ type Runner interface {
 }
 ```
 
+- **Preflight:** at startup the runner checks Incus ≥ 6.0.7, runs a real idmapped-mount probe on the vault and pool filesystems, and checks the storage driver and firewall backend. A failed probe disables isolated sandboxes, or degrades `dir_mount_rw` to `copy_in_writeback` with a visible admin warning; it never fails silently.
+- **Trust bundle:** an admin-managed CA bundle (for TLS-intercepting corporate proxies) is pushed into Templates and clones at create time and installed with `update-ca-certificates`, so registries, package managers and harness CLIs work behind such proxies.
 - **Credential delivery is runner-owned:** `CloneReq` carries `owner_user_id` and the harness list—never a filesystem path. The runner computes `/var/lib/twinbox/auth/<owner_user_id>/<harness>` itself and refuses to attach anything else, so an API-layer bug cannot mount Bob's vault into Alice's Sandbox. A dedicated test attempts exactly that.
 - **Embedded Mode (v1 Default):** `twinboxd --with-local-runner` instantiates the Incus driver directly in-process as the `"local"` runner—zero extra services, zero network hops.
 - **Remote Runner Mode (later):** Run `twinbox-runner join --server https://twinbox.<tailnet>.ts.net --token … --labels linux,amd64,gpu` on any extra machine.
@@ -433,7 +442,10 @@ twinbox/
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
 - `internal/runner.Runner` interface + runner-aware SQLite schema, backed by the **embedded local Incus driver**.
 - Identity & authorization: `tsnet` WhoIs (+ Unix socket, + dev-user in dev builds), `users` table, `authz.Can` with matrix tests, audit log.
-- Isolation: `security.idmap.isolated`, NIC port isolation, tailnet/host-deny ACLs, resource limits and per-user caps, storage headroom checks.
+- Runner preflight (Incus ≥ 6.0.7, real idmapped-mount probe), `scripts/host-setup/` based on `poc/scripts/host-setup.sh`.
+- Isolation: `security.idmap.isolated`, dedicated sandbox bridge with ACL + NIC port isolation, host nftables input guard, tailnet/host-deny ACLs, resource limits and per-user caps, storage headroom checks.
+- Agent transport: loopback-only `twinbox-agent` reached through an Incus proxy-device Unix socket.
+- Template defaults: trust bundle, registry mirror, first-boot generalization unit.
 - Templates: maintainers, edit lock, pause → credential scan → snapshot, clone generalization.
 - Credentials: per-user vault, runner-derived paths, Credential Adapter registry, `twinbox auth login/status <harness>` via Auth Helper (CLI PTY), `auth_connections`.
 - CLI: `twinbox template create / shell / lock / stop / rm`, `twinbox snapshot create / ls / rm`, `twinbox sandbox clone / ls / shell / stop / rm`, `twinbox auth login / status`, `twinbox user add / rm`.
