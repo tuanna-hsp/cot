@@ -462,6 +462,19 @@ twinbox/
 
 ### Milestone 2 — `twinbox-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
+
+> **Status:** first slice implemented and validated by `scripts/e2e/m2.sh`:
+>
+> - the agent runs ACP harnesses as `dev`, with a durable JSONL outbox (seq/ack, compaction, recovery after an agent restart);
+> - the agent HTTP API needs a per-sandbox token. The token is pushed root-only before first boot and kept out of instance config, which the guest can read via `/dev/incus`. Known limit: `dev` is effectively root through Docker, so the token only keeps other sandboxes and host processes out, not the sandbox's own user;
+> - `twinboxd` runs one pump per session, with the event log in SQLite, `after` replay over SSE and coalesced deltas (ephemeral deltas, durable messages);
+> - permission round-trip, mode switching, and restart-on-prompt with `session/load` where supported;
+> - built-in `echo` harness;
+> - the web UI over a loopback listener. Identity comes from the uid that owns the connecting socket (`/proc/net/tcp`); the listener checks Host, Origin and Sec-Fetch-Site and requires a custom header on writes.
+>
+> Agent calls use plain HTTP over the proxy-device socket rather than a multiplexed tunnel.
+>
+> Still open: OpenCode, `twinbox chat`, Auth Connection checks, layered secrets and `tsnet` for the UI.
 - `twinbox-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.

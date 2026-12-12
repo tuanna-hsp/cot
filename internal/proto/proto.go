@@ -1,0 +1,153 @@
+// Package proto is the contract between twinboxd and twinbox-agent.
+//
+// twinboxd reaches the agent over the sandbox's host Unix socket (an Incus
+// proxy device to 127.0.0.1:7701 inside the sandbox). Every call except
+// /healthz carries the per-sandbox agent token as a bearer token.
+//
+// Sessions: the agent runs an ACP harness per session and normalizes its
+// output into Events (architecture §4.2). Durable events get a strictly
+// increasing per-session Seq and stay in the agent's outbox until twinboxd
+// acknowledges them; ephemeral events (Seq 0, e.g. agent.delta) are only
+// streamed live.
+package proto
+
+import "encoding/json"
+
+// AgentTokenPath is the root-only file holding the per-sandbox agent token.
+const AgentTokenPath = "/etc/twinbox/agent-token"
+
+// Event kinds (architecture §4.2).
+const (
+	KindUserMessage     = "user.message"
+	KindAgentDelta      = "agent.delta"   // ephemeral
+	KindThoughtDelta    = "thought.delta" // ephemeral
+	KindAgentMessage    = "agent.message"
+	KindAgentThought    = "agent.thought"
+	KindAgentPlan       = "agent.plan"
+	KindToolStart       = "tool.start"
+	KindToolUpdate      = "tool.update"
+	KindPermissionReq   = "permission.requested"
+	KindPermissionRes   = "permission.resolved"
+	KindModeChanged     = "session.mode_changed"
+	KindTurnStarted     = "turn.started"
+	KindTurnCompleted   = "turn.completed"
+	KindTurnFailed      = "turn.failed"
+	KindSessionStarted  = "session.started"
+	KindSessionEnded    = "session.ended"
+	KindSystemNotice    = "system.notice"
+	KindCommandsUpdated = "session.commands"
+)
+
+// Event is one normalized session event.
+type Event struct {
+	Seq     int64           `json:"seq"` // agent outbox seq; 0 = ephemeral
+	TS      string          `json:"ts"`
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// StartSessionReq starts a harness session in the agent.
+type StartSessionReq struct {
+	ID      string            `json:"id"`
+	Harness string            `json:"harness"`
+	Command []string          `json:"command"`
+	Env     map[string]string `json:"env,omitempty"` // credentials: memory only, never persisted
+	Cwd     string            `json:"cwd"`
+	UID     uint32            `json:"uid"`
+	// ProviderSessionID resumes an ACP session (session/load) if supported.
+	ProviderSessionID string `json:"provider_session_id,omitempty"`
+}
+
+// SessionInfo is the agent's view of a session.
+type SessionInfo struct {
+	ID                string `json:"id"`
+	Harness           string `json:"harness"`
+	State             string `json:"state"` // starting|idle|running|waiting_permission|ended
+	ProviderSessionID string `json:"provider_session_id,omitempty"`
+	LastSeq           int64  `json:"last_seq"`
+}
+
+// PromptReq sends a user turn.
+type PromptReq struct {
+	Text string `json:"text"`
+}
+
+// PermissionReq answers a permission request. OptionID "" means cancelled.
+type PermissionReq struct {
+	RequestID string `json:"request_id"`
+	OptionID  string `json:"option_id"`
+}
+
+// ModeReq switches the session mode.
+type ModeReq struct {
+	ModeID string `json:"mode_id"`
+}
+
+// AckReq drops durable events up to Seq from the outbox.
+type AckReq struct {
+	Seq int64 `json:"seq"`
+}
+
+// Payloads of the main event kinds.
+
+// TextPayload carries text (messages, thoughts, deltas, notices).
+type TextPayload struct {
+	Text  string `json:"text"`
+	Level string `json:"level,omitempty"` // notices: info|warn|error
+}
+
+// SessionStartedPayload describes a started harness session.
+type SessionStartedPayload struct {
+	ProviderSessionID string          `json:"provider_session_id"`
+	AgentName         string          `json:"agent_name,omitempty"`
+	AgentVersion      string          `json:"agent_version,omitempty"`
+	Modes             json.RawMessage `json:"modes,omitempty"` // ACP SessionModeState
+	Resumed           bool            `json:"resumed,omitempty"`
+}
+
+// ToolPayload is a tool call start or update (ACP ToolCall / ToolCallUpdate).
+type ToolPayload struct {
+	ToolCallID string            `json:"tool_call_id"`
+	Title      string            `json:"title,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	Status     string            `json:"status,omitempty"`
+	Content    []ToolContent     `json:"content,omitempty"`
+	Locations  []json.RawMessage `json:"locations,omitempty"`
+	RawInput   json.RawMessage   `json:"raw_input,omitempty"`
+}
+
+// ToolContent is text or a diff produced by a tool call.
+type ToolContent struct {
+	Type    string  `json:"type"` // text | diff | terminal | other
+	Text    string  `json:"text,omitempty"`
+	Path    string  `json:"path,omitempty"`
+	OldText *string `json:"old_text,omitempty"`
+	NewText string  `json:"new_text,omitempty"`
+}
+
+// PermissionRequestedPayload is a pending tool approval.
+type PermissionRequestedPayload struct {
+	RequestID string             `json:"request_id"`
+	Tool      ToolPayload        `json:"tool"`
+	Options   []PermissionOption `json:"options"`
+}
+
+// PermissionOption is an ACP permission option.
+type PermissionOption struct {
+	OptionID string `json:"option_id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // allow_once|allow_always|reject_once|reject_always
+}
+
+// PermissionResolvedPayload records the answer.
+type PermissionResolvedPayload struct {
+	RequestID string `json:"request_id"`
+	OptionID  string `json:"option_id,omitempty"` // empty: cancelled
+	Outcome   string `json:"outcome"`             // selected|cancelled
+}
+
+// TurnPayload marks turn boundaries.
+type TurnPayload struct {
+	StopReason string `json:"stop_reason,omitempty"`
+	Error      string `json:"error,omitempty"`
+}

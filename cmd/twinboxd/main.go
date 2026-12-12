@@ -28,6 +28,7 @@ import (
 	"github.com/sugetek/twinbox/internal/runner"
 	"github.com/sugetek/twinbox/internal/service"
 	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/twinbox/internal/web"
 )
 
 func main() {
@@ -49,11 +50,14 @@ func main() {
 		disk        = flag.String("default-disk", "20GiB", "default sandbox disk quota")
 		headroom    = flag.Float64("min-free", 0.15, "refuse clones when the pool's free fraction is below this")
 		denyExtra   = flag.String("deny-cidrs", "", "extra comma-separated CIDRs sandboxes may not reach")
+		webListen   = flag.String("web-listen", "127.0.0.1:7780", "loopback address for the web UI (empty: disabled); reach it remotely with ssh -L")
+		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, bootstrap: *bootstrap,
+		webListen: *webListen, webHosts: splitList(*webHosts),
 		driver: incus.Config{
 			Pool: *pool, TemplateNetwork: *tplNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), AgentBinary: *agentBin, TrustBundle: *trust,
@@ -79,6 +83,8 @@ func splitList(s string) []string {
 
 type config struct {
 	socket, dataDir, bootstrap string
+	webListen                  string
+	webHosts                   []string
 	driver                     incus.Config
 	defaults                   service.Defaults
 }
@@ -167,15 +173,47 @@ func run(log *slog.Logger, cfg config) error {
 	if err := os.Chmod(cfg.socket, 0o666); err != nil {
 		return err
 	}
+	apiHandler := (&api.Server{Svc: svc, Log: log}).Handler()
 	srv := &http.Server{
-		Handler:           (&api.Server{Svc: svc, Log: log}).Handler(),
+		Handler:           apiHandler,
 		ConnContext:       auth.ConnContext,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	var webSrv *http.Server
+	if cfg.webListen != "" {
+		host, _, err := net.SplitHostPort(cfg.webListen)
+		if err != nil {
+			return fmt.Errorf("--web-listen: %w", err)
+		}
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			// Identity is derived from the local socket owner: only loopback
+			// connections can be attributed to a user.
+			return fmt.Errorf("--web-listen must be a loopback address, got %s", cfg.webListen)
+		}
+		wl, err := net.Listen("tcp", cfg.webListen)
+		if err != nil {
+			return err
+		}
+		webSrv = &http.Server{
+			Handler:           web.Handler(web.Config{API: apiHandler, Hosts: cfg.webHosts, Port: web.PortOf(wl.Addr().String())}),
+			ConnContext:       auth.TCPConnContext,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			if err := webSrv.Serve(wl); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("web listener", "err", err)
+			}
+		}()
+		log.Info("web UI listening", "url", "http://"+wl.Addr().String())
+	}
 	go func() {
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		svc.Shutdown()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if webSrv != nil {
+			_ = webSrv.Shutdown(sctx)
+		}
 		_ = srv.Shutdown(sctx)
 	}()
 	log.Info("twinboxd listening", "socket", cfg.socket)

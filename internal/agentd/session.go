@@ -1,0 +1,701 @@
+// Package agentd is the session runtime of twinbox-agent: it runs ACP
+// harnesses inside the sandbox, normalizes their output into proto.Events and
+// keeps durable events in an on-disk outbox until twinboxd acknowledges them.
+package agentd
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/sugetek/twinbox/internal/acp"
+	"github.com/sugetek/twinbox/internal/proto"
+)
+
+// Session states.
+const (
+	StateStarting = "starting"
+	StateIdle     = "idle"
+	StateRunning  = "running"
+	StateWaiting  = "waiting_permission"
+	StateEnded    = "ended"
+)
+
+// ErrBusy is returned when a turn is already running.
+var ErrBusy = errors.New("a turn is already running")
+
+// ErrEnded is returned for operations on a finished session.
+var ErrEnded = errors.New("session has ended")
+
+// Session is one harness process and its event outbox.
+type Session struct {
+	ID      string
+	Harness string
+
+	mu         sync.Mutex
+	state      string
+	providerID string
+	lastSeq    int64
+	acked      int64
+	outbox     []proto.Event // durable events with seq > acked
+	subs       map[chan proto.Event]struct{}
+	file       *os.File
+	dir        string
+	msgBuf     strings.Builder
+	thoughtBuf strings.Builder
+	perms      map[string]chan string // request id -> option id ("" = cancelled)
+	loading    bool
+
+	conn   *acp.Conn
+	cmd    *exec.Cmd
+	stderr *tailBuffer
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+func randomID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Info returns a snapshot of the session.
+func (s *Session) Info() proto.SessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return proto.SessionInfo{ID: s.ID, Harness: s.Harness, State: s.state, ProviderSessionID: s.providerID, LastSeq: s.lastSeq}
+}
+
+func (s *Session) setState(st string) {
+	s.mu.Lock()
+	if s.state != StateEnded {
+		s.state = st
+	}
+	s.mu.Unlock()
+}
+
+// emit records an event. Durable events get the next seq and are appended to
+// the outbox file before being published.
+func (s *Session) emit(kind string, payload any, durable bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emitLocked(kind, payload, durable)
+}
+
+func (s *Session) emitLocked(kind string, payload any, durable bool) {
+	if durable && kind != proto.KindAgentMessage && kind != proto.KindAgentThought {
+		s.flushLocked()
+	}
+	var raw json.RawMessage
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		raw = b
+	}
+	ev := proto.Event{TS: now(), Kind: kind, Payload: raw}
+	if durable {
+		s.lastSeq++
+		ev.Seq = s.lastSeq
+		s.outbox = append(s.outbox, ev)
+		if s.file != nil {
+			b, _ := json.Marshal(ev)
+			_, _ = s.file.Write(append(b, '\n'))
+		}
+	}
+	for ch := range s.subs {
+		select {
+		case ch <- ev:
+		default:
+			// Slow subscriber: drop it; it reconnects from its last seq.
+			close(ch)
+			delete(s.subs, ch)
+		}
+	}
+}
+
+// flushLocked turns buffered message/thought chunks into durable events.
+func (s *Session) flushLocked() {
+	if s.thoughtBuf.Len() > 0 {
+		t := s.thoughtBuf.String()
+		s.thoughtBuf.Reset()
+		s.emitLocked(proto.KindAgentThought, proto.TextPayload{Text: t}, true)
+	}
+	if s.msgBuf.Len() > 0 {
+		t := s.msgBuf.String()
+		s.msgBuf.Reset()
+		s.emitLocked(proto.KindAgentMessage, proto.TextPayload{Text: t}, true)
+	}
+}
+
+func (s *Session) flush() {
+	s.mu.Lock()
+	s.flushLocked()
+	s.mu.Unlock()
+}
+
+// Subscribe returns durable events after `after` plus a live channel. The
+// channel is closed if the subscriber falls behind or the session is dropped.
+func (s *Session) Subscribe(after int64) ([]proto.Event, chan proto.Event, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var backlog []proto.Event
+	for _, e := range s.outbox {
+		if e.Seq > after {
+			backlog = append(backlog, e)
+		}
+	}
+	ch := make(chan proto.Event, 4096)
+	s.subs[ch] = struct{}{}
+	return backlog, ch, func() {
+		s.mu.Lock()
+		if _, ok := s.subs[ch]; ok {
+			delete(s.subs, ch)
+			close(ch)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// Ack drops durable events up to seq and compacts the outbox file.
+func (s *Session) Ack(seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seq <= s.acked {
+		return nil
+	}
+	if seq > s.lastSeq {
+		seq = s.lastSeq
+	}
+	s.acked = seq
+	i := 0
+	for i < len(s.outbox) && s.outbox[i].Seq <= seq {
+		i++
+	}
+	s.outbox = append([]proto.Event(nil), s.outbox[i:]...)
+	if s.dir == "" {
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, s.ID+".ack"), []byte(strconv.FormatInt(seq, 10)), 0o600); err != nil {
+		return err
+	}
+	return s.rewriteLocked()
+}
+
+func (s *Session) rewriteLocked() error {
+	tmp := filepath.Join(s.dir, s.ID+".jsonl.tmp")
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	for _, e := range s.outbox {
+		b, _ := json.Marshal(e)
+		_, _ = w.Write(append(b, '\n'))
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(s.dir, s.ID+".jsonl")); err != nil {
+		f.Close()
+		return err
+	}
+	if s.file != nil {
+		s.file.Close()
+	}
+	// Keep appending to the compacted file.
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		f.Close()
+		return err
+	}
+	s.file = f
+	return nil
+}
+
+// Drained reports whether the session ended and everything was acknowledged.
+func (s *Session) Drained() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == StateEnded && s.acked >= s.lastSeq
+}
+
+// ---------------------------------------------------------------------------
+// Harness lifecycle
+
+func harnessEnv(uid uint32, extra map[string]string) []string {
+	home := "/root"
+	name := "root"
+	if u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err == nil {
+		home, name = u.HomeDir, u.Username
+	}
+	env := map[string]string{
+		"HOME": home, "USER": name, "LOGNAME": name, "LANG": "C.UTF-8", "TERM": "dumb",
+		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+	if home != "/root" {
+		env["PATH"] = home + "/.local/bin:" + env["PATH"]
+	}
+	for k, v := range extra {
+		env[k] = v
+	}
+	out := make([]string, 0, len(env))
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func credential(uid uint32) (*syscall.Credential, error) {
+	if uint32(os.Getuid()) == uid {
+		return nil, nil
+	}
+	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return nil, err
+	}
+	gid, _ := strconv.ParseUint(u.Gid, 10, 32)
+	cred := &syscall.Credential{Uid: uid, Gid: uint32(gid)}
+	if ids, err := u.GroupIds(); err == nil {
+		for _, g := range ids {
+			if n, err := strconv.ParseUint(g, 10, 32); err == nil {
+				cred.Groups = append(cred.Groups, uint32(n))
+			}
+		}
+	}
+	return cred, nil
+}
+
+// start launches the harness and runs the ACP handshake.
+func (s *Session) start(req proto.StartSessionReq) error {
+	if len(req.Command) == 0 {
+		return errors.New("empty harness command")
+	}
+	cmd := exec.Command(req.Command[0], req.Command[1:]...)
+	cmd.Dir = req.Cwd
+	cmd.Env = harnessEnv(req.UID, req.Env)
+	cred, err := credential(req.UID)
+	if err != nil {
+		return fmt.Errorf("harness user: %w", err)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred, Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	s.stderr = &tailBuffer{max: 4096}
+	cmd.Stderr = s.stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start %s: %w", req.Command[0], err)
+	}
+	s.cmd = cmd
+	s.conn = acp.NewConn(stdout, stdin, s.handle)
+	go s.wait()
+	go s.handshake(req)
+	return nil
+}
+
+func (s *Session) wait() {
+	err := s.cmd.Wait()
+	<-s.conn.Done()
+	s.mu.Lock()
+	for id, ch := range s.perms {
+		close(ch)
+		delete(s.perms, id)
+	}
+	s.mu.Unlock()
+	payload := map[string]any{"exit_code": s.cmd.ProcessState.ExitCode()}
+	if err != nil {
+		payload["error"] = err.Error()
+	}
+	if tail := strings.TrimSpace(s.stderr.String()); tail != "" && s.cmd.ProcessState.ExitCode() != 0 {
+		payload["stderr"] = tail
+	}
+	s.emit(proto.KindSessionEnded, payload, true)
+	s.setState(StateEnded)
+	s.mu.Lock()
+	s.state = StateEnded
+	s.mu.Unlock()
+}
+
+func (s *Session) handshake(req proto.StartSessionReq) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	fail := func(stage string, err error) {
+		msg := fmt.Sprintf("%s failed: %v", stage, err)
+		var ae *acp.Error
+		if errors.As(err, &ae) && ae.Code == acp.CodeAuthRequired {
+			msg = fmt.Sprintf("%s needs credentials: connect it in Settings → Credentials (%v)", req.Harness, err)
+		}
+		if tail := strings.TrimSpace(s.stderr.String()); tail != "" {
+			msg += "\n" + tail
+		}
+		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: msg, Level: "error"}, true)
+		s.Stop()
+	}
+	var init struct {
+		ProtocolVersion   int `json:"protocolVersion"`
+		AgentCapabilities struct {
+			LoadSession bool `json:"loadSession"`
+		} `json:"agentCapabilities"`
+		AgentInfo struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"agentInfo"`
+	}
+	err := s.conn.Call(ctx, "initialize", map[string]any{
+		"protocolVersion": acp.ProtocolVersion,
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+		},
+		"clientInfo": map[string]string{"name": "twinbox", "version": "1"},
+	}, &init)
+	if err != nil {
+		fail("initialize", err)
+		return
+	}
+	var sess struct {
+		SessionID string          `json:"sessionId"`
+		Modes     json.RawMessage `json:"modes"`
+	}
+	resumed := false
+	if req.ProviderSessionID != "" && init.AgentCapabilities.LoadSession {
+		s.mu.Lock()
+		s.loading = true
+		s.mu.Unlock()
+		err = s.conn.Call(ctx, "session/load", map[string]any{"sessionId": req.ProviderSessionID, "cwd": req.Cwd, "mcpServers": []any{}}, &sess)
+		s.mu.Lock()
+		s.loading = false
+		s.mu.Unlock()
+		if err == nil {
+			sess.SessionID, resumed = req.ProviderSessionID, true
+		} else {
+			s.emit(proto.KindSystemNotice, proto.TextPayload{Text: "could not resume the previous conversation; starting a new one: " + err.Error(), Level: "warn"}, true)
+		}
+	} else if req.ProviderSessionID != "" {
+		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: req.Harness + " cannot resume conversations; starting a new one in this thread", Level: "warn"}, true)
+	}
+	if !resumed {
+		if err := s.conn.Call(ctx, "session/new", map[string]any{"cwd": req.Cwd, "mcpServers": []any{}}, &sess); err != nil {
+			fail("session/new", err)
+			return
+		}
+	}
+	s.mu.Lock()
+	s.providerID = sess.SessionID
+	s.mu.Unlock()
+	s.emit(proto.KindSessionStarted, proto.SessionStartedPayload{
+		ProviderSessionID: sess.SessionID, AgentName: init.AgentInfo.Name, AgentVersion: init.AgentInfo.Version,
+		Modes: sess.Modes, Resumed: resumed,
+	}, true)
+	s.setState(StateIdle)
+}
+
+// Stop kills the harness.
+func (s *Session) Stop() {
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGTERM)
+		go func(p *os.Process) {
+			time.Sleep(3 * time.Second)
+			_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+		}(s.cmd.Process)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Turns
+
+// Prompt starts a turn and returns once it is accepted.
+func (s *Session) Prompt(text string) error {
+	s.mu.Lock()
+	switch s.state {
+	case StateEnded:
+		s.mu.Unlock()
+		return ErrEnded
+	case StateRunning, StateWaiting:
+		s.mu.Unlock()
+		return ErrBusy
+	case StateStarting:
+		s.mu.Unlock()
+		return errors.New("session is still starting")
+	}
+	s.state = StateRunning
+	sid := s.providerID
+	s.mu.Unlock()
+	s.emit(proto.KindTurnStarted, nil, true)
+	go func() {
+		var res struct {
+			StopReason string `json:"stopReason"`
+		}
+		err := s.conn.Call(context.Background(), "session/prompt", map[string]any{
+			"sessionId": sid,
+			"prompt":    []map[string]string{{"type": "text", "text": text}},
+		}, &res)
+		s.flush()
+		if err != nil {
+			s.emit(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
+		} else {
+			s.emit(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
+		}
+		s.setState(StateIdle)
+	}()
+	return nil
+}
+
+// Cancel cancels the running turn and any pending permission requests.
+func (s *Session) Cancel() error {
+	s.mu.Lock()
+	sid := s.providerID
+	for id, ch := range s.perms {
+		close(ch)
+		delete(s.perms, id)
+	}
+	s.mu.Unlock()
+	if s.conn == nil {
+		return ErrEnded
+	}
+	return s.conn.Notify("session/cancel", map[string]string{"sessionId": sid})
+}
+
+// ResolvePermission answers a pending permission request.
+func (s *Session) ResolvePermission(reqID, optionID string) error {
+	s.mu.Lock()
+	ch, ok := s.perms[reqID]
+	delete(s.perms, reqID)
+	s.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no pending permission request %q", reqID)
+	}
+	ch <- optionID
+	close(ch)
+	return nil
+}
+
+// SetMode switches the harness mode.
+func (s *Session) SetMode(modeID string) error {
+	s.mu.Lock()
+	sid := s.providerID
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.conn.Call(ctx, "session/set_mode", map[string]string{"sessionId": sid, "modeId": modeID}, nil); err != nil {
+		return err
+	}
+	s.emit(proto.KindModeChanged, map[string]string{"mode_id": modeID}, true)
+	return nil
+}
+
+// handle serves requests and notifications from the harness.
+func (s *Session) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "session/update":
+		var n struct {
+			Update json.RawMessage `json:"update"`
+		}
+		if err := json.Unmarshal(params, &n); err != nil {
+			return nil, nil
+		}
+		s.onUpdate(n.Update)
+		return nil, nil
+	case "session/request_permission":
+		return s.onPermission(ctx, params)
+	}
+	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not supported by twinbox: " + method}
+}
+
+type contentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type rawToolContent struct {
+	Type    string          `json:"type"`
+	Content json.RawMessage `json:"content"`
+	Path    string          `json:"path"`
+	OldText *string         `json:"oldText"`
+	NewText string          `json:"newText"`
+}
+
+type rawTool struct {
+	ToolCallID string            `json:"toolCallId"`
+	Title      *string           `json:"title"`
+	Kind       *string           `json:"kind"`
+	Status     *string           `json:"status"`
+	Content    []rawToolContent  `json:"content"`
+	Locations  []json.RawMessage `json:"locations"`
+	RawInput   json.RawMessage   `json:"rawInput"`
+}
+
+func str(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func (t rawTool) payload() proto.ToolPayload {
+	out := proto.ToolPayload{ToolCallID: t.ToolCallID, Title: str(t.Title), Kind: str(t.Kind), Status: str(t.Status), Locations: t.Locations}
+	if len(t.RawInput) > 0 && string(t.RawInput) != "null" && len(t.RawInput) < 16<<10 {
+		out.RawInput = t.RawInput
+	}
+	for _, c := range t.Content {
+		switch c.Type {
+		case "diff":
+			out.Content = append(out.Content, proto.ToolContent{Type: "diff", Path: c.Path, OldText: c.OldText, NewText: c.NewText})
+		case "content":
+			var b contentBlock
+			if json.Unmarshal(c.Content, &b) == nil && b.Type == "text" {
+				out.Content = append(out.Content, proto.ToolContent{Type: "text", Text: b.Text})
+			} else {
+				out.Content = append(out.Content, proto.ToolContent{Type: "other"})
+			}
+		default:
+			out.Content = append(out.Content, proto.ToolContent{Type: c.Type})
+		}
+	}
+	return out
+}
+
+func (s *Session) onUpdate(raw json.RawMessage) {
+	var u struct {
+		SessionUpdate string          `json:"sessionUpdate"`
+		Content       json.RawMessage `json:"content"`
+		Entries       json.RawMessage `json:"entries"`
+		CurrentModeID string          `json:"currentModeId"`
+		Commands      json.RawMessage `json:"availableCommands"`
+	}
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return
+	}
+	s.mu.Lock()
+	loading := s.loading
+	s.mu.Unlock()
+	if loading {
+		return // history replay of a resumed session: already stored
+	}
+	switch u.SessionUpdate {
+	case "agent_message_chunk", "agent_thought_chunk":
+		var b contentBlock
+		if json.Unmarshal(u.Content, &b) != nil || b.Type != "text" {
+			return
+		}
+		s.mu.Lock()
+		if u.SessionUpdate == "agent_message_chunk" {
+			if s.thoughtBuf.Len() > 0 {
+				t := s.thoughtBuf.String()
+				s.thoughtBuf.Reset()
+				s.emitLocked(proto.KindAgentThought, proto.TextPayload{Text: t}, true)
+			}
+			s.msgBuf.WriteString(b.Text)
+			s.emitLocked(proto.KindAgentDelta, proto.TextPayload{Text: b.Text}, false)
+		} else {
+			if s.msgBuf.Len() > 0 {
+				t := s.msgBuf.String()
+				s.msgBuf.Reset()
+				s.emitLocked(proto.KindAgentMessage, proto.TextPayload{Text: t}, true)
+			}
+			s.thoughtBuf.WriteString(b.Text)
+			s.emitLocked(proto.KindThoughtDelta, proto.TextPayload{Text: b.Text}, false)
+		}
+		s.mu.Unlock()
+	case "tool_call", "tool_call_update":
+		var t rawTool
+		if json.Unmarshal(raw, &t) != nil {
+			return
+		}
+		kind := proto.KindToolUpdate
+		if u.SessionUpdate == "tool_call" {
+			kind = proto.KindToolStart
+		}
+		s.emit(kind, t.payload(), true)
+	case "plan":
+		s.emit(proto.KindAgentPlan, map[string]json.RawMessage{"entries": u.Entries}, true)
+	case "current_mode_update":
+		s.emit(proto.KindModeChanged, map[string]string{"mode_id": u.CurrentModeID}, true)
+	case "available_commands_update":
+		s.emit(proto.KindCommandsUpdated, map[string]json.RawMessage{"commands": u.Commands}, true)
+	}
+}
+
+func (s *Session) onPermission(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		ToolCall rawTool `json:"toolCall"`
+		Options  []struct {
+			OptionID string `json:"optionId"`
+			Name     string `json:"name"`
+			Kind     string `json:"kind"`
+		} `json:"options"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: err.Error()}
+	}
+	reqID := randomID()
+	ch := make(chan string, 1)
+	pl := proto.PermissionRequestedPayload{RequestID: reqID, Tool: p.ToolCall.payload()}
+	for _, o := range p.Options {
+		pl.Options = append(pl.Options, proto.PermissionOption{OptionID: o.OptionID, Name: o.Name, Kind: o.Kind})
+	}
+	s.mu.Lock()
+	s.perms[reqID] = ch
+	s.state = StateWaiting
+	s.emitLocked(proto.KindPermissionReq, pl, true)
+	s.mu.Unlock()
+
+	var opt string
+	var ok bool
+	select {
+	case opt, ok = <-ch:
+	case <-ctx.Done():
+	}
+	s.setState(StateRunning)
+	cancelled := map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+	if !ok || opt == "" {
+		s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, Outcome: "cancelled"}, true)
+		return cancelled, nil
+	}
+	s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: opt, Outcome: "selected"}, true)
+	return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": opt}}, nil
+}
+
+// tailBuffer keeps the last max bytes written.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}

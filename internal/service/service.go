@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/sugetek/twinbox/internal/audit"
 	"github.com/sugetek/twinbox/internal/authz"
@@ -43,6 +44,9 @@ type Service struct {
 	Audit     *audit.Log
 	Defaults  Defaults
 	Log       *slog.Logger
+
+	liveOnce sync.Once
+	live     *live
 }
 
 func (s *Service) templateRes(t *store.Template) authz.Resource {
@@ -122,6 +126,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			_ = s.Store.SetSandboxStatus(ctx, x.ID, store.SandboxRunning, "")
 		case st == "stopped" && x.Status == store.SandboxRunning:
 			_ = s.Store.SetSandboxStatus(ctx, x.ID, store.SandboxStopped, "")
+		}
+		if ok && st == "running" {
+			s.resumePumps(ctx, x)
+		} else {
+			s.endSessions(ctx, x, "the sandbox is not running")
 		}
 	}
 	tpls, err := s.Store.ListTemplates(ctx)
@@ -284,6 +293,7 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 		return nil, err
 	}
 	for _, x := range sbxs {
+		s.endSessions(ctx, x, "the owner was removed")
 		if err := s.Runner.DetachCredentials(ctx, x.DriverRef); err != nil && !errors.Is(err, runner.ErrNotFound) {
 			res.Errors = append(res.Errors, fmt.Sprintf("detach %s: %v", x.Name, err))
 		}
@@ -719,8 +729,12 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 	if err := s.Store.CreateSandbox(ctx, x, actor.MaxRunningSandboxes); err != nil {
 		return nil, err
 	}
+	token := randomToken()
+	if err := s.Store.SetSandboxAgentToken(ctx, x.ID, token); err != nil {
+		return nil, err
+	}
 	s.Audit.Record(ctx, actor.ID, "sandbox.create", "sandbox", actor.ID+"/"+x.Name, map[string]any{"snapshot": t.Name + "@" + sn.Label, "ref": x.DriverRef})
-	_, err = s.Runner.Clone(ctx, runner.CloneReq{Ref: x.DriverRef, SnapshotRef: sn.DriverSnapshotRef, Owner: actor.ID, Creds: s.dirHarnesses(), Limits: lim})
+	_, err = s.Runner.Clone(ctx, runner.CloneReq{Ref: x.DriverRef, SnapshotRef: sn.DriverSnapshotRef, Owner: actor.ID, Creds: s.dirHarnesses(), Limits: lim, AgentToken: token})
 	if err != nil {
 		_ = s.Store.SetSandboxStatus(context.WithoutCancel(ctx), x.ID, store.SandboxError, err.Error())
 		return nil, fmt.Errorf("clone: %w", err)
@@ -776,6 +790,7 @@ func (s *Service) SetSandboxRunning(ctx context.Context, actor *store.User, name
 		}
 		err = s.Runner.StartSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
 	} else {
+		s.endSessions(ctx, x, "the sandbox was stopped")
 		err = s.Runner.StopSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
 	}
 	if err != nil {
@@ -795,6 +810,7 @@ func (s *Service) DeleteSandbox(ctx context.Context, actor *store.User, name str
 	if err != nil {
 		return err
 	}
+	s.endSessions(ctx, x, "the sandbox was deleted")
 	if x.Status == store.SandboxRunning {
 		// Keep refreshed copy_in_writeback credentials.
 		_ = s.Runner.StopSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
@@ -815,6 +831,7 @@ type ShellReq struct {
 	Width   int
 	Height  int
 	Command []string
+	Resize  <-chan runner.WindowSize
 }
 
 func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
@@ -827,7 +844,7 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 	if len(cmd) == 0 {
 		cmd = []string{"sh", "-c", `if command -v bash >/dev/null; then exec bash -l; else exec sh -l; fi`}
 	}
-	return runner.AttachReq{Command: cmd, UID: uid, Env: env, Cwd: cwd, Width: req.Width, Height: req.Height}
+	return runner.AttachReq{Command: cmd, UID: uid, Env: env, Cwd: cwd, Width: req.Width, Height: req.Height, Resize: req.Resize}
 }
 
 // sandboxEnv builds the owner's in-memory environment: env_token credentials,
@@ -923,6 +940,9 @@ func (s *Service) ListAuth(ctx context.Context, actor *store.User) ([]AuthStatus
 	}
 	var out []AuthStatus
 	for _, h := range s.Harnesses.List() {
+		if !h.Credentialed() {
+			continue
+		}
 		out = append(out, AuthStatus{Harness: h, Connection: byID[h.ID]})
 	}
 	return out, nil

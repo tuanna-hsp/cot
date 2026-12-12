@@ -5,10 +5,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/sugetek/twinbox/internal/agentd"
+	"github.com/sugetek/twinbox/internal/proto"
 
 	"github.com/sugetek/twinbox/internal/credscan"
 	"github.com/sugetek/twinbox/internal/harness"
@@ -22,6 +28,15 @@ type Instance struct {
 	// Mounts are the owners whose vault dirs are attached.
 	Mounts map[string]string // harness -> owner
 	Files  map[string]bool   // files present in a template (credential scan)
+	Token  string            // agent token pushed at clone time
+
+	agent *fakeAgent
+}
+
+type fakeAgent struct {
+	sock string
+	srv  *http.Server
+	mgr  *agentd.Manager
 }
 
 // Runner records calls.
@@ -30,6 +45,14 @@ type Runner struct {
 	Instances map[string]*Instance
 	Vault     map[string][]byte // owner/harness/name -> data
 	LastEnv   map[string]string
+
+	// HarnessCommand, if set, replaces the harness command of every session
+	// started in a fake sandbox (the real ones live inside the sandbox), and
+	// HarnessEnv is added to its environment. Sessions run as the test's uid.
+	HarnessCommand []string
+	HarnessEnv     map[string]string
+	// AttachHook, if set, serves Attach.
+	AttachHook func(req runner.AttachReq, stream io.ReadWriter) (int, error)
 }
 
 var _ runner.Runner = (*Runner)(nil)
@@ -84,8 +107,75 @@ func (r *Runner) setStatus(ref, st string) error {
 }
 
 func (r *Runner) Start(_ context.Context, ref string) error { return r.setStatus(ref, "running") }
-func (r *Runner) Stop(_ context.Context, ref string) error  { return r.setStatus(ref, "stopped") }
+func (r *Runner) Stop(_ context.Context, ref string) error {
+	r.stopAgent(ref)
+	return r.setStatus(ref, "stopped")
+}
+
+func (r *Runner) stopAgent(ref string) {
+	r.mu.Lock()
+	i, ok := r.Instances[ref]
+	var a *fakeAgent
+	if ok {
+		a, i.agent = i.agent, nil
+	}
+	r.mu.Unlock()
+	if a != nil {
+		a.mgr.StopAll()
+		_ = a.srv.Close()
+		_ = os.RemoveAll(filepath.Dir(a.sock))
+	}
+}
+
+// DialAgent serves an in-process twinbox-agent for the sandbox.
+func (r *Runner) DialAgent(ctx context.Context, ref string) (net.Conn, error) {
+	r.mu.Lock()
+	i, err := r.get(ref)
+	if err == nil && i.Status != "running" {
+		err = fmt.Errorf("sandbox %s is not running", ref)
+	}
+	if err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	if i.agent == nil {
+		dir, err := os.MkdirTemp("", "fake-agent-")
+		if err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		mgr, _ := agentd.NewManager("")
+		cmd, env := r.HarnessCommand, r.HarnessEnv
+		mgr.Prepare = func(req *proto.StartSessionReq) {
+			if cmd != nil {
+				req.Command = cmd
+			}
+			if req.Env == nil {
+				req.Env = map[string]string{}
+			}
+			for k, v := range env {
+				req.Env[k] = v
+			}
+			req.UID = uint32(os.Getuid())
+			req.Cwd = dir
+		}
+		sock := filepath.Join(dir, "agent.sock")
+		l, err := net.Listen("unix", sock)
+		if err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		srv := &http.Server{Handler: (&agentd.Server{Manager: mgr, Token: i.Token}).Handler()}
+		go func() { _ = srv.Serve(l) }()
+		i.agent = &fakeAgent{sock: sock, srv: srv, mgr: mgr}
+	}
+	sock := i.agent.sock
+	r.mu.Unlock()
+	var d net.Dialer
+	return d.DialContext(ctx, "unix", sock)
+}
 func (r *Runner) Delete(_ context.Context, ref string) error {
+	r.stopAgent(ref)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.Instances, ref)
@@ -137,7 +227,7 @@ func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResu
 	if _, err := r.get(tpl); err != nil {
 		return runner.CloneResult{}, err
 	}
-	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}}
+	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}, Token: req.AgentToken}
 	for _, h := range req.Creds {
 		if h.Strategy == harness.DirMountRW {
 			// Like the real driver: the path derives from req.Owner only.
@@ -153,6 +243,7 @@ func (r *Runner) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 }
 func (r *Runner) StopSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
 	return r.Stop(ctx, ref)
+
 }
 
 func (r *Runner) AttachCredentials(_ context.Context, ref, owner string, creds []harness.Harness) error {
@@ -248,6 +339,10 @@ func (r *Runner) Exec(_ context.Context, ref string, req runner.ExecReq) (runner
 func (r *Runner) Attach(_ context.Context, ref string, req runner.AttachReq, stream io.ReadWriter) (int, error) {
 	r.mu.Lock()
 	r.LastEnv = req.Env
+	hook := r.AttachHook
 	r.mu.Unlock()
+	if hook != nil {
+		return hook(req, stream)
+	}
 	return 0, nil
 }

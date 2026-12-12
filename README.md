@@ -49,7 +49,14 @@ Still to come in Milestone 1:
 - Auth Helper login flow (`twinbox auth login`)
 - Lima dev VM
 
-Milestone 2 adds ACP sessions.
+**Milestone 2 — first slice implemented: agent sessions and the web UI.**
+
+- `twinbox-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `twinboxd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
+- `twinboxd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. Sessions end when their Sandbox stops; the next message restarts the agent (and resumes the conversation where the harness supports `session/load`).
+- The web UI (`apps/web`, embedded in `twinboxd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into Sandboxes and Templates. It also covers templates, snapshots, credentials, users and the audit log.
+- Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
+
+Still to come: `tsnet` remote access, a `twinbox chat` CLI, Auth Connection checks before session start, git/diff views.
 
 ## Getting started (Linux host)
 
@@ -66,19 +73,29 @@ twinbox sandbox clone myapp --name feature-x
 twinbox sandbox shell feature-x
 ```
 
+### Web UI
+
+`twinboxd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name.
+
+Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapter in your template (`npm install -g @zed-industries/claude-agent-acp` or `@zed-industries/codex-acp`), snapshot it, and connect your credentials on the Credentials page.
+
 To add a teammate, an admin runs `twinbox user add bob --unix-uid 1001`. Bob then uses his own `twinbox` against the same socket. Behind a TLS-intercepting proxy, start `twinboxd` with `--trust-bundle /path/ca.pem`.
 
 `sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
+
+`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` creates a Sandbox in the UI, runs an echo session with a permission approval and a mode switch, and uses the terminal. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `twinboxd` restart. Screenshots go to `/tmp/twinbox-shots`.
 
 ## Repository layout
 
 | Path | What |
 | --- | --- |
 | `cmd/twinboxd`, `cmd/twinbox`, `cmd/twinbox-agent` | Daemon, CLI, in-sandbox agent |
+| `internal/acp`, `internal/agentd`, `internal/proto` | ACP JSON-RPC, the agent's session runtime and outbox, the twinboxd↔agent contract |
+| `internal/web`, `apps/web` | Guarded loopback web listener with the embedded UI, and the React UI source |
 | `internal/runner`, `internal/driver/incus` | Runner interface and the Incus driver |
 | `internal/service`, `internal/api`, `internal/client` | Use cases (authz + audit), HTTP API over the Unix socket, client |
 | `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
 | `internal/store` | SQLite schema and queries |
 | `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
-| `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 validation |
+| `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 and 2 validation |
 | `poc/` | Proof of concept (separate Go module) |

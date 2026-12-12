@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"github.com/sugetek/twinbox/internal/credscan"
@@ -68,6 +69,9 @@ type Runner interface {
 	Exec(ctx context.Context, ref string, req ExecReq) (ExecResult, error)
 	// Attach runs an interactive command on a PTY wired to stream.
 	Attach(ctx context.Context, ref string, req AttachReq, stream io.ReadWriter) (int, error)
+
+	// DialAgent connects to the twinbox-agent HTTP API of a running Sandbox.
+	DialAgent(ctx context.Context, ref string) (net.Conn, error)
 }
 
 // PreflightReport is the result of Runner.Preflight.
@@ -149,6 +153,10 @@ type CloneReq struct {
 	Owner       string
 	Creds       []harness.Harness
 	Limits      Limits
+	// AgentToken is written to proto.AgentTokenPath (root-only) before the
+	// first boot. It must never be placed in instance config, which the
+	// guest can read through /dev/incus.
+	AgentToken string
 }
 
 // CloneResult reports clone latency.
@@ -179,6 +187,14 @@ type AttachReq struct {
 	Cwd     string
 	Width   int
 	Height  int
+	// Resize delivers terminal size changes while attached (may be nil).
+	Resize <-chan WindowSize
+}
+
+// WindowSize is a terminal size in cells.
+type WindowSize struct {
+	Width  int `json:"cols"`
+	Height int `json:"rows"`
 }
 
 // ErrNotFound is returned for missing instances.

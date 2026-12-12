@@ -31,11 +31,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	incus "github.com/lxc/incus/v6/client"
 	"github.com/lxc/incus/v6/shared/api"
 
 	"github.com/sugetek/twinbox/internal/credscan"
 	"github.com/sugetek/twinbox/internal/harness"
+	"github.com/sugetek/twinbox/internal/proto"
 	"github.com/sugetek/twinbox/internal/runner"
 	"github.com/sugetek/twinbox/internal/vault"
 )
@@ -792,6 +794,11 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 	if err := d.pushFile(req.Ref, "/etc/twinbox/firstboot", []byte("1\n"), 0o644); err != nil {
 		return runner.CloneResult{}, fmt.Errorf("generalize marker: %w", err)
 	}
+	if req.AgentToken != "" {
+		if err := d.pushFile(req.Ref, proto.AgentTokenPath, []byte(req.AgentToken+"\n"), 0o600); err != nil {
+			return runner.CloneResult{}, fmt.Errorf("agent token: %w", err)
+		}
+	}
 	if err := d.StartSandbox(ctx, req.Ref, req.Owner, req.Creds); err != nil {
 		return runner.CloneResult{}, err
 	}
@@ -1087,7 +1094,25 @@ func (d *Driver) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 	op, err := d.c.ExecInstance(ref, api.InstanceExecPost{
 		Command: dropTo(req.UID, req.Command), WaitForWS: true, Interactive: true, Environment: env,
 		Width: req.Width, Height: req.Height, Cwd: req.Cwd,
-	}, &incus.InstanceExecArgs{Stdin: io.NopCloser(stream), Stdout: stream, Stderr: stream, DataDone: done})
+	}, &incus.InstanceExecArgs{Stdin: io.NopCloser(stream), Stdout: stream, Stderr: stream, DataDone: done,
+		Control: func(conn *websocket.Conn) {
+			if req.Resize == nil {
+				return
+			}
+			for {
+				select {
+				case <-done:
+					return
+				case sz, ok := <-req.Resize:
+					if !ok {
+						return
+					}
+					_ = conn.WriteJSON(api.InstanceExecControl{Command: "window-resize", Args: map[string]string{
+						"width": strconv.Itoa(sz.Width), "height": strconv.Itoa(sz.Height),
+					}})
+				}
+			}
+		}})
 	if err != nil {
 		return -1, d.wrapNotFound(err)
 	}
@@ -1099,6 +1124,12 @@ func (d *Driver) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 	case <-time.After(2 * time.Second):
 	}
 	return exitCode(op), nil
+}
+
+// DialAgent connects to the sandbox agent through its host Unix socket.
+func (d *Driver) DialAgent(ctx context.Context, ref string) (net.Conn, error) {
+	var nd net.Dialer
+	return nd.DialContext(ctx, "unix", d.AgentSocket(ref))
 }
 
 func (d *Driver) pushFile(ref, path string, content []byte, mode int) error {

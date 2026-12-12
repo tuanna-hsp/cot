@@ -35,3 +35,7 @@ apps/desktop/src-tauri/target/
 *.db-wal
 *.db-shm
 .twinbox/
+# The embedded web UI is built by `make web`; keep the directory itself.
+!internal/web/dist/
+internal/web/dist/*
+!internal/web/dist/.gitkeep

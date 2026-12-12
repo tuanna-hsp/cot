@@ -275,6 +275,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("DELETE "+v+"/auth/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return nil, svc.RemoveAuth(r.Context(), u, r.PathValue("harness"))
 	}))
+	s.sessionRoutes(m, v)
+	s.terminalRoutes(m, v)
 	return m
 }
 

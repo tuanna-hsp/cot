@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Milestone 2 validation: agent sessions through the web UI, driven by a real
+# browser running as the unix user alice (identity from the loopback socket's
+# owner, no headers). Uses the built-in echo agent, so it needs no AI account.
+#
+# Needs root on a host prepared with scripts/host-setup/host-setup.sh,
+# `make web build`, Node and Playwright with Chromium. Creates host users
+# alice (2001) and bob (2002) if missing, stops any running twinboxd and uses
+# its own state in $DATA.  Usage: sudo scripts/e2e/m2.sh
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+TPL=${TPL:-e2eui}
+DATA=${DATA:-/var/lib/twinbox-e2e2}
+SOCK=/run/twinbox/twinboxd.sock
+LOG=${LOG:-/tmp/twinboxd-e2e2.log}
+WEB=127.0.0.1:7780
+SHOTS=${SHOTS:-/tmp/twinbox-shots}
+pass=0 fail=0
+ok()  { echo "PASS  $*"; pass=$((pass+1)); }
+bad() { echo "FAIL  $*"; fail=$((fail+1)); }
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
+# http_is DESC CODE USER CURL-ARGS...: curl as USER must return CODE.
+http_is() {
+  local d=$1 want=$2 u=$3 got; shift 3
+  got=$(runuser -u "$u" -- curl -s -o /dev/null -w '%{http_code}' "$@" || true)
+  if [ "$got" = "$want" ]; then ok "$d"; else bad "$d (HTTP $got, want $want)"; fi
+}
+
+grep -q 'index.html' <(ls internal/web/dist) || { echo "run 'make web build' first" >&2; exit 1; }
+install -m0755 bin/twinbox bin/twinboxd /usr/local/bin/
+install -D -m0755 bin/twinbox-agent /usr/lib/twinbox/twinbox-agent
+for u in alice:2001 bob:2002; do
+  id "${u%%:*}" >/dev/null 2>&1 || useradd -m -u "${u##*:}" "${u%%:*}"
+done
+rm -rf "$SHOTS" && install -d -m0777 "$SHOTS"
+
+start_twinboxd() {
+  twinboxd --bootstrap-admin root:0 --data-dir "$DATA" --web-listen "$WEB" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >>"$LOG" 2>&1 &
+  TWINBOXD=$!
+  for _ in $(seq 1 50); do [ -S "$SOCK" ] && curl -s -o /dev/null "http://$WEB/" && break; sleep 0.2; done
+}
+stop_twinboxd() { kill "$TWINBOXD" 2>/dev/null || true; wait "$TWINBOXD" 2>/dev/null || true; }
+
+echo "==> starting twinboxd (web UI on http://$WEB)"
+pkill -x twinboxd 2>/dev/null || true
+sleep 1
+rm -rf "$DATA" "$LOG"
+incus delete -f "tpl-$TPL" >/dev/null 2>&1 || true
+start_twinboxd
+twinbox user add alice --unix-uid 2001 --git-name Alice --git-email alice@example.com >/dev/null
+twinbox user add bob --unix-uid 2002 >/dev/null
+
+echo "==> template $TPL (base image + twinbox-agent with the echo harness)"
+t0=$(date +%s)
+twinbox template create "$TPL" --image debian/12 >/dev/null
+twinbox snapshot create "$TPL" --notes "e2e: bare debian" >/dev/null
+echo "    ready in $(( $(date +%s) - t0 ))s"
+
+echo "==> web guards"
+http_is "alice is identified by her socket's uid" 200 alice "http://$WEB/api/v1/whoami"
+http_is "nobody (unmapped uid) is rejected" 401 nobody "http://$WEB/api/v1/whoami"
+http_is "foreign Host header is refused (DNS rebinding)" 421 alice -H 'Host: evil.example:7780' "http://$WEB/api/v1/whoami"
+http_is "POST without the CSRF header is refused" 403 alice -X POST "http://$WEB/api/v1/sandboxes" -d '{}'
+http_is "cross-origin POST is refused" 403 alice -X POST -H 'X-Twinbox-Request: 1' -H 'Origin: http://evil.example' "http://$WEB/api/v1/sandboxes" -d '{}'
+http_is "release build ignores the dev identity header" 401 nobody -H 'X-Twinbox-Dev-User: root' "http://$WEB/api/v1/whoami"
+
+echo "==> browser as alice: sandbox, echo session, approval, terminal"
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs create "http://$WEB" "$SHOTS"; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
+
+SID=$(sed -n 's#.*/sessions/##p' "$SHOTS/session-url" 2>/dev/null || true)
+echo "==> isolation (session $SID)"
+http_is "alice reads her session" 200 alice "http://$WEB/api/v1/sessions/$SID"
+http_is "bob cannot read alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID"
+http_is "bob cannot stream alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/events"
+http_is "bob cannot prompt alice's session" 404 bob -X POST -H 'X-Twinbox-Request: 1' "http://$WEB/api/v1/sessions/$SID/prompt" -d '{"text":"hi"}'
+http_is "admin cannot read alice's conversation either" 404 root "http://$WEB/api/v1/sessions/$SID"
+REF=$(runuser -u alice -- twinbox --json sandbox show demo | sed -n 's/.*"driver_ref": *"\([^"]*\)".*/\1/p')
+check "agent token is root-only inside the sandbox" test "$(incus exec "$REF" -- stat -c '%U %a' /etc/twinbox/agent-token)" = "root 600"
+check "agent token is not in instance config" bash -c "! incus config show $REF | grep -qi token"
+check "agent refuses calls without the token" bash -c "curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/twinbox/agents/$REF.sock http://agent/v1/sessions | grep -q 401"
+harness_owner() {
+  # Processes whose command line starts with the echo harness (not this probe).
+  incus exec "$REF" -- sh -c 'for d in /proc/[0-9]*; do case "$(tr "\0" " " <"$d/cmdline" 2>/dev/null)" in "/usr/local/bin/twinbox-agent acp-echo"*) stat -c %U "$d";; esac; done'
+}
+check "harness runs as dev, not root" test "$(harness_owner | sort -u)" = "dev"
+
+echo "==> restart twinboxd: history is durable and pumps resume"
+stop_twinboxd
+start_twinboxd
+if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs resume "http://$WEB" "$SHOTS"; then ok "session resumes after twinboxd restart"; else bad "session resumes after twinboxd restart"; fi
+
+echo "==> stopping the sandbox ends its sessions"
+runuser -u alice -- twinbox sandbox stop demo >/dev/null
+check "session is ended" bash -c "runuser -u alice -- curl -s http://$WEB/api/v1/sessions/$SID | grep -q '\"status\": \"ended\"'"
+
+if [ -z "${KEEP:-}" ]; then
+  runuser -u alice -- twinbox sandbox rm demo >/dev/null 2>&1 || true
+  twinbox template rm "$TPL" >/dev/null 2>&1 || true
+fi
+stop_twinboxd
+echo
+echo "screenshots: $SHOTS"
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]

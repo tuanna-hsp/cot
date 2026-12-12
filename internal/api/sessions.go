@@ -1,0 +1,132 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/sugetek/twinbox/internal/proto"
+	"github.com/sugetek/twinbox/internal/service"
+	"github.com/sugetek/twinbox/internal/store"
+)
+
+func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
+	svc := s.Svc
+	m.HandleFunc("GET "+v+"/sandboxes/{name}/sessions", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListSessions(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("POST "+v+"/sandboxes/{name}/sessions", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.CreateSessionReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.CreateSession(r.Context(), u, r.PathValue("name"), req)
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetSession(r.Context(), u, r.PathValue("id"))
+	}))
+	m.HandleFunc("DELETE "+v+"/sessions/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteSession(r.Context(), u, r.PathValue("id"))
+	}))
+	m.HandleFunc("POST "+v+"/sessions/{id}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		ctx, id := r.Context(), r.PathValue("id")
+		switch r.PathValue("action") {
+		case "prompt":
+			var req proto.PromptReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return nil, svc.Prompt(ctx, u, id, req.Text)
+		case "cancel":
+			return nil, svc.CancelTurn(ctx, u, id)
+		case "permission":
+			var req proto.PermissionReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return nil, svc.ResolvePermission(ctx, u, id, req)
+		case "mode":
+			var req proto.ModeReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return nil, svc.SetMode(ctx, u, id, req.ModeID)
+		case "stop":
+			return nil, svc.StopSession(ctx, u, id)
+		}
+		return nil, store.ErrNotFound
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/events", s.wrap(s.sessionEvents))
+}
+
+// sessionEvents streams a session as Server-Sent Events: stored events after
+// ?after=N (or Last-Event-ID) with their id, then live ones. Ephemeral events
+// (deltas, status changes) carry no id.
+func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if id := r.Header.Get("Last-Event-ID"); id != "" {
+		after, _ = strconv.ParseInt(id, 10, 64)
+	}
+	backlog, ch, cancel, err := s.Svc.SessionStream(r.Context(), u, r.PathValue("id"), after)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		return nil, fmt.Errorf("streaming unsupported")
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	last := after
+	send := func(ev *store.SessionEvent) error {
+		b, _ := json.Marshal(ev)
+		var err error
+		if ev.ID != 0 {
+			_, err = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.ID, b)
+		} else {
+			_, err = fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		return err
+	}
+	for _, ev := range backlog {
+		if send(ev) != nil {
+			return hijacked, nil
+		}
+		last = ev.ID
+	}
+	// Tell the client the backlog is complete.
+	_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+	fl.Flush()
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return hijacked, nil
+		case <-tick.C:
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return hijacked, nil
+			}
+		case ev, ok := <-ch:
+			if !ok {
+				return hijacked, nil // dropped as slow: the client reconnects
+			}
+			if ev.ID != 0 {
+				if ev.ID <= last {
+					continue
+				}
+				last = ev.ID
+			}
+			if send(ev) != nil {
+				return hijacked, nil
+			}
+		}
+		fl.Flush()
+	}
+}

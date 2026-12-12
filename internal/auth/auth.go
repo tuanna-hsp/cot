@@ -64,10 +64,21 @@ var ErrUnauthenticated = errors.New("unauthenticated")
 // DevUserHeader selects a user in dev builds only.
 const DevUserHeader = "X-Twinbox-Dev-User"
 
+// DevUserQuery is the query-parameter form of DevUserHeader (dev builds).
+const DevUserQuery = "dev_user"
+
+// DevBuild reports whether this binary honors dev identities.
+func DevBuild() bool { return devBuild }
+
 // Resolve maps a request to an active user.
 func Resolve(r *http.Request, s *store.Store) (*store.User, error) {
 	ctx := r.Context()
-	if name := r.Header.Get(DevUserHeader); name != "" {
+	name := r.Header.Get(DevUserHeader)
+	if name == "" && devBuild {
+		// Browsers cannot set headers on WebSocket requests.
+		name = r.URL.Query().Get(DevUserQuery)
+	}
+	if name != "" {
 		if !devBuild {
 			return nil, fmt.Errorf("%w: %s is only accepted by dev builds", ErrUnauthenticated, DevUserHeader)
 		}

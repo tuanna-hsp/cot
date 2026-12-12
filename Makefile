@@ -5,7 +5,17 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 GO ?= go
 PREFIX ?= /usr/local
 
-.PHONY: build build-dev test test-dev vet install e2e clean
+.PHONY: build build-dev web web-dev test test-dev vet install e2e e2e-ui clean
+
+# The web UI is embedded into twinboxd; run `make web` before `make build` to
+# include it (without it twinboxd serves a placeholder page).
+web:
+	cd apps/web && npm ci --no-audit --no-fund && npm run build
+	touch internal/web/dist/.gitkeep
+
+# Live-reloading UI against a running twinboxd (http://localhost:5173).
+web-dev:
+	cd apps/web && npm run dev
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/ ./cmd/...
@@ -32,6 +42,10 @@ install: build
 # Milestone 1 validation on a prepared host (needs root and Incus).
 e2e: build
 	scripts/e2e/m1.sh
+
+# Milestone 2: agent sessions and the web UI (needs root, Incus, Chromium).
+e2e-ui: web build-dev
+	scripts/e2e/m2.sh
 
 clean:
 	rm -rf bin

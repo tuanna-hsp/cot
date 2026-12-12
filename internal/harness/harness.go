@@ -24,6 +24,8 @@ const (
 	// CopyInWriteback copies the vault directory in on start and back on stop.
 	// Used automatically for DirMountRW when the host can't do idmapped mounts.
 	CopyInWriteback Strategy = "copy_in_writeback"
+	// None: the harness needs no credentials (the built-in echo agent).
+	None Strategy = "none"
 )
 
 // AuthMountRoot is the neutral in-sandbox mount point for credentials. It must
@@ -47,7 +49,18 @@ type Harness struct {
 	LoginHint string `json:"login_hint,omitempty"`
 	// StatusCmd verifies the credential inside a sandbox (Milestone 2).
 	StatusCmd []string `json:"status_cmd,omitempty"`
+	// ACPCommand starts the harness's Agent Client Protocol adapter inside a
+	// sandbox. Harnesses without one are credentials only (e.g. gh).
+	ACPCommand []string `json:"acp_command,omitempty"`
+	// InstallHint tells a template maintainer how to install the adapter.
+	InstallHint string `json:"install_hint,omitempty"`
 }
+
+// Agent reports whether the harness can run sessions.
+func (h Harness) Agent() bool { return len(h.ACPCommand) > 0 }
+
+// Credentialed reports whether the harness stores user credentials.
+func (h Harness) Credentialed() bool { return h.Strategy != None }
 
 // MountPath is where a DirMountRW/CopyInWriteback harness's vault appears.
 func (h Harness) MountPath() string { return AuthMountRoot + "/" + h.ID }
@@ -59,15 +72,19 @@ func (h Harness) UsesDir() bool { return h.Strategy == DirMountRW || h.Strategy 
 var builtin = []Harness{
 	{
 		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
-		TokenEnv:  "CLAUDE_CODE_OAUTH_TOKEN",
-		LoginHint: "run `claude setup-token` on any machine and paste the token into `twinbox auth set-token claude`",
-		StatusCmd: []string{"claude", "auth", "status"},
+		TokenEnv:    "CLAUDE_CODE_OAUTH_TOKEN",
+		LoginHint:   "run `claude setup-token` on any machine and paste the token into `twinbox auth set-token claude`",
+		StatusCmd:   []string{"claude", "auth", "status"},
+		ACPCommand:  []string{"claude-agent-acp"},
+		InstallHint: "npm install -g @zed-industries/claude-agent-acp",
 	},
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
 		ConfigDirEnv: "CODEX_HOME",
 		LoginHint:    "run `codex login --device-auth` inside one of your Sandboxes; the login is kept in your vault",
 		StatusCmd:    []string{"codex", "login", "status"},
+		ACPCommand:   []string{"codex-acp"},
+		InstallHint:  "npm install -g @zed-industries/codex-acp",
 	},
 	{
 		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,
@@ -79,6 +96,11 @@ var builtin = []Harness{
 		TokenEnv:  "GH_TOKEN",
 		LoginHint: "create a fine-grained token and paste it into `twinbox auth set-token gh`",
 		StatusCmd: []string{"gh", "auth", "status"},
+	},
+	{
+		ID: "echo", DisplayName: "Echo (test agent, no AI)", Strategy: None,
+		ACPCommand: []string{"/usr/local/bin/twinbox-agent", "acp-echo"},
+		LoginHint:  "built in: needs no credentials",
 	},
 }
 

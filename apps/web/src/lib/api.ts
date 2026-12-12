@@ -1,0 +1,207 @@
+// Thin client for twinboxd's /api/v1. Identity comes from the connection
+// (the browser's local uid); dev builds can impersonate users for testing.
+
+export type User = {
+  id: string;
+  unix_uid?: number;
+  tailscale_login?: string;
+  display_name?: string;
+  git_name?: string;
+  git_email?: string;
+  role: "admin" | "member";
+  status: string;
+  max_running_sandboxes: number;
+  created_at: string;
+};
+
+export type Template = {
+  id: string;
+  name: string;
+  image: string;
+  instance_type: string;
+  status: string;
+  maintainers: string[];
+  lock_holder?: string;
+  lock_acquired_at?: string;
+  created_at: string;
+};
+
+export type Snapshot = {
+  id: string;
+  template: string;
+  label: string;
+  notes?: string;
+  created_by_user_id: string;
+  created_at: string;
+};
+
+export type Sandbox = {
+  id: string;
+  name: string;
+  snapshot: string;
+  status: string;
+  error?: string;
+  limits_json: string;
+  created_at: string;
+};
+
+export type Harness = {
+  id: string;
+  display_name: string;
+  strategy: string;
+  login_hint?: string;
+  acp_command?: string[];
+  install_hint?: string;
+};
+
+export type AuthStatus = Harness & {
+  connection?: { status: string; account_label?: string; updated_at: string };
+};
+
+export type Mode = { id: string; name: string; description?: string };
+
+export type Session = {
+  id: string;
+  sandbox: string;
+  harness: string;
+  title: string;
+  cwd: string;
+  status: "starting" | "idle" | "running" | "waiting_permission" | "ended";
+  provider_session_id?: string;
+  modes?: { currentModeId: string; availableModes: Mode[] };
+  mode_id?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SessionEvent = {
+  id: number; // 0 for live-only events
+  ts: string;
+  kind: string;
+  payload?: any;
+};
+
+export type AuditEvent = {
+  id: number;
+  ts: string;
+  actor_user_id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  details_json?: string;
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public findings?: any) {
+    super(message);
+  }
+}
+
+const DEV_KEY = "twinbox.devUser";
+export const devUser = {
+  get: () => localStorage.getItem(DEV_KEY) ?? "",
+  set: (u: string) => (u ? localStorage.setItem(DEV_KEY, u) : localStorage.removeItem(DEV_KEY)),
+};
+
+function headers(extra?: Record<string, string>): Record<string, string> {
+  const h: Record<string, string> = { "X-Twinbox-Request": "1", ...extra };
+  const d = devUser.get();
+  if (d) h["X-Twinbox-Dev-User"] = d;
+  return h;
+}
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch("/api/v1" + path, {
+    method,
+    headers: headers(body !== undefined ? { "Content-Type": "application/json" } : undefined),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.code ?? "error", data?.error ?? res.statusText, data?.findings);
+  }
+  return data as T;
+}
+
+export const get = <T,>(p: string) => api<T>("GET", p);
+export const post = <T,>(p: string, b?: unknown) => api<T>("POST", p, b ?? {});
+export const put = <T,>(p: string, b?: unknown) => api<T>("PUT", p, b ?? {});
+export const del = <T,>(p: string) => api<T>("DELETE", p);
+
+// Reads a session's Server-Sent Events with fetch (so dev identities work),
+// reconnecting from the last stored id. Returns a stop function.
+export function streamSession(
+  id: string,
+  onEvent: (e: SessionEvent) => void,
+  onState: (s: "connecting" | "live" | "error") => void,
+): () => void {
+  let stopped = false;
+  let last = 0;
+  let ctrl: AbortController | null = null;
+  const run = async () => {
+    let delay = 500;
+    while (!stopped) {
+      ctrl = new AbortController();
+      onState("connecting");
+      try {
+        const res = await fetch(`/api/v1/sessions/${id}/events?after=${last}`, {
+          headers: headers({ Accept: "text/event-stream" }),
+          signal: ctrl.signal,
+        });
+        if (res.status === 404) {
+          onState("error");
+          return;
+        }
+        if (!res.ok || !res.body) throw new Error(String(res.status));
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += value;
+          let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            let ev = "message";
+            const data: string[] = [];
+            for (const line of block.split("\n")) {
+              if (line.startsWith("event:")) ev = line.slice(6).trim();
+              else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+            }
+            if (ev === "ready") {
+              onState("live");
+              delay = 500;
+              continue;
+            }
+            if (!data.length) continue;
+            const e = JSON.parse(data.join("\n")) as SessionEvent;
+            if (e.id) last = Math.max(last, e.id);
+            onEvent(e);
+          }
+        }
+      } catch (err) {
+        if (stopped) return;
+      }
+      if (stopped) return;
+      onState("connecting");
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 2, 5000);
+    }
+  };
+  run();
+  return () => {
+    stopped = true;
+    ctrl?.abort();
+  };
+}
+
+export function terminalURL(kind: "sandboxes" | "templates", name: string, cols: number, rows: number, root = false) {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const q = new URLSearchParams({ w: String(cols), h: String(rows) });
+  if (root) q.set("root", "true");
+  const d = devUser.get();
+  if (d) q.set("dev_user", d);
+  return `${proto}//${location.host}/api/v1/${kind}/${encodeURIComponent(name)}/terminal?${q}`;
+}
