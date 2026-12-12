@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/acp"
+	"github.com/sugetek/cot/internal/acp"
 )
 
 type session struct {

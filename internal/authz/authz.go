@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // Action is something a user attempts.

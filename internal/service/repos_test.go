@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/proto"
-	"github.com/sugetek/twinbox/internal/runner"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/proto"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // gitEnvironment runs the service's scripts for real in a temporary home

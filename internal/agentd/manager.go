@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sugetek/twinbox/internal/proto"
+	"github.com/sugetek/cot/internal/proto"
 )
 
 // ErrNotFound is returned for unknown sessions.

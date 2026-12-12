@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/auth"
-	"github.com/sugetek/twinbox/internal/authz"
-	"github.com/sugetek/twinbox/internal/runner"
-	"github.com/sugetek/twinbox/internal/service"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/auth"
+	"github.com/sugetek/cot/internal/authz"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/service"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // UpgradeProto is the Upgrade token for raw PTY streams.

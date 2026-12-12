@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // TestMatrix enumerates every (role, status, relationship, action) cell.

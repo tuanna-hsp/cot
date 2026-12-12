@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/acp/echo"
-	"github.com/sugetek/twinbox/internal/proto"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/acp/echo"
+	"github.com/sugetek/cot/internal/proto"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // The test binary doubles as the echo harness for the fake runner's agent.

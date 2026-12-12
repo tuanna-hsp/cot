@@ -23,8 +23,8 @@ import (
 	incus "github.com/lxc/incus/v6/client"
 	"github.com/lxc/incus/v6/shared/api"
 
-	"github.com/sugetek/twinbox/poc/internal/credscan"
-	"github.com/sugetek/twinbox/poc/internal/vault"
+	"github.com/sugetek/cot/poc/internal/credscan"
+	"github.com/sugetek/cot/poc/internal/vault"
 )
 
 const (

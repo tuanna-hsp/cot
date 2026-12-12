@@ -1,4 +1,4 @@
-module github.com/sugetek/twinbox
+module github.com/sugetek/cot
 
 go 1.25.6
 

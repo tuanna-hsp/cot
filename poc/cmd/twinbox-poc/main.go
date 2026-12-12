@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sugetek/twinbox/poc/internal/incusrunner"
-	"github.com/sugetek/twinbox/poc/internal/vault"
+	"github.com/sugetek/cot/poc/internal/incusrunner"
+	"github.com/sugetek/cot/poc/internal/vault"
 )
 
 type check struct {

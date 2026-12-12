@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // Log writes audit events.

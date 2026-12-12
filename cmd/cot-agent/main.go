@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/acp/echo"
-	"github.com/sugetek/twinbox/internal/agentd"
-	"github.com/sugetek/twinbox/internal/proto"
+	"github.com/sugetek/cot/internal/acp/echo"
+	"github.com/sugetek/cot/internal/agentd"
+	"github.com/sugetek/cot/internal/proto"
 )
 
 var started = time.Now()

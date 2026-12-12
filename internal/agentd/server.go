@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/proto"
+	"github.com/sugetek/cot/internal/proto"
 )
 
 // Server is the agent's HTTP API (see package proto).

@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sugetek/twinbox/internal/client"
+	"github.com/sugetek/cot/internal/client"
 )
 
 func TestDevHeaderIgnoredInReleaseBuilds(t *testing.T) {

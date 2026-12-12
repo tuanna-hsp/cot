@@ -19,10 +19,10 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/sugetek/twinbox/internal/client"
-	"github.com/sugetek/twinbox/internal/runner"
-	"github.com/sugetek/twinbox/internal/service"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/client"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/service"
+	"github.com/sugetek/cot/internal/store"
 )
 
 const usage = `cot: drive isolated, replicated dev environments

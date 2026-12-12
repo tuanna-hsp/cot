@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/authz"
-	"github.com/sugetek/twinbox/internal/harness"
-	"github.com/sugetek/twinbox/internal/ident"
-	"github.com/sugetek/twinbox/internal/proto"
-	"github.com/sugetek/twinbox/internal/runner"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/authz"
+	"github.com/sugetek/cot/internal/harness"
+	"github.com/sugetek/cot/internal/ident"
+	"github.com/sugetek/cot/internal/proto"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // Session-first use cases. Users start sessions; each gets a private sandbox

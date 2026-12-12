@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/authz"
-	"github.com/sugetek/twinbox/internal/github"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/authz"
+	"github.com/sugetek/cot/internal/github"
+	"github.com/sugetek/cot/internal/store"
 )
 
 // KindChanges is an ephemeral hub event: a session's change totals are new.

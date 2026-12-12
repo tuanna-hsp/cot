@@ -1,4 +1,4 @@
-module github.com/sugetek/twinbox/poc
+module github.com/sugetek/cot/poc
 
 go 1.25.6
 

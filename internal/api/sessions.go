@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sugetek/twinbox/internal/proto"
-	"github.com/sugetek/twinbox/internal/service"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/proto"
+	"github.com/sugetek/cot/internal/service"
+	"github.com/sugetek/cot/internal/store"
 )
 
 func (s *Server) sessionRoutes(m *http.ServeMux, v string) {

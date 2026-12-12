@@ -36,11 +36,11 @@ import (
 	incus "github.com/lxc/incus/v6/client"
 	"github.com/lxc/incus/v6/shared/api"
 
-	"github.com/sugetek/twinbox/internal/credscan"
-	"github.com/sugetek/twinbox/internal/harness"
-	"github.com/sugetek/twinbox/internal/proto"
-	"github.com/sugetek/twinbox/internal/runner"
-	"github.com/sugetek/twinbox/internal/vault"
+	"github.com/sugetek/cot/internal/credscan"
+	"github.com/sugetek/cot/internal/harness"
+	"github.com/sugetek/cot/internal/proto"
+	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/vault"
 )
 
 const (

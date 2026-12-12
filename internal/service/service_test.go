@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sugetek/twinbox/internal/audit"
-	"github.com/sugetek/twinbox/internal/authz"
-	"github.com/sugetek/twinbox/internal/harness"
-	"github.com/sugetek/twinbox/internal/runner/fake"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/audit"
+	"github.com/sugetek/cot/internal/authz"
+	"github.com/sugetek/cot/internal/harness"
+	"github.com/sugetek/cot/internal/runner/fake"
+	"github.com/sugetek/cot/internal/store"
 )
 
 type env struct {

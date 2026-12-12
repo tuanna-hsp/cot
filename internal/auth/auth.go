@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/store"
 )
 
 type ctxKey int

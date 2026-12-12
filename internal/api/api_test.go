@@ -11,14 +11,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sugetek/twinbox/internal/api"
-	"github.com/sugetek/twinbox/internal/audit"
-	"github.com/sugetek/twinbox/internal/auth"
-	"github.com/sugetek/twinbox/internal/client"
-	"github.com/sugetek/twinbox/internal/harness"
-	"github.com/sugetek/twinbox/internal/runner/fake"
-	"github.com/sugetek/twinbox/internal/service"
-	"github.com/sugetek/twinbox/internal/store"
+	"github.com/sugetek/cot/internal/api"
+	"github.com/sugetek/cot/internal/audit"
+	"github.com/sugetek/cot/internal/auth"
+	"github.com/sugetek/cot/internal/client"
+	"github.com/sugetek/cot/internal/harness"
+	"github.com/sugetek/cot/internal/runner/fake"
+	"github.com/sugetek/cot/internal/service"
+	"github.com/sugetek/cot/internal/store"
 )
 
 func serve(t *testing.T, bootstrapUID int) *client.Client {
