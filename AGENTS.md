@@ -6,7 +6,7 @@ The app was called Twinbox until December 2026. `poc/` still uses that name and 
 
 ## Direction
 
-- **Local, single box first.** Tailscale access, desktop app, phone use, more CLI commands and more offboarding are deferred. Do not build them unless asked.
+- **Single box first.** People use it on the box, or from another computer through Tailscale. Phone use, more CLI commands and more offboarding are deferred. Do not build them unless asked.
 - **Sessions, not sandboxes.** Users start, message and delete sessions. Cot manages the sandboxes, and the UI never mentions them.
 - **Backward compatibility is not a priority yet.** Prefer simple code to upgrade paths. Databases still upgrade through migrations.
 
@@ -14,11 +14,13 @@ Read before larger changes: [requirements](docs/requirements.md) ("Current focus
 
 ## How it fits together
 
-`browser or cot CLI → cotd (API, authorization, SQLite) → runner (Incus) → cot-agent in the sandbox → the agent, over ACP`
+`browser, desktop app or cot CLI → cotd (API, authorization, SQLite) → runner (Incus) → cot-agent in the sandbox → the agent, over ACP`
 
 - `internal/service` holds the use cases. Handlers in `internal/api` stay thin.
 - `cotd` talks to Incus only through the `runner.Runner` interface. Tests use `internal/runner/fake`.
 - The agent keeps events until `cotd` has stored them. Session history is an append-only event log.
+- `internal/tailnet` joins the tailnet and says who each caller is. `internal/auth` turns that, or a Unix uid, into a user.
+- `apps/desktop` (Tauri) shows the UI of a server. Treat that page as a web site: it may call `notify` and nothing else.
 - `internal/proto` is the contract between `cotd` and `cot-agent`. Change both sides together.
 
 ## Commands
@@ -40,6 +42,7 @@ make test && make test-dev
 cd apps/web && npm run typecheck
 make web                                  # builds the UI that is embedded in cotd
 make web-dev                              # live reload against a running cotd
+make desktop                              # the Mac app; run `cargo test` in apps/desktop/src-tauri
 ```
 
 End-to-end tests need root, Incus and Chromium, and they stop a running `cotd`. They create host users `alice` and `bob`, so run them in the VM, not on someone's machine. Copy the checkout to a writable directory there first, and run `dev-vm.sh sync` afterwards to restore the normal daemon:
@@ -63,8 +66,8 @@ sudo make e2e-ui    # sessions through a real browser
 - Sessions, sandboxes and credentials belong to one user. Admins get no exception; others receive 404, not 403.
 - Never log credentials, put them in instance configuration or a command line, or bake them into a template or snapshot.
 - Sandboxes must not reach the host, each other or the tailnet. Do not loosen the ACL, the nftables guard or port isolation to make something work.
-- The web listener stays on loopback. Keep its Host, Origin and `X-Cot-Request` checks and the content security policy; load no scripts, styles or fonts from other hosts.
-- Cot never commits to the base branch and never force-pushes.
+- The web UI listens on loopback and, through `tsnet`, in the tailnet. Never on the host's other interfaces. Keep its Host, Origin and `X-Cot-Request` checks and the content security policy; load no scripts, styles or fonts from other hosts.
+- Cot tells the agent never to commit to the base branch and never to force-push. Keep that in the commit request.
 
 ## Conventions
 

@@ -1,0 +1,99 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { del, get, put, type Secret, type Template } from "../lib/api";
+import { useMe } from "../lib/hooks";
+import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
+
+type Where = { scope: Secret["scope"]; template?: string };
+
+const query = (s: Where & { name: string }) => new URLSearchParams({ scope: s.scope, template: s.template ?? "", name: s.name }).toString();
+
+function SecretModal({ at, replace, onClose }: { at: Where; replace?: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState(replace ?? "");
+  const [value, setValue] = useState("");
+  const save = useMutation({
+    mutationFn: () => put("/secrets", { ...at, name: name.trim(), value }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["secrets"] }); toast(`${name.trim()} saved`); onClose(); },
+  });
+  return (
+    <Modal title={replace ? `Replace ${replace}` : "Add a secret"} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(); }}>
+        {!replace && <Field label="Name"><input className={cx(inputCls, "font-mono text-code")} autoComplete="off" spellCheck={false} placeholder="DATABASE_URL" value={name} onChange={(e) => setName(e.target.value)} /></Field>}
+        <Field label="Value" hint="Cot never shows it again. Agents and terminals in these sessions can read it.">
+          <textarea data-autofocus={replace ? "" : undefined} className={cx(inputCls, "block min-h-20 font-mono text-code")} autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} />
+        </Field>
+        <ErrorText error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={save.isPending} disabled={!name.trim() || !value}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Group({ title, hint, at, secrets, editable }: { title: string; hint: string; at: Where; secrets: Secret[]; editable: boolean }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<{ replace?: string } | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  return (
+    <Card className="p-4">
+      <div className="flex items-center gap-2">
+        <h2 className="text-title">{title}</h2>
+        {editable && <Button size="sm" className="ml-auto" aria-label={`Add a secret: ${title}`} onClick={() => setEditing({})}>Add</Button>}
+      </div>
+      <p className="mt-1 text-ink-soft">{hint}</p>
+      {secrets.length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {secrets.map((s) => (
+            <li key={s.name} className="flex flex-wrap items-center gap-x-3">
+              <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">{s.name}</span>
+              <span className="text-caption text-ink-soft">{s.scope === "personal" ? timeAgo(s.updated_at) : `${s.updated_by} · ${timeAgo(s.updated_at)}`}</span>
+              {editable && (
+                <span className="ml-auto flex gap-1">
+                  <Button size="sm" variant="ghost" aria-label={`Replace ${s.name}`} onClick={() => setEditing({ replace: s.name })}>Replace</Button>
+                  <Button size="sm" variant="ghost" aria-label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>Delete</Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing && <SecretModal at={at} replace={editing.replace} onClose={() => setEditing(null)} />}
+      {removing && (
+        <ConfirmModal title={`Delete ${removing}?`} action="Delete" onClose={() => setRemoving(null)}
+          run={() => del(`/secrets?${query({ ...at, name: removing })}`).then(() => qc.invalidateQueries({ queryKey: ["secrets"] }))}>
+          Sessions no longer get it when they next start. Cot cannot bring the value back.
+        </ConfirmModal>
+      )}
+    </Card>
+  );
+}
+
+export function SecretsPage() {
+  const me = useMe();
+  const q = useQuery({ queryKey: ["secrets"], queryFn: () => get<Secret[]>("/secrets") });
+  const tpls = useQuery({ queryKey: ["templates"], queryFn: () => get<Template[]>("/templates") });
+  const admin = me.data?.role === "admin";
+  const of = (scope: Secret["scope"], template = "") => q.data!.filter((s) => s.scope === scope && (s.template ?? "") === template);
+  return (
+    <Page title="Secrets" subtitle="Environment variables for sessions, such as API keys and database passwords. A change reaches a running session when its agent next starts.">
+      <div className="space-y-2.5">
+        {q.isLoading && <Spinner />}
+        <ErrorText error={q.error ?? tpls.error} />
+        {q.data && (
+          <>
+            <Group title="Yours" hint="Only in your sessions. They win over shared ones with the same name." at={{ scope: "personal" }} secrets={of("personal")} editable />
+            {(admin || of("team").length > 0) && <Group title="Everyone" hint="In every session of every user." at={{ scope: "team" }} secrets={of("team")} editable={admin} />}
+            {tpls.data?.filter((t) => admin || of("template", t.name).length > 0).map((t) => (
+              <Group key={t.id} title={`Template ${t.name}`} hint="In every session that starts from this template." at={{ scope: "template", template: t.name }} secrets={of("template", t.name)} editable={admin} />
+            ))}
+            {!admin && <p className="px-1 text-caption text-ink-soft">Admins manage the shared secrets.</p>}
+          </>
+        )}
+      </div>
+    </Page>
+  );
+}

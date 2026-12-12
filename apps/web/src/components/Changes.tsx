@@ -181,7 +181,7 @@ export function ChangesPanel({ s }: { s: Session }) {
   const [comments, setComments] = useDraft<Comment[]>(`review.${s.id}`, []);
   const review: Review = {
     comments,
-    add: (c) => setComments((l) => [...l, { ...c, id: crypto.randomUUID() }]),
+    add: (c) => setComments((l) => [...l, { ...c, id: `${Date.now()}-${l.length}` }]),
     remove: (id) => setComments((l) => l.filter((c) => c.id !== id)),
   };
   const send = useMutation({

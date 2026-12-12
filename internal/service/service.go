@@ -24,6 +24,7 @@ import (
 	"github.com/sugetek/cot/internal/harness"
 	"github.com/sugetek/cot/internal/ident"
 	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/seal"
 	"github.com/sugetek/cot/internal/store"
 )
 
@@ -53,6 +54,7 @@ type Service struct {
 	Defaults  Defaults
 	Log       *slog.Logger
 	GitHub    github.Client
+	Secrets   seal.Box
 
 	liveOnce sync.Once
 	live     *live
@@ -198,6 +200,11 @@ func (s *Service) AddUser(ctx context.Context, actor *store.User, req AddUserReq
 	if req.Role != store.RoleAdmin && req.Role != store.RoleMember {
 		return nil, invalid("role must be admin or member")
 	}
+	login, err := tailscaleLogin(req.TailscaleLogin)
+	if err != nil {
+		return nil, err
+	}
+	req.TailscaleLogin = login
 	if req.UnixUID == nil && req.TailscaleLogin == "" {
 		return nil, invalid("give a unix uid and/or a tailscale login so the user can authenticate")
 	}
@@ -244,6 +251,46 @@ func (s *Service) SetRole(ctx context.Context, actor *store.User, id, role strin
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "user.set_role", "user", id, map[string]any{"from": old, "to": role})
+	return u, nil
+}
+
+// tailscaleLogin checks a login and writes it the way it is looked up.
+func tailscaleLogin(login string) (string, error) {
+	login = strings.ToLower(strings.TrimSpace(login))
+	if login != "" && (!strings.Contains(login, "@") || strings.ContainsAny(login, " \t\n,")) {
+		return "", invalid("%q is not a Tailscale login; it looks like an email address, such as alice@example.com or alice@github", login)
+	}
+	return login, nil
+}
+
+// SetTailscaleLogin sets who a user is in the tailnet, or removes it with ""
+// (admin only).
+func (s *Service) SetTailscaleLogin(ctx context.Context, actor *store.User, id, login string) (*store.User, error) {
+	if err := authz.Can(actor, authz.UserManage, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	login, err := tailscaleLogin(login)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Store.GetUser(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Status != store.UserActive {
+		return nil, invalid("user %s is not active", id)
+	}
+	if login == "" && u.UnixUID == nil {
+		return nil, invalid("%s has no Unix uid, so they could not sign in any more; offboard them instead", id)
+	}
+	old := u.TailscaleLogin
+	u.TailscaleLogin = login
+	if err := s.Store.UpdateUser(ctx, u); errors.Is(err, store.ErrConflict) {
+		return nil, invalid("%s already belongs to another user", login)
+	} else if err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, actor.ID, "user.set_tailscale_login", "user", id, map[string]any{"from": old, "to": login})
 	return u, nil
 }
 
@@ -327,6 +374,9 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 		res.Errors = append(res.Errors, fmt.Sprintf("wipe vault: %v", err))
 	}
 	_ = s.Store.DeleteAuthConnections(ctx, id)
+	if err := s.Store.DeletePersonalSecrets(ctx, id); err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("delete secrets: %v", err))
+	}
 	tpls, _ := s.Store.ListTemplates(ctx)
 	for _, t := range tpls {
 		_ = s.Store.RemoveMaintainer(ctx, t.ID, id)
@@ -743,7 +793,7 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 		lim.DiskSize = req.Limits.DiskSize
 	}
 	limJSON, _ := json.Marshal(lim)
-	x := &store.Sandbox{ID: ident.Random(8), SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
+	x := &store.Sandbox{ID: ident.Random(8), TemplateID: t.ID, SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
 		DriverRef: "sbx-" + ident.Random(6), Status: store.SandboxProvisioning, LimitsJSON: string(limJSON), Managed: req.managed}
 	if err := s.Store.CreateSandbox(ctx, x, actor.MaxRunningSandboxes); err != nil {
 		return nil, err
@@ -871,10 +921,10 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 	return runner.AttachReq{Command: cmd, UID: uid, Env: env, Cwd: cwd, Width: req.Width, Height: req.Height, Resize: req.Resize}
 }
 
-// sandboxEnv builds the owner's in-memory environment: env_token credentials,
-// config-dir pointers and Git identity.
-func (s *Service) sandboxEnv(ctx context.Context, owner *store.User) map[string]string {
-	env := map[string]string{}
+// sandboxEnv builds the owner's in-memory environment for a sandbox: secrets,
+// then (they win) env_token credentials, config-dir pointers and Git identity.
+func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sandbox) map[string]string {
+	env, _ := s.secretEnv(ctx, owner.ID, x.TemplateID)
 	for _, h := range s.Harnesses.List() {
 		switch {
 		case h.Strategy == harness.EnvToken && h.TokenEnv != "":
@@ -916,7 +966,7 @@ func (s *Service) SandboxShell(ctx context.Context, actor *store.User, name stri
 	if err != nil {
 		return nil, err
 	}
-	ar := attachReq(req, s.sandboxEnv(ctx, actor))
+	ar := attachReq(req, s.sandboxEnv(ctx, actor, x))
 	return func(ctx context.Context, stream io.ReadWriter) (int, error) {
 		defer s.trackAttach(x.ID)()
 		return s.Runner.Attach(ctx, x.DriverRef, ar, stream)
@@ -938,7 +988,7 @@ func (s *Service) SandboxExec(ctx context.Context, actor *store.User, name strin
 	if len(req.Command) == 0 {
 		return runner.ExecResult{}, invalid("command is required")
 	}
-	ar := attachReq(ShellReq{Root: req.Root, Command: req.Command}, s.sandboxEnv(ctx, actor))
+	ar := attachReq(ShellReq{Root: req.Root, Command: req.Command}, s.sandboxEnv(ctx, actor, x))
 	return s.Runner.Exec(ctx, x.DriverRef, runner.ExecReq{Command: ar.Command, UID: ar.UID, Env: ar.Env, Cwd: ar.Cwd})
 }
 

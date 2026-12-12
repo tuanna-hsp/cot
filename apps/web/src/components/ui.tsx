@@ -174,10 +174,15 @@ export function CopyButton({ text, label = "Copy", className }: { text: () => st
   const toast = useToast();
   return (
     <button type="button" aria-label={label} className={cx("inline-flex h-6 items-center rounded-pill px-2 text-caption transition duration-150", className)}
-      onClick={() => navigator.clipboard.writeText(text()).then(
-        () => { setDone(true); setTimeout(() => setDone(false), 1500); },
-        () => toast("The browser did not allow copying.", "error"),
-      )}>
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text()); // missing on plain http
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        } catch {
+          toast(window.isSecureContext ? "The browser did not allow copying." : "Copying needs https or localhost.", "error");
+        }
+      }}>
       {done ? "Copied" : "Copy"}
     </button>
   );
@@ -185,7 +190,7 @@ export function CopyButton({ text, label = "Copy", className }: { text: () => st
 
 // Something the user should know before going on.
 export function Caution({ children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className="rounded-tile bg-warning-tint px-3 py-2 text-warning-text" {...rest}>{children}</div>;
+  return <div className="rounded-tile bg-warning-tint px-3 py-2 whitespace-pre-line text-warning-text [overflow-wrap:anywhere]" {...rest}>{children}</div>;
 }
 
 // A native dialog: it keeps the keyboard inside and the page behind it inert.

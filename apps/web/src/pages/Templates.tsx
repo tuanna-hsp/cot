@@ -85,6 +85,33 @@ function SnapshotModal({ t, onClose }: { t: Template; onClose: () => void }) {
   );
 }
 
+function StartupModal({ t, onClose }: { t: Template; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [script, setScript] = useState(t.startup_script);
+  const [minutes, setMinutes] = useState(String(t.startup_timeout / 60));
+  const save = useMutation({
+    mutationFn: () => put(`/templates/${t.name}/startup`, { script, timeout: Math.round(Number(minutes) * 60) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["templates"] }); toast("Startup script saved"); onClose(); },
+  });
+  return (
+    <Modal title={`Startup script of ${t.name}`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <p className="text-ink-soft">Runs in the session's repository before the agent starts, in new sessions and again after a pause. Leave it empty for none.</p>
+        <Field label="Script" hint={<>Bash. Use it to start what the project needs. <span className="font-mono">$COT_FIRST_START</span> is 1 in a new session. Everyone can read it: keep passwords on the Secrets page.</>}>
+          <textarea className={cx(inputCls, "block min-h-40 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"docker compose up -d\nnpm install"} value={script} onChange={(e) => setScript(e.target.value)} />
+        </Field>
+        <Field label="Time limit in minutes"><input type="number" min="0.5" max="30" step="0.5" required className={inputCls} value={minutes} onChange={(e) => setMinutes(e.target.value)} /></Field>
+        <ErrorText error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={save.isPending}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => void; onSnapshot: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -92,6 +119,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const snaps = useQuery({ queryKey: ["snapshots", t.name], queryFn: () => get<Snapshot[]>(`/snapshots?template=${t.name}`) });
   const [addM, setAddM] = useState("");
   const [breaking, setBreaking] = useState(false);
+  const [startup, setStartup] = useState(false);
   const isMaint = !!me.data && (t.maintainers.includes(me.data.id) || me.data.role === "admin");
   const act = useMutation({
     mutationFn: (a: string) => (a === "delete" ? del(`/templates/${t.name}`) : post(`/templates/${t.name}/${a}`)),
@@ -106,6 +134,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const lockedByMe = t.lock_holder && t.lock_holder === me.data?.id;
   return (
     <Card className="p-4">
+      {startup && <StartupModal t={t} onClose={() => setStartup(false)} />}
       {breaking && (
         <ConfirmModal title={`Break ${t.lock_holder}'s edit lock?`} action="Break lock" onClose={() => setBreaking(false)}
           run={() => post(`/templates/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["templates"] }))}>
@@ -123,6 +152,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
           <div className="ml-auto flex flex-wrap gap-1.5">
             <Button size="sm" onClick={onShell} disabled={!!t.lock_holder && !lockedByMe}>Open shell</Button>
             <Button size="sm" onClick={onSnapshot} disabled={!!t.lock_holder && !lockedByMe}>Snapshot</Button>
+            <Button size="sm" onClick={() => setStartup(true)}>Startup script</Button>
             {t.status === "running" ? (
               <Button size="sm" variant="ghost" busy={act.isPending && act.variables === "stop"} onClick={() => act.mutate("stop")}>Stop</Button>
             ) : (

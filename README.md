@@ -45,9 +45,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 Still to come in Milestone 1:
 
-- `tsnet` remote access
 - Auth Helper login flow (`cot auth login`)
-- Lima dev VM
 
 **Milestone 2 — first slice implemented: agent sessions and the web UI.**
 
@@ -69,14 +67,19 @@ In a session you can:
 - **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.
 
-The current focus is local use on one box. Next: checking saved credentials, secrets and startup hooks. Tailscale access, the desktop app, phone use, more CLI commands and offboarding extras are deferred.
+Templates and secrets set up what every session needs:
+
+- **Startup script.** Maintainers give a template a Bash script (Templates page). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
+- **Secrets** are environment variables for sessions (Secrets page): your own, or shared by an admin with everyone or with one template. Yours win over a template's, and a template's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
+
+Cot runs on one box. People reach it there, with `ssh -L`, or [through Tailscale](docs/deploy.md), in a browser or the [desktop app](#desktop-app). Phone use, more CLI commands and offboarding extras are deferred.
 
 ## Getting started (Linux host)
 
 ```bash
 sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs pool, nftables
-make build && sudo make install
-sudo cotd --bootstrap-admin "$USER:$(id -u)" &   # or: systemctl enable --now cotd
+make web build && sudo make install          # you become the first admin; options are in /etc/cot/cotd.env
+sudo systemctl enable --now cotd
 cot whoami
 cot template create myapp --image debian/12
 cot template shell myapp                 # install toolchains, Docker, repos... (no logins!)
@@ -84,6 +87,8 @@ cot snapshot create myapp                # credential scan → snapshot → rele
 cot auth set-token claude < token.txt    # your own credentials, kept in your vault
 open http://localhost:7780                   # start a session
 ```
+
+To use it from another computer, follow [Run Cot on a Linux box and use it from your Mac](docs/deploy.md).
 
 ### macOS (Lima VM)
 
@@ -97,9 +102,13 @@ open http://localhost:7780
 
 After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`, `logs`, `stop`, `delete`. Inside the VM use `sudo cot ...`; you are the same admin user as in the browser. The UI is signed in as the uid that owns the connection, and Lima's port forward arrives as root, so the first admin is mapped to uid 0. Anything else running as root in that VM would act as that admin too, so treat the VM as a single-user dev box.
 
+### Desktop app
+
+`make desktop` builds a small Mac app (Tauri, in `apps/desktop`) that opens the UI of a Cot server in its own window. It needs Rust, Node 22 and Xcode's command line tools. The app adds system notifications, a count on its Dock icon and a list of servers. The UI comes from the server, so an upgrade of `cotd` needs no new app. A server's pages can show notifications and nothing else on your computer, and links to other sites open in your browser. The app is not signed by Apple, so build it on the Mac that uses it.
+
 ### Web UI
 
-`cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
+`cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, use [Tailscale](docs/deploy.md), or tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, and snapshot it. New sessions use the latest snapshot:
 
@@ -110,11 +119,11 @@ cot snapshot create myapp
 
 Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
 
-To add a teammate, an admin runs `cot user add bob --unix-uid 1001`. Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
+To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
 
 `sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
 
-`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also goes from picked repositories to a pull request (against a fake GitHub), and checks the idle pause, the resume and the unsaved-work warning. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `cotd` restart. Screenshots go to `/tmp/cot-shots`.
+`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also goes from picked repositories to a pull request (against a fake GitHub), and checks the idle pause, the resume, the unsaved-work warning, secrets and the startup script. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `cotd` restart. Screenshots go to `/tmp/cot-shots`.
 
 ## Repository layout
 
@@ -123,7 +132,10 @@ To add a teammate, an admin runs `cot user add bob --unix-uid 1001`. Bob then us
 | `cmd/cotd`, `cmd/cot`, `cmd/cot-agent` | Daemon, CLI, in-sandbox agent |
 | `internal/github` | The GitHub API calls: repositories, branches, pull requests |
 | `internal/acp`, `internal/agentd`, `internal/proto` | ACP JSON-RPC, the agent's session runtime and outbox, the cotd↔agent contract |
-| `internal/web`, `apps/web` | Guarded loopback web listener with the embedded UI, and the React UI source |
+| `internal/web`, `apps/web` | Guarded web handler with the embedded UI, and the React UI source |
+| `internal/tailnet` | Cot as a device in a tailnet, and who its callers are |
+| `internal/seal` | Encryption of saved secrets |
+| `apps/desktop` | The desktop app (Tauri) |
 | `internal/runner`, `internal/driver/incus` | Runner interface and the Incus driver |
 | `internal/service`, `internal/api`, `internal/client` | Use cases (authz + audit), HTTP API over the Unix socket, client |
 | `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |

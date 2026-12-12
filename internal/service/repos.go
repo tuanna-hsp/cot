@@ -138,7 +138,7 @@ func (e *gitError) Error() string { return e.Msg }
 func (s *Service) git(ctx context.Context, owner *store.User, x *store.Sandbox, timeout time.Duration, script string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env := s.sandboxEnv(ctx, owner)
+	env := s.sandboxEnv(ctx, owner, x)
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	res, err := s.Runner.Exec(ctx, x.DriverRef, runner.ExecReq{
 		Command: append([]string{"sh", "-c", script, "sh"}, args...), UID: 1000, Cwd: home, Env: env})

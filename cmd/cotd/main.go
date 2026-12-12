@@ -1,6 +1,6 @@
 // Command cotd is the Cot control plane with an embedded local Incus
-// runner. In Milestone 1 it serves the API on a local Unix socket; callers are
-// identified by their kernel-verified uid. tsnet (remote access) comes next.
+// runner. It serves the API on a Unix socket and the web UI on loopback, where
+// the kernel identifies callers, and in a tailnet, where Tailscale does.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,8 +28,10 @@ import (
 	"github.com/sugetek/cot/internal/github"
 	"github.com/sugetek/cot/internal/harness"
 	"github.com/sugetek/cot/internal/runner"
+	"github.com/sugetek/cot/internal/seal"
 	"github.com/sugetek/cot/internal/service"
 	"github.com/sugetek/cot/internal/store"
+	"github.com/sugetek/cot/internal/tailnet"
 	"github.com/sugetek/cot/internal/web"
 )
 
@@ -52,14 +55,16 @@ func main() {
 		headroom    = flag.Float64("min-free", 0.15, "refuse clones when the pool's free fraction is below this")
 		denyExtra   = flag.String("deny-cidrs", "", "extra comma-separated CIDRs sandboxes may not reach")
 		idle        = flag.Duration("idle-timeout", 30*time.Minute, "pause a session's sandbox after this long without activity (0: never)")
+		secretsKey  = flag.String("secrets-key", "/etc/cot/secrets.key", "file with the key that encrypts saved secrets (created on first start); back it up apart from the data directory")
 		webListen   = flag.String("web-listen", "127.0.0.1:7780", "loopback address for the web UI (empty: disabled); reach it remotely with ssh -L")
 		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
+		tailscale   = flag.String("tailscale-hostname", "", "join your tailnet as a device with this name, such as cot, and serve the web UI there (empty: disabled)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
-		socket: *socket, dataDir: *dataDir, bootstrap: *bootstrap,
-		webListen: *webListen, webHosts: splitList(*webHosts),
+		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
+		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale,
 		driver: incus.Config{
 			Pool: *pool, TemplateNetwork: *tplNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), AgentBinary: *agentBin, TrustBundle: *trust,
@@ -85,10 +90,26 @@ func splitList(s string) []string {
 
 type config struct {
 	socket, dataDir, bootstrap string
+	secretsKey                 string
 	webListen                  string
+	tailscale                  string
 	webHosts                   []string
 	driver                     incus.Config
 	defaults                   service.Defaults
+}
+
+// openSecrets loads the key for secrets. It does not replace a lost key while
+// there are secrets that need it.
+func openSecrets(ctx context.Context, st *store.Store, path string) (seal.Box, error) {
+	n, err := st.CountSecrets(ctx)
+	if err != nil {
+		return seal.Box{}, err
+	}
+	box, err := seal.Open(path, n == 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return box, fmt.Errorf("the key %s is missing, but %d saved secrets need it; restore it from your backup and restart cotd", path, n)
+	}
+	return box, err
 }
 
 func run(log *slog.Logger, cfg config) error {
@@ -125,6 +146,10 @@ func run(log *slog.Logger, cfg config) error {
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log,
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
+	}
+	if svc.Secrets, err = openSecrets(ctx, st, cfg.secretsKey); err != nil {
+		// Sessions still work, without the saved secrets.
+		log.Error("secrets are not available", "err", err)
 	}
 	if err := svc.RegisterRunner(ctx); err != nil {
 		return fmt.Errorf("register runner: %w", err)
@@ -223,6 +248,21 @@ func run(log *slog.Logger, cfg config) error {
 			}
 		}()
 		log.Info("web UI listening", "url", "http://"+wl.Addr().String())
+	}
+	if cfg.tailscale != "" {
+		// On its own: without a network, or before an admin adds the device,
+		// Cot still works on this machine.
+		go func() {
+			err := tailnet.Serve(ctx, tailnet.Config{
+				Hostname: cfg.tailscale, Dir: filepath.Join(cfg.dataDir, "tailscale"), Log: log,
+				Handler: func(hosts []string) http.Handler {
+					return web.Handler(web.Config{API: apiHandler, Hosts: append(hosts, cfg.webHosts...)})
+				},
+			})
+			if err != nil && ctx.Err() == nil {
+				log.Error("Cot is not reachable in the tailnet", "err", err)
+			}
+		}()
 	}
 	go func() {
 		<-ctx.Done()

@@ -27,11 +27,9 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 ### Current focus (decided 2026-12-12)
 
-First make everything work well for local use on a **single box**. Deferred until then, without being dropped from the design:
+Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app and Tailscale access are built. Still deferred, without being dropped from the design:
 
-- Tailscale access (FR-5.4 and the `tsnet` part of FR-4.4) and Journeys D and E, which depend on it
-- Desktop app (FR-5.2)
-- Phone use and the installable PWA (part of FR-5.1)
+- Phone use (Journey D) and the installable PWA (part of FR-5.1)
 - Further CLI work (FR-5.3); the existing admin and setup commands stay
 - Further offboarding work (FR-4.7): grace period and retained transcripts
 
@@ -109,7 +107,7 @@ First make everything work well for local use on a **single box**. Deferred unti
 ### 5.1 Template & Snapshot Management (v1)
 - **FR-1.1:** Create, list, start, stop, shell into, and delete Templates backed by Incus. Default mode: unprivileged system container with **nested Docker & `docker compose` enabled out of the box** (`security.nesting=true` on a `btrfs` CoW pool) so every cloned sandbox runs its own isolated Docker daemon, compose stacks, networks, and ports. Optional mode: Incus KVM VM (`--vm`) on KVM-capable Linux hosts for full kernel isolation.
 - **FR-1.2:** Create named/versioned immutable Snapshots of a Template via CoW storage (`btrfs` primary, `zfs` supported), capturing toolchains, local services, and pre-pulled Docker images so clones start warm. Snapshots are always taken with the Template **stopped or paused** so databases and Docker state are consistent.
-- **FR-1.3:** Support an optional per-Template **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, `docker compose up -d`). The hook runs as the sandbox's dev user after credentials and secrets are delivered, has a configurable timeout (default 5 min), streams output as `system.notice` events, and a failure marks the Sandbox `running` with a visible hook error rather than destroying it.
+- **FR-1.3:** Support an optional per-Template **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, `docker compose up -d`). The hook runs as the sandbox's dev user after credentials and secrets are delivered, has a configurable timeout (default 5 min), keeps its output in a log file in the Sandbox, and a failure shows the end of the output in the thread rather than destroying the Sandbox. It runs again when a paused Sandbox starts, because services do not survive a pause; `COT_FIRST_START` tells the two apart.
 - **FR-1.4 — Credential-Free Snapshots:** Credentials are never delivered into Templates, and every snapshot is preceded by a **credential scan** of well-known credential paths (agent CLI auth files, `gh` hosts, SSH private keys, Docker auth, `.git-credentials`, shell history). A failing scan blocks the snapshot and lists the offending paths; admins may override per-path with an audited justification.
 - **FR-1.5 — Template Governance:** Each Template has a list of **maintainers**. Only maintainers and admins may shell into, modify, snapshot, or delete it. Editing requires an exclusive **edit lock** (with holder, acquired-at, and admin break-lock); only the lock holder may snapshot.
 - **FR-1.6 — Clone Generalization:** Before first boot of every Sandbox, regenerate `/etc/machine-id`, SSH host keys, Docker engine ID, and `cot-agent` identity/token so clones never share identity.
@@ -165,7 +163,7 @@ First make everything work well for local use on a **single box**. Deferred unti
 
 ### 5.5 Remote Clients, Local Mac Testing & Networking (v1 → v2)
 - **FR-5.1 (v1):** Responsive **Web App (PWA)** served by `cotd`, installable on mobile (iOS/Android Safari/Chrome) and desktop browsers, optimized for both widescreen review and one-thumb mobile approvals.
-- **FR-5.2 (v1):** **Desktop App (Tauri v2)** wrapping the Web UI with native window chrome, OS notifications, deep links, and fast multi-host switching.
+- **FR-5.2 (v1):** **Desktop App (Tauri v2)** wrapping the Web UI with native window chrome, OS notifications and fast multi-host switching. Deep links, and opening the session from a notification, are still open.
 - **FR-5.3 (v1):** **CLI (`cot`)** for power users & scripting (`cot template`, `cot snapshot`, `cot new`, `cot shell`, `cot auth`, `cot logs`, `--json` output).
 - **FR-5.4 (v1):** Remote access via embedded **Tailscale `tsnet`** with WhoIs identity verification—zero open public ports, `cotd` not reachable from Sandboxes.
 - **FR-5.5 (v1):** **First-class macOS local dev & test harness:** A one-command **Lima** Linux VM bootstrap (`scripts/dev-vm/`) running the exact same Linux `cotd` + Incus + btrfs + nested Docker stack locally on Apple Silicon Macs, so the entire system (including multi-user isolation via `--dev-user`) can be developed and tested end-to-end on macOS. (OrbStack is unverified for nested Incus and is not a supported path until proven.)

@@ -32,6 +32,6 @@ provision:
       apt-get install -y -qq make git curl ca-certificates >/dev/null
       if ! [ -x /usr/local/go/bin/go ]; then
         arch=$(dpkg --print-architecture)
-        curl -fsSL "https://go.dev/dl/go1.25.6.linux-${arch}.tar.gz" | tar -C /usr/local -xz
+        curl -fsSL "https://go.dev/dl/go1.27.4.linux-${arch}.tar.gz" | tar -C /usr/local -xz
       fi
       "__REPO__/scripts/host-setup/host-setup.sh" 30GiB

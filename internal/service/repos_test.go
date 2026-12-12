@@ -406,7 +406,7 @@ func TestGitCredentials(t *testing.T) {
 		c := exec.Command("git", "credential", "fill")
 		c.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
 		c.Env = append(g.environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true")
-		for k, v := range g.svc.sandboxEnv(context.Background(), g.alice) {
+		for k, v := range g.svc.sandboxEnv(context.Background(), g.alice, &store.Sandbox{}) {
 			c.Env = append(c.Env, k+"="+v)
 		}
 		out, _ := c.Output()

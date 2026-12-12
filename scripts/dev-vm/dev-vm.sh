@@ -48,7 +48,7 @@ sync() {
   [ -n "$user" ] || user=admin
   vm sudo env PATH="/usr/local/go/bin:$PATH" bash -euc "
     cd '$REPO'
-    make BIN=$BUILD install
+    make BIN=$BUILD build install
     install -d /etc/systemd/system/cotd.service.d
     printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/cotd --bootstrap-admin %s:%s --web-listen 127.0.0.1:7780\n' '$user' '$uid' \
       >/etc/systemd/system/cotd.service.d/dev.conf

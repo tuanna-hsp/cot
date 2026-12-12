@@ -11,7 +11,7 @@
 //   - Strictly the owner: sandboxes (read, shell, start/stop, delete) and
 //     their own credentials. No admin break-glass: an admin entering someone
 //     else's sandbox would gain that user's live credentials.
-//   - Admins only: users, the audit log, breaking another user's edit lock,
+//   - Admins only: shared secrets, users, the audit log, breaking another user's edit lock,
 //     credential-scan overrides.
 package authz
 
@@ -41,6 +41,8 @@ const (
 	SandboxControl Action = "sandbox.control" // read, shell, start/stop, delete
 
 	CredentialsManage Action = "credentials.manage" // own auth vault & connections
+
+	SecretsShared Action = "secrets.shared" // set and delete secrets that others get
 
 	UserManage Action = "user.manage"
 	AuditRead  Action = "audit.read"
@@ -86,7 +88,7 @@ func Can(u *store.User, a Action, r Resource) error {
 			return nil
 		}
 		return deny("only the owner may do this")
-	case TemplateBreak, ScanOverride, UserManage, AuditRead:
+	case TemplateBreak, ScanOverride, SecretsShared, UserManage, AuditRead:
 		if admin {
 			return nil
 		}

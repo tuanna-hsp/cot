@@ -222,6 +222,13 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 		if e.Cwd, dirs, err = s.setupRepos(ctx, owner, x, e); err != nil {
 			return err
 		}
+		if _, bad := s.secretEnv(ctx, owner.ID, x.TemplateID); len(bad) > 0 {
+			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
+				Text: "Some secrets could not be read and are not set: " + strings.Join(bad, ", ") + ". Save them again on the Secrets page, or ask an admin to."})
+		}
+		if err := s.runStartup(ctx, owner, x, e); err != nil {
+			return err
+		}
 	}
 	e.AgentRef = e.ID + "-" + ident.Random(2)
 	if err := s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{AgentRef: &e.AgentRef, Cwd: &e.Cwd}); err != nil {
@@ -609,21 +616,29 @@ func (s *Service) sharedSandbox(ctx context.Context, x *store.Sandbox) bool {
 // reloadAgents stops the owner's idle agents of a harness after its token
 // changed. The next message restarts them with the new token.
 func (s *Service) reloadAgents(ctx context.Context, owner *store.User, harnessID string) {
+	s.reloadAgentsIf(ctx, owner, func(e *store.Session, _ *store.Sandbox) bool { return e.HarnessID == harnessID })
+}
+
+// reloadAgentsIf does that for the sessions that match.
+func (s *Service) reloadAgentsIf(ctx context.Context, owner *store.User, match func(*store.Session, *store.Sandbox) bool) {
 	es, err := s.Store.ListSessionsOfOwner(ctx, owner.ID)
 	if err != nil {
 		return
 	}
 	for _, e := range es {
-		if e.HarnessID != harnessID || e.Status != store.SessionIdle || e.WorkspaceStatus != store.SandboxRunning {
+		if e.Status != store.SessionIdle || e.WorkspaceStatus != store.SandboxRunning {
 			continue
 		}
 		x, err := s.Store.GetSandboxByID(ctx, e.SandboxID)
+		if err == nil && !match(e, x) {
+			continue
+		}
 		if err == nil {
 			err = s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/stop", nil, nil)
 			s.stopPump(e.ID, 4*time.Second) // wait until it has ended
 		}
 		if err != nil {
-			s.Log.Warn("restart agent after a token change", "session", e.ID, "err", err)
+			s.Log.Warn("restart agent after a credential change", "session", e.ID, "err", err)
 		}
 	}
 }
