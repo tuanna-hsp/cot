@@ -108,6 +108,9 @@ export type AuthStatus = Harness & {
 
 export type Mode = { id: string; name: string; description?: string };
 
+export type QueuedMessage = { id: string; text: string; images?: string[] };
+export type ImageData = { mime_type: string; data: string }; // base64
+
 export type Session = {
   id: string;
   environment: string; // "<template>@<snapshot>"
@@ -121,8 +124,9 @@ export type Session = {
   mode_id?: string;
   config?: ConfigOption[];
   usage?: Usage;
-  changes?: { files: number; additions: number; deletions: number };
-  pending_prompt?: string; // the first message, until it is sent
+  changes?: { files: number; additions: number; deletions: number; repo_count?: number; branch?: string };
+  queue?: QueuedMessage[]; // not sent yet; missing in lists
+  unread?: boolean; // finished since the user last looked
   created_at: string;
   updated_at: string;
 };
@@ -248,6 +252,11 @@ export function streamSession(
     stopped = true;
     ctrl?.abort();
   };
+}
+
+export function imageURL(session: string, image: string) {
+  const d = devUser.get(); // an <img> cannot send headers
+  return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
 export function terminalURL(kind: "sessions" | "templates", name: string, cols: number, rows: number, root = false) {

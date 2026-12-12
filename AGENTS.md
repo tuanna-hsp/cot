@@ -1,0 +1,77 @@
+# Cot
+
+Cot runs coding agents on your own Linux machine. Each session gets its own isolated sandbox (an Incus container), and people use it through a web UI.
+
+The app was called Twinbox until December 2026. `poc/` still uses that name and is a frozen experiment: do not change it.
+
+## Direction
+
+- **Local, single box first.** Tailscale access, desktop app, phone use, more CLI commands and more offboarding are deferred. Do not build them unless asked.
+- **Sessions, not sandboxes.** Users start, message and delete sessions. Cot manages the sandboxes, and the UI never mentions them.
+- **Backward compatibility is not a priority yet.** Prefer simple code to upgrade paths. Databases still upgrade through migrations.
+
+Read before larger changes: [requirements](docs/requirements.md) ("Current focus"), [architecture](docs/architecture.md), and [DESIGN.md](DESIGN.md) for anything visual. The repository layout is in the [README](README.md#repository-layout).
+
+## How it fits together
+
+`browser or cot CLI → cotd (API, authorization, SQLite) → runner (Incus) → cot-agent in the sandbox → the agent, over ACP`
+
+- `internal/service` holds the use cases. Handlers in `internal/api` stay thin.
+- `cotd` talks to Incus only through the `runner.Runner` interface. Tests use `internal/runner/fake`.
+- The agent keeps events until `cotd` has stored them. Session history is an append-only event log.
+- `internal/proto` is the contract between `cotd` and `cot-agent`. Change both sides together.
+
+## Commands
+
+Go code needs Linux to run. On macOS, use the Lima VM:
+
+```bash
+scripts/dev-vm/dev-vm.sh up      # create or start the VM, build, run cotd on http://localhost:7780
+scripts/dev-vm/dev-vm.sh sync    # rebuild and restart after a change
+scripts/dev-vm/dev-vm.sh shell   # shell in the VM; use `sudo cot ...` there
+scripts/dev-vm/dev-vm.sh logs
+```
+
+The VM mounts the checkout read-only, so run `gofmt -w` and `npm` on the host side.
+
+```bash
+make vet                                  # includes the dev build tag
+make test && make test-dev
+cd apps/web && npm run typecheck
+make web                                  # builds the UI that is embedded in cotd
+make web-dev                              # live reload against a running cotd
+```
+
+End-to-end tests need root, Incus and Chromium, and they stop a running `cotd`. They create host users `alice` and `bob`, so run them in the VM, not on someone's machine. Copy the checkout to a writable directory there first, and run `dev-vm.sh sync` afterwards to restore the normal daemon:
+
+```bash
+sudo make e2e       # templates, isolation, credentials, offboarding
+sudo make e2e-ui    # sessions through a real browser
+```
+
+## Before you finish
+
+- Go: `gofmt`, `make vet`, `make test`. Add a test for changed behaviour.
+- UI: typecheck, then look at the page in a browser, including the empty, busy and error states, in every theme the UI supports.
+- Run the matching end-to-end suite after changes to sessions, sandboxes, the agent, isolation or the pages it clicks through. `scripts/e2e/ui.mjs` finds controls by their visible text, so update it when labels change.
+- Update the README and docs if commands or behaviour changed.
+- Say plainly what you did not test.
+
+## Rules that protect users
+
+- Every use case goes through `authz.Can`. Add new actions to the matrix test in `internal/authz`. Changes that matter for security also write an audit event.
+- Sessions, sandboxes and credentials belong to one user. Admins get no exception; others receive 404, not 403.
+- Never log credentials, put them in instance configuration or a command line, or bake them into a template or snapshot.
+- Sandboxes must not reach the host, each other or the tailnet. Do not loosen the ACL, the nftables guard or port isolation to make something work.
+- The web listener stays on loopback. Keep its Host, Origin and `X-Cot-Request` checks and the content security policy; load no scripts, styles or fonts from other hosts.
+- Cot never commits to the base branch and never force-pushes.
+
+## Conventions
+
+- Errors shown to users say what went wrong and how to fix it.
+- Comments explain why, not what. Keep them short.
+- Schema changes are a new file in `internal/store/migrations`. Never edit or rename one that has been merged: they are tracked by file name.
+- Shared UI parts live in `apps/web/src/components/ui.tsx`. Extend them before styling one page.
+- The values of DESIGN.md live in `apps/web/src/index.css`. Tailwind's own colors, text sizes, radii and shadows are turned off, so classes like `bg-slate-800` or `text-sm` do nothing. Change a value in both files.
+- The theme is set by `apps/web/public/theme.js` before the first paint. Use color roles only, so that both themes follow.
+- `npm run build` deletes `internal/web/dist/.gitkeep`. Use `make web`, which restores it, and do not commit the rest of that folder.

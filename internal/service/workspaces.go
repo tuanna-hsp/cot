@@ -84,7 +84,8 @@ type StartSessionReq struct {
 	// only one, else the home directory.
 	Cwd string `json:"cwd,omitempty"`
 	// Prompt, if set, is sent as soon as the agent is ready.
-	Prompt string `json:"prompt,omitempty"`
+	Prompt string        `json:"prompt,omitempty"`
+	Images []proto.Image `json:"images,omitempty"`
 }
 
 // StartSession creates a sandbox from a snapshot and starts an agent in it.
@@ -99,9 +100,8 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if err := s.checkConnected(ctx, actor, h); err != nil {
 		return nil, err
 	}
-	req.Prompt = strings.TrimSpace(req.Prompt)
-	if len(req.Prompt) > maxPrompt {
-		return nil, invalid("prompt too long")
+	if req.Prompt, err = checkMessage(req.Prompt, req.Images); err != nil {
+		return nil, err
 	}
 	if req.Title == "" {
 		req.Title = titleFrom(req.Prompt)
@@ -135,11 +135,17 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 		return nil, err
 	}
 	e := &store.Session{ID: "s" + ident.Random(8), SandboxID: x.ID, OwnerUserID: actor.ID, HarnessID: h.ID,
-		Title: req.Title, Cwd: req.Cwd, Status: store.SessionStarting, ModeID: req.ModeID, Picks: req.Config, PendingPrompt: req.Prompt}
+		Title: req.Title, Cwd: req.Cwd, Status: store.SessionStarting, ModeID: req.ModeID, Picks: req.Config}
 	e.Branch = branchName(req.Title, ident.Random(2))
 	err = s.Store.CreateSession(ctx, e)
 	for i := 0; err == nil && i < len(repos); i++ {
 		err = s.Store.PutSessionRepo(ctx, e.ID, repos[i])
+	}
+	if err == nil && (req.Prompt != "" || len(req.Images) > 0) {
+		var m store.QueuedMessage
+		if m, err = s.newMessage(ctx, e.ID, req.Prompt, req.Images); err == nil {
+			err = s.Store.Enqueue(ctx, e.ID, m)
+		}
 	}
 	if err != nil {
 		bg := context.WithoutCancel(ctx)
@@ -163,13 +169,16 @@ func (s *Service) begin(ctx context.Context, owner *store.User, x *store.Sandbox
 	}
 	if err := s.launch(ctx, owner, x, e); err != nil {
 		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "), Level: "error"})
+		s.markUnread(ctx, id)
 		return
 	}
-	if e.PendingPrompt == "" {
-		return
+	m, err := s.Store.TakeQueued(ctx, id, "")
+	if err != nil {
+		return // started without a message
 	}
-	if err := s.deliver(ctx, x, e, e.PendingPrompt); err != nil {
-		s.record(ctx, id, proto.KindSystemNotice, proto.TextPayload{Text: "Your first message was not sent: " + err.Error(), Level: "error"})
+	s.publishQueue(id)
+	if err := s.deliver(ctx, x, e, m); err != nil {
+		s.Log.Warn("send first message", "session", id, "err", err)
 	}
 }
 
@@ -191,6 +200,7 @@ func (s *Service) launch(ctx context.Context, owner *store.User, x *store.Sandbo
 	}()
 	err := s.launchAgent(lctx, owner, x, e)
 	if err == nil {
+		go s.refreshTotals(e.ID) // the branch, for the UI
 		return nil
 	}
 	s.setSessionStatus(ctx, e.ID, store.SessionEnded)

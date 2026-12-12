@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Navigate, Route, Routes } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
+import { notifications, useAlerts } from "./lib/alerts";
 import { devUser } from "./lib/api";
 import { useMe, useUIConfig } from "./lib/hooks";
-import { cx, Spinner } from "./components/ui";
+import { setThemeChoice, themeChoice, type ThemeChoice } from "./lib/theme";
+import { Button, Chevron, cx, inputCls, Panel, pillSelectCls, Popover, Spinner } from "./components/ui";
 import { NewSessionPage } from "./pages/NewSession";
-import { SessionList, SessionPage } from "./pages/Session";
+import { SessionList, SessionPage, useSessions } from "./pages/Session";
 import { TemplatesPage } from "./pages/Templates";
 import { CredentialsPage } from "./pages/Credentials";
 import { UsersPage } from "./pages/Users";
@@ -12,13 +15,9 @@ import { AuditPage } from "./pages/Audit";
 
 function Logo() {
   return (
-    <div className="flex items-center gap-2 px-3 py-4">
-      <svg viewBox="0 0 32 32" className="size-7" aria-hidden>
-        <rect width="32" height="32" rx="7" fill="#111827" />
-        <rect x="6" y="9" width="9" height="14" rx="2" fill="#34d399" />
-        <rect x="17" y="9" width="9" height="14" rx="2" fill="#38bdf8" />
-      </svg>
-      <span className="text-[15px] font-semibold tracking-tight">Cot</span>
+    <div className="flex items-center gap-2">
+      <img src="/favicon.svg" alt="" className="size-6" />
+      <span className="text-title">Cot</span>
     </div>
   );
 }
@@ -29,8 +28,7 @@ function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
       to={to}
       className={({ isActive }) =>
         cx(
-          "flex items-center gap-2 rounded-md px-3 py-1.5 text-sm",
-          isActive ? "bg-slate-800 text-slate-50" : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200",
+          "rounded-code px-2.5 py-1.5 transition-colors duration-150 hover:bg-fill", isActive && "bg-fill",
         )
       }
     >
@@ -44,12 +42,12 @@ function DevSwitcher() {
   const cfg = useUIConfig();
   if (!cfg.data?.dev) return null;
   return (
-    <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2">
-      <label className="block text-[10px] font-semibold uppercase tracking-wide text-amber-300">Dev build: act as</label>
+    <label className="mt-3 block text-caption text-ink-soft">
+      Dev build: act as
       <input
         defaultValue={devUser.get()}
         placeholder="(your unix user)"
-        className="mt-1 w-full rounded border border-amber-500/30 bg-slate-950 px-2 py-1 text-xs"
+        className={cx(inputCls, "mt-1")}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             devUser.set((e.target as HTMLInputElement).value.trim());
@@ -58,65 +56,127 @@ function DevSwitcher() {
           }
         }}
       />
+    </label>
+  );
+}
+
+function ThemeSelect() {
+  const [choice, setChoice] = useState(themeChoice);
+  return (
+    <select
+      aria-label="Theme"
+      className={pillSelectCls}
+      value={choice}
+      onChange={(e) => {
+        setThemeChoice(e.target.value as ThemeChoice);
+        setChoice(e.target.value as ThemeChoice);
+      }}
+    >
+      <option value="system">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  );
+}
+
+function NotifySwitch() {
+  const [on, setOn] = useState(notifications.on);
+  const [blocked, setBlocked] = useState(notifications.blocked);
+  return (
+    <div>
+      <label className="flex items-center justify-between gap-3">
+        Notifications
+        <input type="checkbox" checked={on} disabled={blocked} onChange={async (e) => { setOn(await notifications.set(e.target.checked)); setBlocked(notifications.blocked); }} />
+      </label>
+      <p className="text-caption text-ink-soft">{blocked ? "Your browser blocks them. Allow notifications for this page in its settings." : "When a session finishes or needs your approval."}</p>
     </div>
   );
 }
 
+// Signed in: follow all sessions, whatever page is open.
+function Alerts() {
+  const open = useMatch("/sessions/:id/*")?.params.id;
+  useAlerts(useSessions().data, open);
+  return null;
+}
+
 export function App() {
   const me = useMe();
+  // Narrow windows show the rail or the page, not both.
+  const [rail, setRail] = useState(false);
+  const { key } = useLocation();
+  useEffect(() => setRail(false), [key]);
+
   if (me.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center text-slate-400">
+      <div className="flex h-full items-center justify-center text-ink-soft">
         <Spinner />
       </div>
     );
   }
   if (me.error) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-6">
+      <div className="flex h-full items-center justify-center p-1.5">
+        <Panel className="max-w-lg p-7">
           <Logo />
-          <h1 className="mt-2 text-base font-semibold">You are not signed in to this Cot</h1>
-          <p className="mt-2 text-sm text-slate-400">{me.error.message}</p>
-          <p className="mt-3 text-sm text-slate-400">
-            Cot recognizes you by your account on this machine. Open the UI from a browser running as your user, or
-            tunnel it: <code className="rounded bg-slate-800 px-1">ssh -L 7780:127.0.0.1:7780 you@host</code>.
+          <h1 className="mt-6 text-display">You are not signed in to this Cot</h1>
+          <p className="mt-4">{me.error.message}</p>
+          <p className="mt-3 text-ink-soft">
+            Cot recognizes you by your account on this machine. Open the UI from a browser running as your user, or tunnel it:
           </p>
+          <pre className="mt-3 overflow-x-auto rounded-tile bg-machine px-3 py-2.5 text-code text-machine-ink shadow-machine">ssh -L 7780:127.0.0.1:7780 you@host</pre>
           <DevSwitcher />
-        </div>
+        </Panel>
       </div>
     );
   }
   const u = me.data!;
   return (
-    <div className="flex h-full">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-950/60 px-2">
+    <div className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row">
+      <Alerts />
+      <Panel className="flex items-center justify-between px-3 py-2 md:hidden">
         <Logo />
-        <Link to="/" className="mb-2 rounded-md bg-sky-600 px-3 py-1.5 text-center text-sm font-medium text-white hover:bg-sky-500">
-          New session
-        </Link>
-        <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Sessions</div>
+        <Button size="sm" aria-expanded={rail} onClick={() => setRail(!rail)}>{rail ? "Close" : "Sessions"}</Button>
+      </Panel>
+      <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:flex md:w-64 md:flex-none", rail ? "flex" : "hidden")}>
+        <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">
+          <Logo />
+          <Link to="/" className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
+            New session
+          </Link>
+        </div>
         <SessionList />
-        <nav className="mt-2 flex flex-col gap-0.5 border-t border-slate-800 pt-2">
-          <NavItem to="/templates">Templates</NavItem>
-          <NavItem to="/credentials">Credentials</NavItem>
-          {u.role === "admin" && (
+        <Popover panelClass="bottom-full left-0 mb-1.5 w-full p-1.5"
+          buttonClass="mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 text-left transition-colors duration-150 hover:bg-fill"
+          button={
             <>
-              <div className="mt-4 px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Admin</div>
-              <NavItem to="/users">Users</NavItem>
-              <NavItem to="/audit">Audit log</NavItem>
+              <span className="min-w-0 flex-1 truncate text-label" data-testid="me">{u.display_name || u.id}</span>
+              <Chevron open={false} className="-rotate-90 text-ink-soft" />
+            </>
+          }>
+          {(close) => (
+            <>
+              <nav className="flex flex-col" onClick={close}>
+                <NavItem to="/templates">Templates</NavItem>
+                <NavItem to="/credentials">Credentials</NavItem>
+                {u.role === "admin" && (
+                  <>
+                    <NavItem to="/users">Users</NavItem>
+                    <NavItem to="/audit">Audit log</NavItem>
+                  </>
+                )}
+              </nav>
+              <div className="mt-1.5 space-y-2.5 border-t border-line px-2.5 pt-2.5 pb-1.5">
+                <div className="flex items-center justify-between gap-3">Theme <ThemeSelect /></div>
+                <NotifySwitch />
+                <p className="text-caption text-ink-soft">Signed in as {u.id} ({u.role})</p>
+                <DevSwitcher />
+              </div>
             </>
           )}
-        </nav>
-        <div className="mt-2 border-t border-slate-800 px-2 py-3">
-          <div className="text-sm font-medium text-slate-200">{u.display_name || u.id}</div>
-          <div className="text-xs text-slate-500">
-            {u.id} · {u.role}
-          </div>
-          <DevSwitcher />
-        </div>
+        </Popover>
       </aside>
-      <main className="min-w-0 flex-1 overflow-hidden">
+      <main className={cx("min-h-0 min-w-0 flex-1 md:block", rail && "hidden")}>
         <Routes>
           <Route path="/" element={<NewSessionPage />} />
           <Route path="/sessions/:id" element={<SessionPage />} />

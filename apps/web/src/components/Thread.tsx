@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { diffLines } from "diff";
-import { get, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
-import { Badge, Button, cx, Spinner, useToast } from "./ui";
+import { get, imageURL, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
+import { Badge, Button, Caution, Chevron, CopyButton, cx, ErrorText, Spinner, useToast } from "./ui";
+import { Totals } from "./Changes";
 import { Composer } from "./Composer";
 import { ContextMeter, OptionSelects } from "./Options";
 
@@ -24,15 +25,14 @@ type PermOption = { option_id: string; name: string; kind: string };
 type PlanEntry = { content: string; status: string; priority?: string };
 
 type Item =
-  | { t: "user"; key: string; text: string }
+  | { t: "user"; key: string; text: string; images?: string[] }
   | { t: "agent"; key: string; text: string }
   | { t: "thought"; key: string; text: string }
   | { t: "plan"; key: string; entries: PlanEntry[] }
   | { t: "tool"; key: string; tool: Tool }
   | { t: "permission"; key: string; requestId: string; tool: Tool; options: PermOption[]; resolved?: { option_id?: string; outcome: string } }
   | { t: "notice"; key: string; text: string; level?: string }
-  | { t: "turn"; key: string; stop?: string; error?: string }
-  | { t: "started"; key: string; agent?: string; resumed?: boolean };
+  | { t: "turn"; key: string; stop?: string; error?: string };
 
 type State = {
   items: Item[];
@@ -81,7 +81,7 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
       next.live = { ...s.live, thought: s.live.thought + (p.text ?? "") };
       return next;
     case "user.message":
-      push({ t: "user", key, text: p.text });
+      push({ t: "user", key, text: p.text, images: p.images });
       next.planKey = undefined;
       return next;
     case "agent.message":
@@ -139,9 +139,6 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
         push({ t: "turn", key, stop: p.stop_reason, error: p.error });
       }
       return next;
-    case "session.started":
-      push({ t: "started", key, agent: [p.agent_name, p.agent_version].filter(Boolean).join(" "), resumed: p.resumed });
-      return next;
     case "session.ended":
       next.live = { agent: "", thought: "" };
       if (p.error || p.stderr) push({ t: "notice", key, text: [p.error, p.stderr].filter(Boolean).join("\n"), level: "error" });
@@ -153,134 +150,158 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
 // ---------------------------------------------------------------------------
 // Rendering
 
-const toolIcon: Record<string, string> = {
-  read: "📖",
-  edit: "✏️",
-  delete: "🗑",
-  move: "↔",
-  search: "🔎",
-  execute: "▶",
-  think: "💭",
-  fetch: "🌐",
-};
-
 function StatusDot({ status }: { status?: string }) {
   const c =
-    status === "completed"
-      ? "bg-emerald-400"
-      : status === "failed"
-        ? "bg-rose-400"
-        : status === "in_progress"
-          ? "bg-sky-400 animate-pulse"
-          : "bg-slate-500";
-  return <span className={cx("inline-block size-2 shrink-0 rounded-full", c)} title={status} />;
+    status === "completed" ? "bg-live" : status === "failed" ? "bg-danger-text" : status === "in_progress" ? "bg-live animate-live" : "bg-ink-soft";
+  return <span className={cx("size-1.5 shrink-0 rounded-full", c)} />;
 }
 
+const statusWord: Record<string, string> = { pending: "Waiting", in_progress: "Running", failed: "Failed" };
+
+const diffParts = (c: ToolContent) => diffLines(c.old_text ?? "", c.new_text ?? "");
+
 function Diff({ c }: { c: ToolContent }) {
-  const parts = useMemo(() => diffLines(c.old_text ?? "", c.new_text ?? ""), [c.old_text, c.new_text]);
+  const parts = useMemo(() => diffParts(c), [c.old_text, c.new_text]); // eslint-disable-line
   return (
-    <div className="overflow-hidden rounded-md border border-slate-800">
-      <div className="border-b border-slate-800 bg-slate-900 px-3 py-1 font-mono text-xs text-slate-300">
-        {c.path} {c.old_text == null && <span className="ml-1 text-emerald-300">(new file)</span>}
+    <div>
+      <div className="pb-1.5 font-mono text-code-small break-all text-machine-ink-soft">
+        {c.path} {c.old_text == null && "(new file)"}
       </div>
-      <pre className="max-h-96 overflow-auto bg-slate-950 py-1 font-mono text-xs leading-5">
-        {parts.map((part, i) =>
-          part.value
-            .replace(/\n$/, "")
-            .split("\n")
-            .map((line, j) => (
-              <div
-                key={`${i}-${j}`}
-                className={cx(
-                  "px-3 whitespace-pre",
-                  part.added && "bg-emerald-500/10 text-emerald-200",
-                  part.removed && "bg-rose-500/10 text-rose-200",
-                  !part.added && !part.removed && "text-slate-400",
-                )}
-              >
-                {part.added ? "+ " : part.removed ? "- " : "  "}
-                {line}
-              </div>
-            )),
-        )}
+      <pre className="max-h-96 overflow-auto text-code-small">
+        <div className="w-max min-w-full">
+          {parts.map((part, i) =>
+            part.value
+              .replace(/\n$/, "")
+              .split("\n")
+              .map((line, j) => (
+                <div
+                  key={`${i}-${j}`}
+                  className={cx("px-1.5", part.added ? "bg-diff-add-tint text-diff-add" : part.removed ? "bg-diff-del-tint text-diff-del" : "text-machine-ink-soft")}
+                >
+                  {part.added ? "+ " : part.removed ? "- " : "  "}
+                  {line}
+                </div>
+              )),
+          )}
+        </div>
       </pre>
     </div>
   );
 }
 
+// What a tool was asked to do: a command, an edit or else its fields.
+function ToolInput({ input }: { input: unknown }) {
+  if (typeof input !== "object" || !input) return <pre className="overflow-auto text-code-small whitespace-pre-wrap">{String(input)}</pre>;
+  const v = input as Record<string, unknown>;
+  const text = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : undefined);
+  const path = text("file_path") ?? text("path");
+  if (Array.isArray(v.command) || text("command") !== undefined) {
+    return (
+      <>
+        {text("description") && <p className="text-caption text-machine-ink-soft">{text("description")}</p>}
+        <pre className="overflow-auto text-code-small whitespace-pre-wrap"><span className="text-machine-ink-soft select-none">$ </span>{Array.isArray(v.command) ? v.command.join(" ") : text("command")}</pre>
+      </>
+    );
+  }
+  if (path && text("new_string") !== undefined) return <Diff c={{ type: "diff", path, old_text: text("old_string") ?? "", new_text: text("new_string") }} />;
+  if (path && text("content") !== undefined) return <Diff c={{ type: "diff", path, new_text: text("content") }} />;
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 font-mono text-code-small">
+      {Object.entries(v).map(([k, x]) => (
+        <div key={k} className="contents">
+          <dt className="text-machine-ink-soft">{k}</dt>
+          <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{typeof x === "string" ? x : JSON.stringify(x, null, 2)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function ToolBody({ tool }: { tool: Tool }) {
   return (
-    <div className="space-y-2 px-3 pb-3">
+    <div className="space-y-3">
       {tool.content?.map((c, i) =>
         c.type === "diff" ? (
           <Diff key={i} c={c} />
         ) : c.type === "text" ? (
-          <pre key={i} className="max-h-72 overflow-auto rounded-md bg-slate-950 p-2 font-mono text-xs text-slate-300 whitespace-pre-wrap">
-            {c.text}
-          </pre>
+          <pre key={i} className="max-h-72 overflow-auto text-code-small whitespace-pre-wrap">{c.text}</pre>
         ) : null,
       )}
       {!tool.content?.length && tool.raw_input != null && (
-        <pre className="max-h-48 overflow-auto rounded-md bg-slate-950 p-2 font-mono text-xs text-slate-400">
-          {JSON.stringify(tool.raw_input, null, 2)}
-        </pre>
+        <ToolInput input={tool.raw_input} />
       )}
     </div>
   );
 }
 
+function DiffTotals({ diffs }: { diffs: ToolContent[] }) {
+  const c = useMemo(() => {
+    const n = { additions: 0, deletions: 0 };
+    for (const p of diffs.flatMap(diffParts)) {
+      if (p.added) n.additions += p.count ?? 0;
+      if (p.removed) n.deletions += p.count ?? 0;
+    }
+    return n;
+  }, [diffs]);
+  return <Totals c={c} />;
+}
+
+// A quiet line while closed; its output is a machine panel.
 function ToolCard({ tool }: { tool: Tool }) {
-  const hasDiff = tool.content?.some((c) => c.type === "diff");
+  const diffs = useMemo(() => tool.content?.filter((c) => c.type === "diff") ?? [], [tool.content]);
+  const empty = !tool.content?.length && tool.raw_input == null;
   const [open, setOpen] = useState<boolean | null>(null);
-  const isOpen = open ?? (hasDiff || tool.status === "failed");
+  const isOpen = !empty && (open ?? (diffs.length > 0 || tool.status === "failed"));
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/50" data-testid="tool-call">
-      <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(!isOpen)}>
+    <div data-testid="tool-call">
+      <button
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-code px-2 py-1 text-left text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:cursor-default"
+        aria-expanded={isOpen} disabled={empty} onClick={() => setOpen(!isOpen)}
+      >
         <StatusDot status={tool.status} />
-        <span className="w-5 text-center">{toolIcon[tool.kind ?? ""] ?? "•"}</span>
-        <span className="min-w-0 flex-1 truncate text-slate-200">{tool.title || tool.kind || "tool call"}</span>
-        <span className="text-xs text-slate-500">{tool.status}</span>
-        <span className="text-slate-500">{isOpen ? "▾" : "▸"}</span>
+        <span className="min-w-0 truncate">{tool.title || tool.kind || "Tool call"}</span>
+        {!empty && <Chevron open={isOpen} />}
+        <span className="ml-auto shrink-0 pl-2 text-caption">
+          {tool.status && statusWord[tool.status]} {diffs.length > 0 && <DiffTotals diffs={diffs} />}
+        </span>
       </button>
-      {isOpen && <ToolBody tool={tool} />}
+      {isOpen && <div className="on-machine mt-1.5 rounded-tile bg-machine px-3 py-2.5 text-machine-ink shadow-machine"><ToolBody tool={tool} /></div>}
     </div>
   );
 }
 
-function PermissionCard({ item, onAnswer, busy }: { item: Extract<Item, { t: "permission" }>; onAnswer?: (opt: string) => void; busy?: boolean }) {
-  const pending = !item.resolved;
+type Permission = Extract<Item, { t: "permission" }>;
+
+// Only a refusal is worth a line: the step itself shows what was allowed.
+function Answered({ item }: { item: Permission }) {
   const chosen = item.options.find((o) => o.option_id === item.resolved?.option_id);
+  if (!chosen?.kind.startsWith("reject")) return null;
+  return <p className="text-caption text-ink-soft" data-testid="rejected">You rejected: {item.tool.title || "Tool call"}</p>;
+}
+
+// Deny first, the plain "allow" last.
+const rank = (o: PermOption) => (o.kind.startsWith("reject") ? 0 : o.kind === "allow_once" ? 2 : 1);
+
+// The request the agent waits for, above the composer.
+function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: string) => void; busy: boolean }) {
+  const hasBody = !!item.tool.content?.length || item.tool.raw_input != null;
+  const input = item.tool.raw_input as { plan?: unknown } | undefined;
+  const plan = typeof input?.plan === "string" ? input.plan : undefined;
   return (
-    <div
-      className={cx("rounded-lg border", pending ? "border-violet-500/50 bg-violet-500/10" : "border-slate-800 bg-slate-900/40")}
-      data-testid="permission"
-    >
-      <div className="flex items-center gap-2 px-3 py-2 text-sm">
-        <span>{pending ? "🔐" : item.resolved?.outcome === "cancelled" ? "⏹" : chosen?.kind?.startsWith("reject") ? "🚫" : "✅"}</span>
-        <span className="flex-1 text-slate-200">
-          {pending ? "Approval needed: " : ""}
-          <span className="font-medium">{item.tool.title || "tool call"}</span>
-        </span>
-        {!pending && <span className="text-xs text-slate-400">{item.resolved?.outcome === "cancelled" ? "cancelled" : chosen?.name}</span>}
+    <div role="group" aria-label="Approval needed" className="rounded-tile bg-raised p-3 shadow-hairline" data-testid="permission">
+      <div className="flex items-start gap-2.5">
+        <Badge status="waiting_permission">Needs approval</Badge>
+        <span className="min-w-0 flex-1 font-mono text-code break-words">{item.tool.title || "Tool call"}</span>
       </div>
-      {pending && (
-        <>
-          <ToolBody tool={item.tool} />
-          <div className="flex flex-wrap gap-2 px-3 pb-3">
-            {item.options.map((o) => (
-              <Button
-                key={o.option_id}
-                size="sm"
-                variant={o.kind === "allow_once" ? "primary" : o.kind.startsWith("reject") ? "danger" : "secondary"}
-                disabled={busy || !onAnswer}
-                onClick={() => onAnswer?.(o.option_id)}
-              >
-                {o.name}
-              </Button>
-            ))}
-          </div>
-        </>
-      )}
+      {plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
+        : hasBody && <div className="on-machine mt-2.5 max-h-60 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine"><ToolBody tool={item.tool} /></div>}
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
+        {[...item.options].sort((a, b) => rank(a) - rank(b)).map((o) => (
+          <Button key={o.option_id} size="sm" variant={o.kind === "allow_once" ? "primary" : "secondary"} disabled={busy} onClick={() => onAnswer(o.option_id)}>
+            {o.name}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -288,25 +309,26 @@ function PermissionCard({ item, onAnswer, busy }: { item: Extract<Item, { t: "pe
 function Thought({ text, live }: { text: string; live?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="text-sm text-slate-400">
-      <button className="flex items-center gap-1.5 hover:text-slate-200" onClick={() => setOpen(!open)}>
-        <span>💭</span>
-        <span className="italic">{live ? "Thinking…" : "Thought"}</span>
-        <span>{open ? "▾" : "▸"}</span>
+    <div className="text-ink-soft">
+      <button className="flex items-center gap-1.5 rounded-code hover:text-ink" aria-expanded={open || !!live} onClick={() => setOpen(!open)}>
+        {live ? "Thinking…" : "Thought"}
+        <Chevron open={open || !!live} />
       </button>
-      {(open || live) && <div className="mt-1 border-l-2 border-slate-700 pl-3 whitespace-pre-wrap italic">{text}</div>}
+      {(open || live) && <div className="mt-1.5 border-l-2 border-line pl-3 whitespace-pre-wrap">{text}</div>}
     </div>
   );
 }
 
 function Plan({ entries }: { entries: PlanEntry[] }) {
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-2" data-testid="plan">
-      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Plan</div>
-      <ul className="space-y-0.5 text-sm">
+    <div className="rounded-tile bg-raised px-3 py-2.5 shadow-hairline" data-testid="plan">
+      <div className="mb-1.5 text-label">Plan</div>
+      <ul className="space-y-1">
         {entries.map((e, i) => (
-          <li key={i} className={cx("flex gap-2", e.status === "completed" ? "text-slate-500 line-through" : "text-slate-200")}>
-            <span>{e.status === "completed" ? "☑" : e.status === "in_progress" ? "◐" : "☐"}</span>
+          <li key={i} className={cx("flex items-baseline gap-2.5", e.status === "completed" && "text-ink-soft")}>
+            <span className="w-3 shrink-0 text-center text-caption" title={e.status.replace("_", " ")}>
+              {e.status === "completed" ? "✓" : <span className={cx("inline-block size-1.5 rounded-full align-middle", e.status === "in_progress" ? "animate-live bg-live" : "shadow-[inset_0_0_0_1px_var(--color-ink-soft)]")} />}
+            </span>
             {e.content}
           </li>
         ))}
@@ -315,21 +337,55 @@ function Plan({ entries }: { entries: PlanEntry[] }) {
   );
 }
 
-function AgentText({ text, streaming }: { text: string; streaming?: boolean }) {
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const pre = useRef<HTMLPreElement>(null);
   return (
-    <div className="prose-tb text-[15px] text-slate-100" data-testid={streaming ? "agent-streaming" : "agent-message"}>
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
-      {streaming && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-slate-300 align-middle" />}
+    <div className="group/code on-machine relative">
+      <pre ref={pre}>{children}</pre>
+      <CopyButton label="Copy code" text={() => pre.current?.innerText ?? ""}
+        className="absolute top-2 right-2 bg-machine-raised text-machine-ink opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100" />
+    </div>
+  );
+}
+
+const markdownParts = { pre: ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock> };
+
+// The last text of a turn is the answer: it can be copied.
+function AgentText({ text, streaming, answer }: { text: string; streaming?: boolean; answer?: boolean }) {
+  return (
+    <div className="group/answer">
+      <div className="markdown text-prose" data-testid={streaming ? "agent-streaming" : "agent-message"}>
+        <Markdown remarkPlugins={[remarkGfm]} components={markdownParts}>{text}</Markdown>
+      </div>
+      {answer && <CopyButton label="Copy answer" text={() => text} className="mt-1 -ml-2 text-ink-soft opacity-0 group-hover/answer:opacity-100 hover:bg-fill hover:text-ink focus-visible:opacity-100" />}
+    </div>
+  );
+}
+
+function UserText({ session, text, images, unsent }: { session: string; text: string; images?: string[]; unsent?: boolean }) {
+  return (
+    <div className={cx("max-w-[85%] self-end rounded-tile bg-raised px-3.5 py-2 text-prose whitespace-pre-wrap shadow-hairline [overflow-wrap:anywhere]", unsent && "text-ink-soft")} data-testid={unsent ? undefined : "user-message"}>
+      {images && (
+        <div className={cx("flex flex-wrap gap-2", text ? "mt-1 mb-2" : "my-1")}>
+          {images.map((i, n) => (
+            <a key={i} href={imageURL(session, i)} target="_blank" rel="noreferrer">
+              <img src={imageURL(session, i)} alt={`Attached image ${n + 1}`} className="max-h-48 max-w-full rounded-code" />
+            </a>
+          ))}
+        </div>
+      )}
+      {text}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 
-const statusText: Record<string, string> = { ended: "paused", running: "working", waiting_permission: "needs approval", idle: "ready" };
+// A session without one of these takes the next message, paused or not.
+const statusText: Record<string, string> = { running: "Working", waiting_permission: "Needs approval", starting: "Setting up" };
 
 export function SessionBadge({ s }: { s: string }) {
-  return <Badge status={s}>{statusText[s] ?? s}</Badge>;
+  return statusText[s] && <Badge status={s} tone={s === "running" ? "busy" : undefined}>{statusText[s]}</Badge>;
 }
 
 export function Thread({ id }: { id: string }) {
@@ -348,7 +404,7 @@ export function Thread({ id }: { id: string }) {
       (e) => {
         dispatch(e);
         if (e.kind === "session.changes") qc.invalidateQueries({ queryKey: ["changes", id] });
-        if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes"].includes(e.kind)) {
+        if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes", "session.queue"].includes(e.kind)) {
           qc.invalidateQueries({ queryKey: ["session", id] });
           qc.invalidateQueries({ queryKey: ["sessions"] });
         }
@@ -357,18 +413,37 @@ export function Thread({ id }: { id: string }) {
     );
   }, [id, qc]);
 
+  // Images load late and panes change size: stay at the end.
+  useEffect(() => {
+    const el = scroller.current!;
+    const o = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight; });
+    o.observe(el);
+    o.observe(el.firstElementChild!);
+    return () => o.disconnect();
+  }, []);
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
 
+  // Opening a session connects in an instant: only mention it if it takes longer.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (conn === "live") return setOffline(false);
+    const t = setTimeout(() => setOffline(true), conn === "error" ? 0 : 800);
+    return () => clearTimeout(t);
+  }, [conn]);
+
   const status = st.status ?? sess.data?.status;
+  const queue = sess.data?.queue ?? [];
   // Shown until the agent is ready to receive it.
-  const unsent = status === "starting" && !st.items.some((it) => it.t === "user") ? sess.data?.pending_prompt : undefined;
+  const unsent = status === "starting" ? queue[0] : undefined;
+  // What the setup is doing, such as cloning.
+  const newest = st.items[st.items.length - 1];
+  const progress = newest?.t === "notice" && newest.level === "info" ? newest.text : undefined;
   const running = status === "running" || status === "waiting_permission";
-  const pendingPerm = [...st.items].reverse().find((it) => it.t === "permission" && !it.resolved) as
-    | Extract<Item, { t: "permission" }>
-    | undefined;
+  // Only a working agent can take an answer.
+  const pendingPerm = running ? st.items.find((it): it is Permission => it.t === "permission" && !it.resolved) : undefined;
 
   const answer = useMutation({
     mutationFn: (v: { request_id: string; option_id: string }) => post(`/sessions/${id}/permission`, v),
@@ -394,17 +469,22 @@ export function Thread({ id }: { id: string }) {
     onError: (e) => toast((e as Error).message, "error"),
   });
 
+  // Escape stops the agent, unless it closes something.
+  const { mutate: stop } = cancel;
+  useEffect(() => {
+    if (!running) return;
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const elsewhere = t.matches("input, select, textarea, [contenteditable]") && t.getAttribute("aria-label") !== "Message";
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || elsewhere || document.querySelector("[aria-modal=true]")) return;
+      stop();
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [running, stop]);
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex min-h-10 items-center justify-end gap-3 px-5 py-1.5">
-        {conn !== "live" && (
-          <span className="flex items-center gap-1 text-xs text-amber-300">
-            <Spinner className="size-3" /> {conn === "error" ? "unavailable" : "reconnecting"}
-          </span>
-        )}
-        {status && <SessionBadge s={status} />}
-      </div>
-
       <div
         ref={scroller}
         className="min-h-0 flex-1 overflow-y-auto"
@@ -413,23 +493,18 @@ export function Thread({ id }: { id: string }) {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-5 py-6">
-          {unsent && (
-            <div className="self-end max-w-[85%] rounded-2xl rounded-br-md bg-sky-600/15 px-4 py-2.5 text-[15px] text-slate-300 whitespace-pre-wrap">{unsent}</div>
+        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-5 py-6">
+          {queue.length === 0 && st.items.every((it) => it.t === "notice" && it.level === "info") && conn === "live" && status !== "starting" && (
+            <p className="py-4 text-lead">This session is ready. <span className="text-ink-soft">Send a message to start.</span></p>
           )}
-          {st.items.length === 0 && conn === "live" && status !== "starting" && (
-            <p className="py-10 text-center text-sm text-slate-500">Send a message to start.</p>
-          )}
-          {st.items.map((it) => {
+          {st.items.map((it, n) => {
             switch (it.t) {
               case "user":
-                return (
-                  <div key={it.key} className="self-end max-w-[85%] rounded-2xl rounded-br-md bg-sky-600/25 px-4 py-2.5 text-[15px] text-slate-50 whitespace-pre-wrap" data-testid="user-message">
-                    {it.text}
-                  </div>
-                );
-              case "agent":
-                return <AgentText key={it.key} text={it.text} />;
+                return <UserText key={it.key} session={id} text={it.text} images={it.images} />;
+              case "agent": {
+                const after = st.items[n + 1];
+                return <AgentText key={it.key} text={it.text} answer={after ? after.t === "user" : !running} />;
+              }
               case "thought":
                 return <Thought key={it.key} text={it.text} />;
               case "plan":
@@ -437,63 +512,48 @@ export function Thread({ id }: { id: string }) {
               case "tool":
                 return <ToolCard key={it.key} tool={it.tool} />;
               case "permission":
-                return (
-                  <PermissionCard
-                    key={it.key}
-                    item={it}
-                    busy={answer.isPending}
-                    onAnswer={(o) => answer.mutate({ request_id: it.requestId, option_id: o })}
-                  />
-                );
+                return it !== pendingPerm && <Answered key={it.key} item={it} />;
               case "notice":
-                return (
-                  <div
-                    key={it.key}
-                    className={cx(
-                      "rounded-md px-3 py-2 text-xs whitespace-pre-wrap",
-                      it.level === "error" ? "bg-rose-500/10 text-rose-200" : it.level === "warn" ? "bg-amber-500/10 text-amber-200" : "text-slate-500",
-                    )}
-                  >
-                    {it.text}
-                  </div>
-                );
+                return it.level === "error" ? <ErrorText key={it.key} error={it.text} />
+                  : it.level === "warn" ? <Caution key={it.key}>{it.text}</Caution>
+                  : null; // progress: see below
               case "turn":
-                return (
-                  <div key={it.key} className="flex items-center gap-3 text-xs text-slate-500">
-                    <div className="h-px flex-1 bg-slate-800" />
-                    {it.error ? `turn failed: ${it.error}` : `turn ${it.stop}`}
-                    <div className="h-px flex-1 bg-slate-800" />
-                  </div>
-                );
-              case "started":
-                return (
-                  <div key={it.key} className="text-center text-xs text-slate-600">
-                    {it.agent || "agent"} {it.resumed ? "resumed" : "started"}
-                  </div>
-                );
+                return it.error ? <ErrorText key={it.key} error={`The turn failed: ${it.error}`} />
+                  : <p key={it.key} className="text-caption text-ink-soft">{it.stop === "cancelled" ? "Stopped" : `The turn ended early: ${it.stop}`}</p>;
             }
           })}
           {st.live.thought && <Thought text={st.live.thought} live />}
           {st.live.agent && <AgentText text={st.live.agent} streaming />}
+          {unsent && <UserText session={id} text={unsent.text} images={unsent.images} unsent />}
           {status === "starting" && (
-            <div className="flex items-center gap-2 text-sm text-slate-500" data-testid="setting-up">
-              <Spinner className="size-3.5" /> Setting up the session…
+            <div className="flex items-center gap-2 text-ink-soft" data-testid="setting-up">
+              <Spinner className="size-3.5" /> {progress ?? "Setting up the session…"}
             </div>
           )}
           {running && !st.live.agent && !pendingPerm && (
-            <div className="flex items-center gap-2 text-sm text-slate-500">
+            <div className="flex items-center gap-2 text-ink-soft">
               <Spinner className="size-3.5" /> Working…
             </div>
           )}
         </div>
       </div>
 
+      {(pendingPerm || offline) && (
+        <div className="mx-auto w-full max-w-3xl px-3 pt-1 sm:px-5">
+          {offline && (
+            <p className="flex items-center gap-1.5 pb-2 text-caption text-ink-soft">
+              {conn === "error" ? "This session no longer exists." : <><Spinner className="size-3" /> Reconnecting…</>}
+            </p>
+          )}
+          {pendingPerm && <Approval item={pendingPerm} busy={answer.isPending} onAnswer={(o) => answer.mutate({ request_id: pendingPerm.requestId, option_id: o })} />}
+        </div>
+      )}
       <Composer
         id={id}
         status={status}
         running={running}
         commands={st.commands}
-        draft={status === "ended" ? sess.data?.pending_prompt : undefined}
+        queue={queue}
         onStop={() => cancel.mutate()}
         stopping={cancel.isPending}
       >

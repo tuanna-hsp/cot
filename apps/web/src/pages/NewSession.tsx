@@ -2,9 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { get, post, type AuthStatus, type Harness, type HarnessOptions, type RepoPick, type Session, type Snapshot } from "../lib/api";
+import { useDraft } from "../lib/draft";
+import { useImages } from "../lib/images";
+import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Button, Empty, ErrorText, inputCls, Spinner } from "../components/ui";
+import { Button, cx, Empty, ErrorText, Panel, pillSelectCls, Spinner } from "../components/ui";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
@@ -28,7 +31,8 @@ export function NewSessionPage() {
   const snaps = useQuery({ queryKey: ["snapshots"], queryFn: () => get<Snapshot[]>("/snapshots") });
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const auth = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useDraft("new", "");
+  const img = useImages();
   const [envPick, setEnv] = useState(remember.get("environment"));
   const [agentPick, setAgent] = useState(remember.get("agent"));
 
@@ -59,11 +63,13 @@ export function NewSessionPage() {
         template: env,
         harness: agent!.id,
         prompt: prompt.trim() || undefined,
+        images: img.images,
         repos,
         mode_id: mode || undefined,
         config: Object.fromEntries(choosable(options?.config).map((o) => [o.id, config[o.id] ?? o.currentValue])),
       }),
     onSuccess: (s) => {
+      setPrompt("");
       remember.set("environment", env!);
       remember.set("agent", agent!.id);
       remember.set(`repos.${env}`, JSON.stringify(repos));
@@ -74,17 +80,16 @@ export function NewSessionPage() {
   });
   const submit = () => ready && !start.isPending && start.mutate();
 
-  if (snaps.isLoading || harnesses.isLoading || auth.isLoading) return <div className="p-6"><Spinner /></div>;
+  if (snaps.isLoading || harnesses.isLoading || auth.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-6 py-10">
-        <h1 className="text-xl font-semibold text-slate-100">What should the agent work on?</h1>
-        <p className="mb-5 mt-1 text-sm text-slate-400">Each session gets its own private copy of the environment, so sessions never affect each other.</p>
+    <Panel className="h-full overflow-y-auto">
+      <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
+        <h1 className="text-display text-balance">What should the agent work on?</h1>
+        <p className="mt-3 mb-7 text-pretty text-ink-soft">Each session gets its own private copy of the environment, so sessions never affect each other.</p>
         <ErrorText error={snaps.error ?? harnesses.error ?? auth.error} />
         {snaps.data && envs.length === 0 ? (
-          <Empty title="Set up an environment first">
+          <Empty title="Set up an environment first." action={<Link to="/templates" className="inline-flex h-8 items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">Go to Templates</Link>}>
             Create a template, install what your project needs in its terminal, then take a snapshot.
-            <div className="mt-4"><Link to="/templates"><Button variant="primary">Go to Templates</Button></Link></div>
           </Empty>
         ) : (
           <form
@@ -94,44 +99,46 @@ export function NewSessionPage() {
               submit();
             }}
           >
-            <textarea
-              aria-label="First message"
-              className={`${inputCls} min-h-32 resize-y text-[15px]`}
-              placeholder="Describe a task, or leave this empty to start with a blank session"
-              value={prompt}
-              autoFocus
-              disabled={start.isPending}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
-            {options && (
-              <div className="flex flex-wrap items-center gap-1">
-                <OptionSelects
-                  config={options.config}
-                  values={config}
-                  modes={options.modes ? [{ id: "", name: "Default mode" }, ...options.modes.availableModes] : undefined}
-                  mode={mode}
-                  onConfig={(id, value) => setConfig((c) => ({ ...c, [id]: value }))}
-                  onMode={setMode}
-                />
+            <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
+              <Attachments images={img.images} onRemove={img.remove} />
+              <textarea
+                aria-label="First message"
+                className="min-h-28 w-full resize-y px-2 py-1.5 text-prose outline-none"
+                placeholder="Describe a task, or leave this empty to start with a blank session"
+                value={prompt}
+                autoFocus
+                disabled={start.isPending}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+              <div className="flex items-end gap-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                  <AttachButton onFiles={img.add} />
+                  {options && (
+                    <OptionSelects
+                      config={options.config}
+                      values={config}
+                      modes={options.modes ? [{ id: "", name: "Default mode" }, ...options.modes.availableModes] : undefined}
+                      mode={mode}
+                      onConfig={(id, value) => setConfig((c) => ({ ...c, [id]: value }))}
+                      onMode={setMode}
+                    />
+                  )}
+                </div>
+                <Button type="submit" variant="primary" busy={start.isPending} disabled={!ready}>
+                  {start.isPending ? "Preparing…" : "Start session"}
+                </Button>
               </div>
-            )}
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="min-w-40 flex-1 text-xs text-slate-400">
-                Environment
-                <select className={`${inputCls} mt-1`} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
-                  {envs.map((t) => <option key={t}>{t}</option>)}
-                </select>
-              </label>
-              <label className="min-w-40 flex-1 text-xs text-slate-400">
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-1">
+              <label className="flex items-center gap-2 text-ink-soft">
                 Agent
-                <select className={`${inputCls} mt-1`} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
+                <select className={cx(pillSelectCls, "text-label font-normal")} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
                   {agents.map((h) => (
                     <option key={h.id} value={h.id}>
                       {h.display_name}{connected(h) ? "" : " (not connected)"}
@@ -139,20 +146,26 @@ export function NewSessionPage() {
                   ))}
                 </select>
               </label>
-              <Button type="submit" variant="primary" busy={start.isPending} disabled={!ready}>
-                {start.isPending ? "Preparing…" : "Start session"}
-              </Button>
+              <label className="flex items-center gap-2 text-ink-soft">
+                Environment
+                <select className={cx(pillSelectCls, "text-label font-normal")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
+                  {envs.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="px-1">
+              <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
             </div>
             {agent && !connected(agent) && (
-              <p className="text-sm text-amber-300">
-                {agent.display_name} is not connected. <Link className="underline" to="/credentials">Add your token</Link> first.
+              <p className="px-1 text-warning-text">
+                {agent.display_name} is not connected. <Link className="underline underline-offset-2" to="/credentials">Add your token</Link> first.
               </p>
             )}
-            {agent?.strategy === "dir_mount_rw" && <p className="text-xs text-slate-500">First time with {agent.display_name}? {agent.login_hint}</p>}
-            <ErrorText error={start.error} />
+            {agent?.strategy === "dir_mount_rw" && <p className="px-1 text-ink-soft">First time with {agent.display_name}? {agent.login_hint}</p>}
+            <ErrorText error={start.error ?? img.error} />
           </form>
         )}
       </div>
-    </div>
+    </Panel>
   );
 }

@@ -59,6 +59,7 @@ type Session struct {
 	thoughtBuf strings.Builder
 	perms      map[string]chan string // request id -> option id ("" = cancelled)
 	loading    bool
+	images     bool                // the harness accepts images
 	usage      *proto.UsagePayload // latest, not yet stored durably
 
 	conn   *acp.Conn
@@ -359,7 +360,10 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	var init struct {
 		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession         bool `json:"loadSession"`
+			LoadSession        bool `json:"loadSession"`
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
 				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
 			} `json:"sessionCapabilities"`
@@ -419,6 +423,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		}
 	}
 	s.mu.Lock()
+	s.images = init.AgentCapabilities.PromptCapabilities.Image
 	s.providerID = sess.SessionID
 	s.mu.Unlock()
 	sess.Config = s.applyConfig(ctx, sess.SessionID, sess.Config, req.Config)
@@ -574,8 +579,19 @@ func (s *Session) Stop() {
 // Turns
 
 // Prompt starts a turn and returns once it is accepted.
-func (s *Session) Prompt(text string) error {
+func (s *Session) Prompt(req proto.PromptReq) error {
+	blocks := []map[string]any{}
+	if req.Text != "" {
+		blocks = append(blocks, map[string]any{"type": "text", "text": req.Text})
+	}
+	for _, i := range req.Images {
+		blocks = append(blocks, map[string]any{"type": "image", "mimeType": i.MimeType, "data": i.Data})
+	}
 	s.mu.Lock()
+	if len(req.Images) > 0 && !s.images && s.state == StateIdle {
+		s.mu.Unlock()
+		return errors.New("this agent does not accept images")
+	}
 	switch s.state {
 	case StateEnded:
 		s.mu.Unlock()
@@ -597,16 +613,21 @@ func (s *Session) Prompt(text string) error {
 		}
 		err := s.conn.Call(context.Background(), "session/prompt", map[string]any{
 			"sessionId": sid,
-			"prompt":    []map[string]string{{"type": "text", "text": text}},
+			"prompt":    blocks,
 		}, &res)
 		s.flush()
 		s.storeUsage()
-		if err != nil {
-			s.emit(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
-		} else {
-			s.emit(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
+		// Both at once: cotd may send the next prompt as soon as it knows.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state != StateEnded {
+			s.state = StateIdle
 		}
-		s.setState(StateIdle)
+		if err != nil {
+			s.emitLocked(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
+		} else {
+			s.emitLocked(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
+		}
 	}()
 	return nil
 }

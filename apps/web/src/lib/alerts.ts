@@ -1,0 +1,56 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import type { Session } from "./api";
+
+// Tells the user about sessions that finished or wait for them: a count in the
+// tab's title and, if they want, system notifications.
+
+export function useVisible() {
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const f = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+  return visible;
+}
+
+const KEY = "cot.notify";
+const supported = "Notification" in window;
+
+export const notifications = {
+  get blocked() { return !supported || Notification.permission === "denied"; },
+  get on() { return supported && Notification.permission === "granted" && localStorage.getItem(KEY) === "on"; },
+  // Asks the browser the first time. Returns whether they are on.
+  async set(on: boolean) {
+    if (on && supported && (await Notification.requestPermission()) === "granted") localStorage.setItem(KEY, "on");
+    else localStorage.removeItem(KEY);
+    return notifications.on;
+  },
+};
+
+const needs = (s: Session) => (s.status === "waiting_permission" ? "Needs your approval" : s.unread ? "Finished" : "");
+
+export function useAlerts(sessions: Session[] | undefined, active?: string) {
+  const nav = useNavigate();
+  const visible = useVisible();
+  const last = useRef<Map<string, string> | null>(null);
+  const looking = (s: Session) => visible && s.id === active;
+
+  const n = sessions?.filter((s) => needs(s) && !looking(s)).length ?? 0;
+  useEffect(() => { document.title = n ? `(${n}) Cot` : "Cot"; }, [n]);
+
+  useEffect(() => {
+    if (!sessions) return;
+    const now = new Map(sessions.map((s) => [s.id, needs(s)]));
+    const before = last.current;
+    last.current = now;
+    if (!before || !notifications.on) return;
+    for (const s of sessions) {
+      const what = now.get(s.id);
+      if (!what || what === before.get(s.id) || looking(s)) continue;
+      const note = new Notification(s.title || "New session", { body: what, tag: s.id, icon: "/favicon.svg" });
+      note.onclick = () => { window.focus(); nav(`/sessions/${s.id}`); note.close(); };
+    }
+  }, [sessions]); // eslint-disable-line
+}

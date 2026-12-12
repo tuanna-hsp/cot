@@ -48,6 +48,9 @@ type Totals struct {
 	Files     int `json:"files"`
 	Additions int `json:"additions"`
 	Deletions int `json:"deletions"`
+	// RepoCount counts all repositories; Branch is the first one's.
+	RepoCount int    `json:"repo_count"`
+	Branch    string `json:"branch,omitempty"`
 }
 
 // Changes is what a session changed.
@@ -222,7 +225,11 @@ func (s *Service) collectChanges(ctx context.Context, owner *store.User, x *stor
 		}()
 	}
 	wg.Wait()
-	for _, r := range out.Repos {
+	out.RepoCount = len(out.Repos)
+	for i, r := range out.Repos {
+		if i == 0 {
+			out.Branch = r.Branch
+		}
 		out.Files += r.Files
 		out.Additions += r.Additions
 		out.Deletions += r.Deletions

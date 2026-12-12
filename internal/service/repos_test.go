@@ -300,7 +300,7 @@ func TestFailedSetupCanBeRetried(t *testing.T) {
 	ctx := context.Background()
 	s := g.start(StartSessionReq{Prompt: "hello", Repos: []RepoPick{{Repo: "acme/app"}, {Repo: "acme/missing"}}})
 	s = waitStatus(t, g.env, s.ID, store.SessionEnded)
-	if s.PendingPrompt != "hello" {
+	if len(s.Queue) != 1 || s.Queue[0].Text != "hello" {
 		t.Fatalf("first message lost: %+v", s)
 	}
 	evs, _ := g.svc.Store.ListSessionEvents(ctx, s.ID, 0, 0)
@@ -308,11 +308,11 @@ func TestFailedSetupCanBeRetried(t *testing.T) {
 		t.Fatalf("notice: %s", last)
 	}
 	g.sh(`git init -q --bare -b main acme/missing.git`, g.hub) // empty repository
-	if err := g.svc.Prompt(ctx, g.alice, s.ID, "hello"); err != nil {
+	if err := g.svc.SendQueued(ctx, g.alice, s.ID, s.Queue[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	s = waitStatus(t, g.env, s.ID, store.SessionWaiting)
-	if s.PendingPrompt != "" || s.Cwd != "/home/dev/app" || g.sh(`git branch --show-current`, "missing") != s.Branch {
+	if len(s.Queue) != 0 || s.Cwd != "/home/dev/app" || g.sh(`git branch --show-current`, "missing") != s.Branch {
 		t.Fatalf("retried: %+v", s)
 	}
 }
@@ -392,7 +392,7 @@ func TestChoicesSurviveRestart(t *testing.T) {
 	if current(s) != "model=small effort=high" || s.ModeID != "yolo" {
 		t.Fatalf("restarted with %s, mode %s", current(s), s.ModeID)
 	}
-	if !strings.Contains(string(s.Usage), `"size":100000`) {
+	if !strings.Contains(string(s.Usage), `"size":40000`) {
 		t.Fatalf("usage: %s", s.Usage)
 	}
 	if o, _ := e.svc.HarnessOptions(ctx, e.alice); len(o["echo"].Config) == 0 || len(o["echo"].Modes) == 0 {

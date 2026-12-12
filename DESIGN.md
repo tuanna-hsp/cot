@@ -1,0 +1,280 @@
+---
+version: alpha
+name: Cot
+description: Web UI for running coding-agent sessions on your own machine.
+colors:
+  canvas: "#ffffff"
+  ground: "#f2f2f1"
+  raised: "#ffffff"
+  ink: "#181d16"
+  ink-soft: "#6b6f6a"
+  ink-medium: "#474c45"
+  on-ink: "#f5f5f4"
+  line: "#181d161a"
+  fill: "#181d160e"
+  fill-hover: "#181d161a"
+  scrim: "#0b0d0a66"
+  machine: "#191b18"
+  machine-raised: "#252924"
+  terminal: "#0d1117"
+  machine-ink: "#ececea"
+  machine-ink-soft: "#8c9489"
+  machine-line: "#ececea24"
+  live: "#36a34d"
+  machine-live: "#56c271"
+  machine-working: "#e89c6c"
+  success-text: "#195c28"
+  success-tint: "#2ea04324"
+  warning-text: "#8c4d0f"
+  warning-tint: "#dc802424"
+  danger-text: "#8c2c1c"
+  danger-tint: "#e86c5224"
+  diff-add: "#6ed488"
+  diff-add-tint: "#56c27124"
+  diff-del: "#f08a75"
+  diff-del-tint: "#f08a751f"
+typography:
+  display:
+    fontFamily: Inter
+    fontSize: 34px
+    lineHeight: 36px
+    fontWeight: 400
+    letterSpacing: -0.035em
+  lead:
+    fontFamily: Inter
+    fontSize: 21px
+    lineHeight: 27px
+    fontWeight: 400
+    letterSpacing: -0.01em
+  title:
+    fontFamily: Inter
+    fontSize: 14px
+    lineHeight: 18px
+    fontWeight: 500
+    letterSpacing: -0.012em
+  prose:
+    fontFamily: Inter
+    fontSize: 15px
+    lineHeight: 23px
+    fontWeight: 400
+    letterSpacing: -0.005em
+  body:
+    fontFamily: Inter
+    fontSize: 14px
+    lineHeight: 20px
+    fontWeight: 400
+    letterSpacing: -0.005em
+  label:
+    fontFamily: Inter
+    fontSize: 13px
+    lineHeight: 18px
+    fontWeight: 500
+    letterSpacing: -0.012em
+  caption:
+    fontFamily: Inter
+    fontSize: 11.5px
+    lineHeight: 16px
+    fontWeight: 400
+  code:
+    fontFamily: JetBrains Mono
+    fontSize: 13px
+    lineHeight: 21px
+    fontWeight: 400
+  code-small:
+    fontFamily: JetBrains Mono
+    fontSize: 11.5px
+    lineHeight: 18px
+    fontWeight: 400
+rounded:
+  code: 8px
+  tile: 11px
+  card: 14px
+  pill: 999px
+spacing:
+  gutter: 6px
+  control: 8px
+  stack: 12px
+  card: 16px
+  section: 28px
+components:
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.on-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    height: 32px
+    padding: 0 14px
+  button-secondary:
+    backgroundColor: "{colors.fill}"
+    textColor: "{colors.ink-medium}"
+    rounded: "{rounded.pill}"
+    height: 32px
+    padding: 0 14px
+  button-secondary-hover:
+    backgroundColor: "{colors.fill-hover}"
+    textColor: "{colors.ink}"
+  button-danger:
+    backgroundColor: "{colors.danger-text}"
+    textColor: "{colors.on-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    height: 32px
+    padding: 0 14px
+  panel:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.card}"
+    padding: 16px
+  session-row:
+    textColor: "{colors.ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.tile}"
+    padding: 9px 10px
+  session-row-selected:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.ink}"
+  status-pill:
+    backgroundColor: "{colors.fill}"
+    textColor: "{colors.ink-medium}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: 3px 9px
+  status-pill-waiting:
+    backgroundColor: "{colors.warning-tint}"
+    textColor: "{colors.warning-text}"
+  status-pill-error:
+    backgroundColor: "{colors.danger-tint}"
+    textColor: "{colors.danger-text}"
+  tool-card:
+    backgroundColor: "{colors.machine}"
+    textColor: "{colors.machine-ink}"
+    rounded: "{rounded.tile}"
+    padding: 11px 13px
+  terminal:
+    backgroundColor: "{colors.terminal}"
+    textColor: "{colors.machine-ink}"
+    typography: "{typography.code}"
+    rounded: "{rounded.tile}"
+    padding: 14px
+  composer:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.tile}"
+    padding: 9px 10px
+---
+
+## Overview
+
+Cot is where people start coding agents, follow their work, approve actions and review changes. The interface is crisp, quiet and almost monochrome: olive-tinted stone for the app (pale in light, deep in dark), obsidian for machine output. The agent's work is the most colourful thing on screen.
+
+People work with sessions. Never show or name the sandbox behind one.
+
+## Colors
+
+- **The app and the machine are different materials.** Navigation, forms, prose and dialogs sit on `ground` and `raised`. Terminals, code blocks, tool output and diffs sit on `machine` or `terminal`, which are dark in both themes.
+- `canvas` is only the gap behind panels. `raised` is what comes forward from a panel: the selected row, the composer, approvals, menus and dialogs. They are the same white in light and opposite ends in dark, so never swap them.
+- Every neutral has an olive tint. Do not mix in blue-grey or pure grey.
+- `ink` is the only action colour. Links are `ink` with an underline. Selection is a `raised` fill with a `line` hairline, not a hue.
+- Hue means status, and only these: green for live or passed, amber for waiting on the user or asking for their care before they go on, red for failed or destructive, orange (`machine-working`) for activity on machine panels.
+- Never signal status by colour alone; keep the word next to the dot.
+- Put `ink-soft` on `canvas`, `ground` or `raised` only. On `fill` and tints use `ink-medium` or the matching `-text` colour. On machine panels the dimmest text is `machine-ink-soft`.
+- `live` and `machine-live` are for dots, not text.
+- The violet-to-coral mesh belongs to the app icon and marketing pages. Keep it out of the working UI.
+
+## Themes
+
+Light is the default token set above. Dark replaces these values and changes nothing else: same type, spacing, shapes and layout.
+
+| Token | Dark |
+| --- | --- |
+| `canvas` | `#0b0d0a` |
+| `ground` | `#191b18` |
+| `raised` | `#282c26` |
+| `ink` | `#ececea` |
+| `ink-soft` | `#9aa297` |
+| `ink-medium` | `#c4c9c1` |
+| `on-ink` | `#181d16` |
+| `line` | `#ececea1f` |
+| `fill` | `#ececea12` |
+| `fill-hover` | `#ececea21` |
+| `scrim` | `#0b0d0ab3` |
+| `machine` | `#10120f` |
+| `machine-raised` | `#1e211d` |
+| `terminal` | `#0b0d0a` |
+| `machine-line` | `#ececea1f` |
+| `live` | `#56c271` |
+| `success-text` | `#86d99b` |
+| `success-tint` | `#56c27126` |
+| `warning-text` | `#ecb776` |
+| `warning-tint` | `#dc80242e` |
+| `danger-text` | `#f2a08f` |
+| `danger-tint` | `#e86c522e` |
+
+- **Depth is lightness.** `canvas` is the darkest, panels are lighter, raised things lighter again. Machine panels go the other way: they are cut into the panel, darker than it, with a `machine-line` edge.
+- Primary buttons turn light with dark text. Do not introduce a coloured button for dark.
+- Dark keeps the olive tint. Do not use pure black, blue-black or pure white.
+- Shadows barely show on dark. Floating things rely on `raised` and the hairline; deepen the shadow to `0 14px 36px rgba(0, 0, 0, 0.5)`.
+- Follow the system setting by default, with a System, Light or Dark choice that is remembered. Apply it before the first paint so the page never flashes the other theme.
+- Switch everything together, including `color-scheme`, scrollbars, form controls and the xterm theme. Switching is instant, without a transition.
+- Components use roles only, never a raw colour or a per-theme exception. Check every new screen in both themes.
+
+## Typography
+
+- Use weight 400 everywhere and 500 for primary buttons, titles and session names. Never go above 500 in the sans. Build hierarchy from size and ink instead.
+- **Two-tone lead-in:** where a short statement is followed by its explanation, set the first sentence in `ink` and the rest in `ink-soft`. Use it for page intros, empty states and setup help. Do not apply it to agent messages, which are plain `ink`.
+- `prose` is for the conversation: what the user and the agent write. The rest of the app uses `body` and smaller.
+- `display` is for the new-session page and sign-in. Other pages open with `title` or `lead`.
+- Write headings and labels in sentence case, with no uppercase tracking.
+- Use mono for anything a machine reads or prints: commands, paths, branches, diffs, tokens. Use tabular numerals for times and counts.
+- Bundle Inter and JetBrains Mono with the UI. The content security policy blocks font CDNs, and Cot must work offline.
+
+## Layout
+
+- The shell is a set of rounded `ground` panels on `canvas`, separated by `gutter`. Use the gap to separate panels, not borders.
+- A session has three places: the rail of sessions, the thread, and an optional side panel for changes or the terminal. The thread keeps its reading width when the side panel opens.
+- In the rail, put sessions that wait on the user where they cannot be missed, grouped apart from those that are working.
+- Inside a panel, separate sections with space first, then a single `line` hairline.
+- Below tablet width, show one place at a time and keep the composer reachable.
+
+## Elevation & Depth
+
+- Panels, cards and rows are flat. Their edge is an inset 1px `line`, or `machine-line` on machine panels.
+- Only things that float get a shadow: menus, dialogs and toasts, with one soft olive-tinted shadow (`0 14px 36px rgba(24, 29, 22, 0.14)`) and a hairline.
+- Menus may use frosted glass (`blur(14px) saturate(1.6)` over 90% opaque `raised`). Nothing else is translucent.
+
+## Shapes
+
+- Buttons, tabs, badges and option pickers are pills.
+- Session rows, tool cards, the composer and approvals are tiles. Panels and dialogs are cards. Code inside a tile uses `code`.
+- A nested shape never has a larger radius than its container.
+
+## Components
+
+- **Buttons:** one primary per view or decision. Everything else is secondary. Use danger only for the confirming button of a destructive action. Pressing scales to 0.97.
+- **Focus:** a 2px `ink` outline with a 2px offset on every control, `machine-ink` on machine panels. Never remove it without a replacement.
+- **Session row:** name, then repository and age in `ink-soft`, then a status pill only while it works or needs the user. A `live` dot after the name marks a session that finished since the user last looked. A session that just waits for the next message, paused or not, shows no status.
+- **Tool card:** a quiet line on `ground` with a status dot, action and target on the left and counts in mono on the right. Opening it shows the output in a machine tile. Edits and failures start open. Show commands and edits as such, never as raw JSON. Never truncate output without a way to see the rest.
+- **Diff:** tint the whole line and keep the `+` and `-` signs.
+- **Approval:** name the exact command or file in mono. Put it directly above the composer with Deny as secondary and Allow as primary.
+- **Composer:** text on top; below it attach, mode and one pill for the model and its options, then a round `ink` send button. Context usage appears once it is half full. Messages that wait for the agent are listed directly above it.
+- **Progress:** setup steps show while they happen and leave no trace in the thread. Only problems stay.
+- **Menus:** rare or destructive actions live behind a "⋯" or the user's name, not in the header.
+- **Review comment:** a `raised` note inside the diff, under its line. All comments are sent together.
+- **Empty and error states:** say what happened and what to do next, with one action.
+
+## Motion
+
+- Colour and opacity change in 150ms with `ease`. Movement uses `cubic-bezier(0.32, 0.72, 0, 1)`: 140ms for presses, 240–320ms for panels and pills that slide.
+- A live dot pulses between 30% and 85% opacity every 1200ms. Only something that is running right now may loop.
+- Do not animate streamed text, terminal output or layout while the user reads.
+- With `prefers-reduced-motion`, drop transitions and loops and show the final state.
+
+## Do's and Don'ts
+
+- Do keep one accent of attention per screen: what waits on the user.
+- Do reuse the named roles above. If a value is missing, add it here first.
+- Don't use pure black or white for body text.
+- Don't use heavy shadows or gradients on cards.
+- Don't use saturated fills outside status.
+- Don't draw fake window chrome, such as traffic-light buttons, in the web UI.

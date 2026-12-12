@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
-import { Button, cx, Empty, ErrorText, Modal, Spinner } from "../components/ui";
+import { useVisible } from "../lib/alerts";
+import { Badge, Button, Caution, cx, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Panel, Popover, Spinner, timeAgo } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { Terminal } from "../components/Terminal";
 
 export function useSessions() {
-  return useQuery({ queryKey: ["sessions"], queryFn: () => get<Session[]>("/sessions"), refetchInterval: 5000 });
+  return useQuery({ queryKey: ["sessions"], queryFn: () => get<Session[]>("/sessions"), refetchInterval: 5000, refetchIntervalInBackground: true });
 }
 
 function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void }) {
@@ -28,23 +29,23 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
   });
   return (
     <Modal title="Delete session?" onClose={onClose}>
-      <div className="space-y-4 text-sm text-slate-300">
+      <div className="space-y-4">
         <p>
           {work.data?.shared
             ? "This permanently deletes the conversation. Its files are kept, because another session uses them too."
             : "This permanently deletes the conversation and every file in this session's environment."}
         </p>
         {work.isFetching ? (
-          <p className="flex items-center gap-2 text-slate-400"><Spinner className="size-3.5" /> Checking for unsaved work…</p>
+          <p className="flex items-center gap-2 text-ink-soft"><Spinner className="size-3.5" /> Checking for unsaved work…</p>
         ) : work.data && !work.data.known ? (
-          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-amber-200">Cot could not check for unsaved work. Anything not pushed will be lost.</p>
+          <Caution>Cot could not check for unsaved work. Anything not pushed will be lost.</Caution>
         ) : unsaved ? (
-          <div className="rounded-md bg-amber-500/10 px-3 py-2 text-amber-200" data-testid="unsaved-work">
+          <Caution data-testid="unsaved-work">
             <p className="font-medium">This work is not pushed anywhere and will be lost:</p>
             <ul className="mt-1 list-disc pl-5">
               {work.data!.repos.map((r) => (
                 <li key={r.path}>
-                  <span className="font-mono text-xs">{r.path}</span>{r.branch && ` (${r.branch})`}:{" "}
+                  <span className="font-mono text-code-small">{r.path}</span>{r.branch && ` (${r.branch})`}:{" "}
                   {[
                     r.uncommitted && `${r.uncommitted} uncommitted file${r.uncommitted > 1 ? "s" : ""}`,
                     r.unpushed && `${r.unpushed} unpushed commit${r.unpushed > 1 ? "s" : ""}`,
@@ -53,9 +54,9 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
                 </li>
               ))}
             </ul>
-          </div>
+          </Caution>
         ) : work.data && !work.data.shared ? (
-          <p className="text-slate-400">No uncommitted or unpushed git work found.</p>
+          <p className="text-ink-soft">No uncommitted or unpushed git work found.</p>
         ) : null}
         <ErrorText error={work.error ?? remove.error} />
         <div className="flex justify-end gap-2">
@@ -65,6 +66,33 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
           </Button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+function RenameModal({ s, onClose }: { s: Session; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [title, setTitle] = useState(s.title);
+  const rename = useMutation({
+    mutationFn: () => post(`/sessions/${s.id}/title`, { title }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["session", s.id] });
+      qc.invalidateQueries({ queryKey: ["sessions"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal title="Rename session" onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); rename.mutate(); }}>
+        <Field label="Name">
+          <input className={inputCls} value={title} maxLength={200} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <ErrorText error={rename.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={rename.isPending} disabled={!title.trim()}>Rename</Button>
+        </div>
+      </form>
     </Modal>
   );
 }
@@ -80,7 +108,7 @@ function SessionTerminal({ id }: { id: string }) {
   useEffect(() => mutate(), [mutate, id]);
   if (resume.isSuccess) return <Terminal kind="sessions" name={id} />;
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-slate-400">
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-ink-soft">
       {resume.error ? (
         <>
           <ErrorText error={resume.error} />
@@ -99,71 +127,135 @@ export function SessionPage() {
   const terminal = loc.pathname.endsWith("/terminal");
   const changes = loc.pathname.endsWith("/changes");
   const q = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`), refetchInterval: 5000 });
-  const [deleting, setDeleting] = useState(false);
+  const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
 
-  if (q.isLoading) return <div className="p-6"><Spinner /></div>;
+  // Looking at a finished session makes it read.
+  const qc = useQueryClient();
+  const visible = useVisible();
+  const unread = !!q.data?.unread && visible;
+  useEffect(() => {
+    if (!unread) return;
+    const seen = (s: Session) => (s.id === id ? { ...s, unread: false } : s);
+    post(`/sessions/${id}/seen`).then(() => {
+      qc.setQueryData<Session>(["session", id], (s) => s && seen(s));
+      qc.setQueryData<Session[]>(["sessions"], (l) => l?.map(seen));
+    }, () => {});
+  }, [unread, id, qc]);
+
+  if (q.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
   if (!q.data)
     return (
-      <div className="p-6">
-        <Empty title="Session not found"><Link className="text-sky-300" to="/">Start a new session</Link></Empty>
-      </div>
+      <Panel className="h-full p-7">
+        <Empty title="Session not found." action={<Link className="link" to="/">Start a new session</Link>}>It may have been deleted.</Empty>
+      </Panel>
     );
   const s = q.data;
+  const hasRepos = !!s.changes?.repo_count || !!s.changes?.files || changes;
   const tab = ({ isActive }: { isActive: boolean }) =>
-    cx("rounded-md px-2.5 py-1 text-xs", isActive ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200");
+    cx(
+      "inline-flex h-7 items-center rounded-pill px-3 text-label transition-colors duration-150",
+      isActive ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
+    );
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-2.5">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-medium text-slate-100">{s.title || "New session"}</h1>
-          <div className="truncate text-xs text-slate-500">
-            {s.harness} · {s.environment.split("@")[0] || "deleted template"} · <span className="font-mono">{s.cwd}</span>
+    <div className="flex h-full flex-col gap-1.5">
+      <Panel className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-4">
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="flex items-center gap-2.5">
+            <h1 className="truncate text-title">{s.title || "New session"}</h1>
+            <SessionBadge s={s.status} />
+          </div>
+          <div className="truncate text-caption text-ink-soft">
+            {place(s) || "Deleted template"}{s.changes?.branch && <> · <span className="font-mono">{s.changes.branch}</span></>}
           </div>
         </div>
-        <nav className="flex gap-1">
+        <nav className="flex gap-0.5">
           <NavLink end to={`/sessions/${id}`} className={tab}>Chat</NavLink>
-          <NavLink to={`/sessions/${id}/changes`} className={tab}>
-            Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
-          </NavLink>
+          {hasRepos && (
+            <NavLink to={`/sessions/${id}/changes`} className={tab}>
+              Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
+            </NavLink>
+          )}
           <NavLink to={`/sessions/${id}/terminal`} className={tab}>Terminal</NavLink>
         </nav>
-        <Button size="sm" variant="ghost" className="text-rose-300" onClick={() => setDeleting(true)}>Delete</Button>
-      </div>
+        <Popover label="Session menu" panelClass="top-full right-0 mt-1 w-64 p-1.5"
+          buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
+          button={<svg className="size-3.5" viewBox="0 0 14 14" fill="currentColor" aria-hidden><circle cx="2.5" cy="7" r="1.2" /><circle cx="7" cy="7" r="1.2" /><circle cx="11.5" cy="7" r="1.2" /></svg>}>
+          {(close) => (
+            <>
+              <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
+              <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
+              <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
+                <p>{s.harness} in {s.environment.split("@")[0] || "a deleted template"}</p>
+                <p className="font-mono break-all">{s.cwd}</p>
+              </div>
+            </>
+          )}
+        </Popover>
+      </Panel>
       {s.workspace_status === "error" && (
-        <p className="border-b border-slate-800 bg-rose-500/10 px-5 py-2 text-xs text-rose-200">This session's environment is broken. You can still read the conversation.</p>
+        <ErrorText error="This session's environment is broken. You can still read the conversation." />
       )}
       <div className="min-h-0 flex-1">
-        {terminal ? <SessionTerminal key={id} id={id} /> : (
-          <div className="flex h-full">
-            <div className={cx("min-w-0 flex-1", changes && "hidden xl:block")}><Thread key={id} id={id} /></div>
-            {changes && <div className="min-w-0 flex-1 border-slate-800 xl:border-l"><ChangesPanel key={id} s={s} /></div>}
+        {terminal ? <Panel className="h-full"><SessionTerminal key={id} id={id} /></Panel> : (
+          <div className="flex h-full gap-1.5">
+            <Panel className={cx("flex-1", changes && "hidden xl:block")}><Thread key={id} id={id} /></Panel>
+            {changes && <Panel className="flex-1"><ChangesPanel key={id} s={s} /></Panel>}
           </div>
         )}
       </div>
-      {deleting && <DeleteSessionModal s={s} onClose={() => setDeleting(false)} />}
+      {dialog === "delete" && <DeleteSessionModal s={s} onClose={() => setDialog(null)} />}
+      {dialog === "rename" && <RenameModal s={s} onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
+// The repository the agent works in, or else the environment.
+const place = (s: Session) => (s.cwd && s.cwd !== "/home/dev" ? s.cwd.slice(s.cwd.lastIndexOf("/") + 1) : s.environment.split("@")[0]);
+
+function SessionRow({ s }: { s: Session }) {
+  const broken = s.workspace_status === "error";
+  return (
+    <NavLink
+      to={`/sessions/${s.id}`}
+      className={({ isActive }) => cx("block rounded-tile px-2.5 py-2 transition-colors duration-150", isActive ? "bg-raised shadow-hairline" : "hover:bg-fill")}
+    >
+      {({ isActive }) => <>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-label">{s.title || "New session"}</span>
+        {s.unread && !isActive && <span className="size-1.5 shrink-0 rounded-full bg-live" role="img" aria-label="Finished" title="Finished since you last looked" />}
+      </div>
+      <div className="flex gap-1 text-caption text-ink-soft">
+        <span className="truncate">{place(s)}</span>
+        <span className="shrink-0 tabular-nums">· {timeAgo(s.updated_at)}</span>
+      </div>
+      {broken ? <div className="mt-1"><Badge status="error">Broken</Badge></div>
+        : s.status !== "ended" && s.status !== "idle" && <div className="mt-1"><SessionBadge s={s.status} /></div>}
+      </>}
+    </NavLink>
+  );
+}
+
+const groups: { name: string; has: (s: Session) => boolean }[] = [
+  { name: "Waiting on you", has: (s) => s.status === "waiting_permission" },
+  { name: "Working", has: (s) => s.status === "running" || s.status === "starting" },
+  { name: "Recent", has: (s) => s.status === "idle" || s.status === "ended" },
+];
+
 export function SessionList() {
   const q = useSessions();
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto" data-testid="session-list">
+    <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">
       <ErrorText error={q.error} />
-      {q.data?.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">No sessions yet.</p>}
-      {q.data?.map((s) => (
-        <NavLink
-          key={s.id}
-          to={`/sessions/${s.id}`}
-          className={({ isActive }) => cx("block rounded-md px-3 py-1.5", isActive ? "bg-slate-800" : "hover:bg-slate-800/50")}
-        >
-          <div className="truncate text-sm text-slate-200">{s.title || "New session"}</div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-            <span className="truncate">{s.harness} · {s.environment.split("@")[0]}</span>
-            <span className="ml-auto shrink-0">{s.status !== "ended" && s.status !== "idle" && <SessionBadge s={s.status} />}</span>
-          </div>
-        </NavLink>
-      ))}
+      {q.data?.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No sessions yet.</p>}
+      {groups.map((g) => {
+        const list = q.data?.filter(g.has) ?? [];
+        return list.length > 0 && (
+          <section key={g.name} className="mb-3">
+            <h2 className="px-2.5 pb-1 text-caption font-medium text-ink-soft">{g.name}</h2>
+            <div className="space-y-0.5">{list.map((s) => <SessionRow key={s.id} s={s} />)}</div>
+          </section>
+        );
+      })}
     </div>
   );
 }

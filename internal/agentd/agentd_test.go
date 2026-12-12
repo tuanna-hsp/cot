@@ -143,8 +143,13 @@ func TestEchoSession(t *testing.T) {
 		t.Fatalf("permission: %+v", perm)
 	}
 	last = evs[len(evs)-1].Seq
-	c.do("POST", "/v1/sessions/s1/permission", proto.PermissionReq{RequestID: perm.RequestID, OptionID: perm.Options[0].OptionID}, 204)
-	evs = stream(t, ts.URL, "s1", last, func(e proto.Event) bool { return e.Kind == proto.KindTurnCompleted })
+	// Answer once the stream is open: deltas sent before that are not repeated.
+	evs = stream(t, ts.URL, "s1", last-1, func(e proto.Event) bool {
+		if e.Kind == proto.KindPermissionReq {
+			c.do("POST", "/v1/sessions/s1/permission", proto.PermissionReq{RequestID: perm.RequestID, OptionID: perm.Options[0].OptionID}, 204)
+		}
+		return e.Kind == proto.KindTurnCompleted
+	})
 	k := kinds(evs)
 	for _, want := range []string{proto.KindPermissionRes, proto.KindToolUpdate, proto.KindAgentDelta, proto.KindAgentMessage, proto.KindTurnCompleted} {
 		if !strings.Contains(k, want) {

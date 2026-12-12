@@ -78,7 +78,14 @@ type SessionInfo struct {
 
 // PromptReq sends a user turn.
 type PromptReq struct {
-	Text string `json:"text"`
+	Text   string  `json:"text"`
+	Images []Image `json:"images,omitempty"`
+}
+
+// Image is a picture attached to a prompt.
+type Image struct {
+	MimeType string `json:"mime_type"`
+	Data     []byte `json:"data"` // base64 in JSON
 }
 
 // PermissionReq answers a permission request. OptionID "" means cancelled.

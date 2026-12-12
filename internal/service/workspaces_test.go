@@ -63,11 +63,11 @@ func TestSessionsAreIsolated(t *testing.T) {
 	if a.SandboxID == b.SandboxID {
 		t.Fatal("sessions share a sandbox")
 	}
-	if a.Status != store.SessionStarting || a.PendingPrompt != "hello there" {
+	if a.Status != store.SessionStarting || len(a.Queue) != 1 || a.Queue[0].Text != "hello there" {
 		t.Fatalf("new session: %+v", a)
 	}
 	a = waitStatus(t, e, a.ID, store.SessionWaiting)
-	if a.PendingPrompt != "" || a.Cwd != "/home/dev/app" || a.Title != "hello there" || a.Environment == "" || a.WorkspaceStatus != store.SandboxRunning {
+	if len(a.Queue) != 0 || a.Cwd != "/home/dev/app" || a.Title != "hello there" || a.Environment == "" || a.WorkspaceStatus != store.SandboxRunning {
 		t.Fatalf("session: %+v", a)
 	}
 	// The first prompt is sent by the server.

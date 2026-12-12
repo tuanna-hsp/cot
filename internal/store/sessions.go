@@ -40,15 +40,17 @@ type Session struct {
 	Usage json.RawMessage `json:"usage,omitempty"`
 	// Changes are the last known totals ({files, additions, deletions}).
 	Changes json.RawMessage `json:"changes,omitempty"`
-	// PendingPrompt is the first message while it has not been sent.
-	PendingPrompt string `json:"pending_prompt,omitempty"`
+	// Queue are messages that wait to be sent. Lists of sessions omit it.
+	Queue []QueuedMessage `json:"queue,omitempty"`
+	// Unread is set when the agent finished since the user last looked.
+	Unread bool `json:"unread,omitempty"`
 	// Branch is the name for branches Cot creates for this session.
 	Branch    string `json:"-"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.pending_prompt, e.branch, e.created_at, e.updated_at`
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at`
 const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
 	LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
@@ -59,7 +61,7 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 		var e Session
 		var modes, config, picks, usage, changes string
 		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.Environment, &e.WorkspaceStatus, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
-			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.PendingPrompt, &e.Branch, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.Unread, &e.Branch, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if modes != "" {
@@ -89,8 +91,8 @@ func (s *Store) CreateSession(ctx context.Context, e *Session) error {
 		b, _ := json.Marshal(e.Picks)
 		picks = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at, mode_id, picks_json, pending_prompt, branch)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt, e.ModeID, picks, e.PendingPrompt, e.Branch)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at, mode_id, picks_json, branch)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt, e.ModeID, picks, e.Branch)
 	return mapErr(err)
 }
 
@@ -107,7 +109,8 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 	if len(out) == 0 {
 		return nil, ErrNotFound
 	}
-	return out[0], nil
+	out[0].Queue, err = s.ListQueue(ctx, id)
+	return out[0], err
 }
 
 // ListSessions lists the sessions of a sandbox ("" = all), newest first.
@@ -137,7 +140,6 @@ func (s *Store) ListSessionsOfOwner(ctx context.Context, owner string) ([]*Sessi
 // SessionUpdate changes selected session columns; nil fields are kept.
 type SessionUpdate struct {
 	Status            *string
-	Title             *string
 	AgentRef          *string
 	ProviderSessionID *string
 	Modes             json.RawMessage
@@ -146,7 +148,6 @@ type SessionUpdate struct {
 	Config            json.RawMessage
 	Picks             map[string]string
 	Usage             json.RawMessage
-	PendingPrompt     *string
 }
 
 // UpdateSession applies u. Setting AgentRef resets the acked seq.
@@ -159,9 +160,6 @@ func (s *Store) UpdateSession(ctx context.Context, id string, u SessionUpdate) e
 	}
 	if u.Status != nil {
 		set("status", *u.Status)
-	}
-	if u.Title != nil {
-		set("title", *u.Title)
 	}
 	if u.AgentRef != nil {
 		set("agent_ref", *u.AgentRef)
@@ -188,9 +186,6 @@ func (s *Store) UpdateSession(ctx context.Context, id string, u SessionUpdate) e
 	}
 	if u.Usage != nil {
 		set("usage_json", string(u.Usage))
-	}
-	if u.PendingPrompt != nil {
-		set("pending_prompt", *u.PendingPrompt)
 	}
 	_, err := s.db.ExecContext(ctx, q+` WHERE id=?`, append(args, id)...)
 	return err

@@ -63,7 +63,8 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	decode := func(w http.ResponseWriter, r *http.Request, v any) bool {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(v); err != nil {
+		// Prompts may carry 20 MB of images, in base64.
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(v); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return false
 		}
@@ -103,7 +104,7 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		opErr(w, sess.Prompt(req.Text))
+		opErr(w, sess.Prompt(req))
 	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/cancel", withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
 		opErr(w, sess.Cancel())

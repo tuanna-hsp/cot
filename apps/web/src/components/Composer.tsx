@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { get, post, type Command } from "../lib/api";
-import { Button, cx, ErrorText } from "./ui";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { del, get, post, type Command, type ImageData, type QueuedMessage } from "../lib/api";
+import { useDraft } from "../lib/draft";
+import { loadImages, useImages } from "../lib/images";
+import { AttachButton, Attachments } from "./Attachments";
+import { Button, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
 
 type Suggestion = { insert: string; label: string; note?: string };
 
@@ -14,28 +17,59 @@ function trigger(text: string, at: number): { kind: "/" | "@"; query: string; fr
   return file ? { kind: "@", query: file[1], from: at - file[1].length - 1 } : null;
 }
 
-export function Composer({ id, status, running, commands, draft, onStop, stopping, children }: {
+// Messages that wait for the agent, or that a stopped turn left behind.
+function Queue({ id, queue, running, onEdit }: { id: string; queue: QueuedMessage[]; running: boolean; onEdit: (m: QueuedMessage) => Promise<void> }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const act = useMutation({
+    mutationFn: ({ what, m }: { what: "edit" | "send" | "remove"; m: QueuedMessage }) =>
+      what === "edit" ? onEdit(m) : what === "send" ? post(`/sessions/${id}/queue/${m.id}/send`) : del(`/sessions/${id}/queue/${m.id}`),
+    onError: (e) => toast((e as Error).message, "error"),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["session", id] }),
+  });
+  return (
+    <section className="mb-2 rounded-tile px-3 py-2 shadow-hairline" aria-label="Waiting messages" data-testid="queue">
+      <h2 className="text-caption text-ink-soft">{running ? "Sent when the agent is done" : "Not sent yet"}</h2>
+      <ul>
+        {queue.map((m) => (
+          <li key={m.id} className="flex flex-wrap items-center gap-x-2">
+            <span className="min-w-0 flex-1 basis-40 truncate" title={m.text}>{m.text}{m.images && <span className="text-ink-soft"> {m.images.length === 1 ? "1 image" : `${m.images.length} images`}</span>}</span>
+            <span className="-mr-2 flex">
+              <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ what: "edit", m })}>Edit</Button>
+              <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ what: "remove", m })}>Remove</Button>
+              <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ what: "send", m })}>{running ? "Stop and send" : "Send"}</Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function Composer({ id, status, running, commands, queue, onStop, stopping, children }: {
   id: string;
   status?: string;
   running: boolean;
   commands: Command[];
-  draft?: string; // a message that was not sent
+  queue: QueuedMessage[];
   onStop: () => void;
   stopping: boolean;
   children?: ReactNode; // options, left of the button
 }) {
   const qc = useQueryClient();
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(id, "");
+  const img = useImages();
   const [at, setAt] = useState(0);
   const [pick, setPick] = useState(0);
   const [closed, setClosed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (draft) setText((t) => t || draft); }, [draft]);
 
   const send = useMutation({
-    mutationFn: (t: string) => post(`/sessions/${id}/prompt`, { text: t }),
+    mutationFn: (m: { text: string; images: ImageData[] }) => post(`/sessions/${id}/prompt`, m),
+    // Cleared at once, so that the next message can be typed meanwhile.
+    onMutate: () => { setText(""); img.setImages([]); },
+    onError: (_, m) => { setText((t) => t || m.text); img.setImages((l) => (l.length ? l : m.images)); },
     onSuccess: () => {
-      setText("");
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["session", id] });
     },
@@ -43,8 +77,16 @@ export function Composer({ id, status, running, commands, draft, onStop, stoppin
   const starting = status === "starting" && !send.isPending;
   const submit = () => {
     const t = text.trim();
-    if (t && !running && !starting && !send.isPending) send.mutate(t);
+    if ((t || img.images.length) && !starting && !send.isPending) send.mutate({ text: t, images: img.images });
   };
+  const edit = async (m: QueuedMessage) => {
+    const images = await loadImages(id, m.images);
+    await del(`/sessions/${id}/queue/${m.id}`); // fails if it was sent meanwhile
+    setText((t) => [m.text, t].filter(Boolean).join("\n\n"));
+    img.setImages((l) => [...images, ...l]);
+    box.current?.focus();
+  };
+  const empty = !text.trim() && !img.images.length;
 
   const tr = closed ? null : trigger(text, at);
   const files = useQuery({ queryKey: ["files", id], queryFn: () => get<string[]>(`/sessions/${id}/files`), enabled: tr?.kind === "@", staleTime: 15_000 });
@@ -65,27 +107,29 @@ export function Composer({ id, status, running, commands, draft, onStop, stoppin
   };
 
   return (
-    <div className="border-t border-slate-800 bg-slate-950/40 px-5 py-3">
-      <div className="relative mx-auto max-w-3xl">
-        {send.error && <div className="mb-2"><ErrorText error={send.error} /></div>}
+    <div className="mx-auto w-full max-w-3xl px-3 pt-2 pb-3 sm:px-5 sm:pb-4">
+      <div className="relative">
+        {(send.error || img.error) && <div className="mb-2"><ErrorText error={send.error ?? img.error} /></div>}
+        {queue.length > 0 && !starting && <Queue id={id} queue={queue} running={running} onEdit={edit} />}
         {options.length > 0 && (
-          <ul role="listbox" aria-label="Suggestions" className="absolute bottom-full left-0 z-20 mb-1 w-full max-w-xl overflow-hidden rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+          <ul role="listbox" aria-label="Suggestions" className={cx(floatCls, "absolute bottom-full left-0 z-20 mb-1.5 w-full max-w-xl overflow-hidden p-1.5")}>
             {options.map((o, i) => (
-              <li key={o.label} role="option" aria-selected={i === sel} className={cx("flex cursor-pointer gap-3 px-3 py-1 text-sm", i === sel ? "bg-slate-800" : "hover:bg-slate-800/60")}
+              <li key={o.label} role="option" aria-selected={i === sel} className={cx("flex cursor-pointer gap-3 rounded-code px-2.5 py-1", i === sel ? "bg-fill-hover" : "hover:bg-fill")}
                 onMouseDown={(e) => { e.preventDefault(); accept(o); }}>
-                <span className="shrink-0 truncate font-mono text-xs leading-5 text-slate-100">{o.label}</span>
-                <span className="truncate text-xs leading-5 text-slate-500">{o.note}</span>
+                <span className="shrink-0 truncate font-mono text-code-small">{o.label}</span>
+                <span className="truncate text-caption leading-4.5 text-ink-soft">{o.note}</span>
               </li>
             ))}
           </ul>
         )}
-        <div className="rounded-xl border border-slate-700 bg-slate-900 p-2 focus-within:border-sky-500">
+        <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
+          <Attachments images={img.images} onRemove={img.remove} />
           <textarea
             ref={box}
             aria-label="Message"
-            className="max-h-60 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            className="max-h-60 min-h-9 w-full resize-none px-2 py-1 text-prose outline-none"
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={starting ? "Setting up…" : status === "ended" ? "Send a message to continue…" : running ? "The agent is working…" : "Message the agent. @ mentions a file, / runs a command"}
+            placeholder={starting ? "Setting up…" : status === "ended" ? "Send a message to continue…" : running ? "Add a message for when the agent is done" : "Message the agent (@ file, / command)"}
             value={text}
             onChange={(e) => { setText(e.target.value); setAt(e.target.selectionStart); setPick(0); setClosed(false); }}
             onSelect={(e) => setAt(e.currentTarget.selectionStart)}
@@ -97,7 +141,7 @@ export function Composer({ id, status, running, commands, draft, onStop, stoppin
                   setPick((sel + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
                   return;
                 }
-                if (e.key === "Escape") { setClosed(true); return; }
+                if (e.key === "Escape") { e.preventDefault(); setClosed(true); return; }
                 // Enter sends a command that is already complete.
                 if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && options[sel].insert.trim() !== text.trim())) {
                   e.preventDefault();
@@ -112,11 +156,15 @@ export function Composer({ id, status, running, commands, draft, onStop, stoppin
             }}
           />
           <div className="flex items-center gap-1">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{children}</div>
-            {running || starting ? (
-              <Button size="sm" variant="secondary" onClick={onStop} busy={stopping}>Stop</Button>
-            ) : (
-              <Button size="sm" variant="primary" onClick={submit} busy={send.isPending} disabled={!text.trim()}>Send</Button>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1"><AttachButton onFiles={img.add} />{children}</div>
+            {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} title={running ? "Stop the agent (Esc)" : undefined}>Stop</Button>}
+            {(!(running || starting) || (running && !empty)) && (
+              <button type="button" aria-label={running ? "Send when the agent is done" : "Send"} onClick={submit} disabled={send.isPending || empty}
+                className="grid size-7 shrink-0 place-items-center rounded-pill bg-ink text-on-ink transition duration-150 enabled:hover:opacity-88 enabled:active:scale-[0.94] disabled:opacity-35">
+                {send.isPending ? <Spinner className="size-3.5" /> : (
+                  <svg className="size-3.5" viewBox="0 0 14 14" fill="none" aria-hidden><path d="M7 11.5v-9M3.2 6.2 7 2.4l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                )}
+              </button>
             )}
           </div>
         </div>
