@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -247,6 +248,13 @@ func (s *Service) GitHubRepos(ctx context.Context, actor *store.User) ([]github.
 		return nil, err
 	}
 	rs, err := s.GitHub.Repos(ctx, tok)
+	// The Credentials page shows whether the token works.
+	var ge *github.Error
+	if err == nil {
+		_ = s.Store.SetAuthStatus(ctx, actor.ID, "gh", "ok")
+	} else if errors.As(err, &ge) && ge.Status == http.StatusUnauthorized {
+		_ = s.Store.SetAuthStatus(ctx, actor.ID, "gh", "error")
+	}
 	return rs, ghErr(err)
 }
 

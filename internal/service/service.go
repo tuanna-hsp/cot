@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -852,6 +855,9 @@ type ShellReq struct {
 	Resize  <-chan runner.WindowSize
 }
 
+// loginShell becomes the best shell of the sandbox.
+const loginShell = `if command -v bash >/dev/null; then exec bash -l; else exec sh -l; fi`
+
 func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 	uid := uint32(1000)
 	cwd := "/home/dev"
@@ -860,7 +866,7 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 	}
 	cmd := req.Command
 	if len(cmd) == 0 {
-		cmd = []string{"sh", "-c", `if command -v bash >/dev/null; then exec bash -l; else exec sh -l; fi`}
+		cmd = []string{"sh", "-c", loginShell}
 	}
 	return runner.AttachReq{Command: cmd, UID: uid, Env: env, Cwd: cwd, Width: req.Width, Height: req.Height, Resize: req.Resize}
 }
@@ -963,7 +969,16 @@ func (s *Service) ListAuth(ctx context.Context, actor *store.User) ([]AuthStatus
 		if !h.Credentialed() {
 			continue
 		}
-		out = append(out, AuthStatus{Harness: h, Connection: byID[h.ID]})
+		c := byID[h.ID]
+		// The agent's own login writes the file; nobody tells Cot.
+		if h.UsesDir() && h.LoginFile != "" {
+			if !s.Runner.HasVaultFile(ctx, actor.ID, h.ID, h.LoginFile) {
+				c = nil
+			} else if c == nil {
+				c = &store.AuthConnection{UserID: actor.ID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: "unverified"}
+			}
+		}
+		out = append(out, AuthStatus{Harness: h, Connection: c})
 	}
 	return out, nil
 }
@@ -988,16 +1003,67 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 	if !strings.HasPrefix(token, h.TokenPrefix) {
 		return nil, invalid("this is not a %s token (it should start with %s): %s", h.DisplayName, h.TokenPrefix, h.LoginHint)
 	}
+	status, verified := "unverified", ""
+	if h.ID == "gh" {
+		// The only token that can be checked without an agent.
+		g, err := s.GitHub.User(ctx, token)
+		var ge *github.Error
+		switch {
+		case err == nil:
+			status, verified = "ok", time.Now().UTC().Format(time.RFC3339Nano)
+			if label == "" {
+				label = g.Login
+			}
+		case errors.As(err, &ge) && ge.Status == http.StatusUnauthorized:
+			return nil, invalid("GitHub rejected this token. Check that you copied all of it and that it has not expired")
+		}
+	}
 	if err := s.Runner.WriteVaultFile(ctx, actor.ID, h.ID, harness.TokenFile, []byte(token+"\n")); err != nil {
 		return nil, err
 	}
-	c := &store.AuthConnection{UserID: actor.ID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: "unverified", AccountLabel: label}
+	c := &store.AuthConnection{UserID: actor.ID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: status, LastVerifiedAt: verified, AccountLabel: label}
 	if err := s.Store.UpsertAuthConnection(ctx, c); err != nil {
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "auth.connect", "auth_connection", actor.ID+"/"+h.ID, map[string]any{"strategy": h.Strategy, "label": label})
 	s.reloadAgents(ctx, actor, h.ID)
 	return c, nil
+}
+
+// authFailure matches what agents say when their credentials do not work.
+var authFailure = regexp.MustCompile(`(?i)authenticat|unauthorized|invalid api key|oauth token|/login`)
+
+// credentialUsed records what a finished turn says about the credential of
+// its agent.
+func (s *Service) credentialUsed(ctx context.Context, sessionID string, failed bool, msg string) {
+	if failed && !authFailure.MatchString(msg) {
+		return
+	}
+	e, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	h, err := s.Harnesses.Get(e.HarnessID)
+	if err != nil || !h.Credentialed() {
+		return
+	}
+	status := "ok"
+	if failed {
+		status = "error"
+	}
+	if h.UsesDir() {
+		if !s.Runner.HasVaultFile(ctx, e.OwnerUserID, h.ID, h.LoginFile) {
+			return
+		}
+		conns, err := s.Store.ListAuthConnections(ctx, e.OwnerUserID)
+		if err != nil {
+			return
+		}
+		if !slices.ContainsFunc(conns, func(c *store.AuthConnection) bool { return c.HarnessID == h.ID }) {
+			_ = s.Store.UpsertAuthConnection(ctx, &store.AuthConnection{UserID: e.OwnerUserID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: status})
+		}
+	}
+	_ = s.Store.SetAuthStatus(ctx, e.OwnerUserID, h.ID, status)
 }
 
 // RemoveAuth deletes the actor's credentials for a harness.

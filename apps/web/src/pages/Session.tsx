@@ -3,9 +3,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
-import { Badge, Button, Caution, cx, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Panel, Popover, Spinner, timeAgo } from "../components/ui";
+import { Badge, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Panel, Popover, Spinner, timeAgo } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
+import { FilesPanel } from "../components/Files";
+import { SidePanel } from "../components/SidePanel";
 import { Terminal } from "../components/Terminal";
 
 export function useSessions() {
@@ -60,7 +62,7 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
         ) : null}
         <ErrorText error={work.error ?? remove.error} />
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" data-autofocus onClick={onClose}>Cancel</Button>
           <Button variant="danger" busy={remove.isPending} disabled={work.isFetching || !work.data} onClick={() => remove.mutate()}>
             {unsaved ? "Delete anyway" : "Delete session"}
           </Button>
@@ -126,6 +128,7 @@ export function SessionPage() {
   const loc = useLocation();
   const terminal = loc.pathname.endsWith("/terminal");
   const changes = loc.pathname.endsWith("/changes");
+  const files = loc.pathname.endsWith("/files");
   const q = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`), refetchInterval: 5000 });
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
 
@@ -151,31 +154,30 @@ export function SessionPage() {
     );
   const s = q.data;
   const hasRepos = !!s.changes?.repo_count || !!s.changes?.files || changes;
-  const tab = ({ isActive }: { isActive: boolean }) =>
-    cx(
+  // Opens its side panel, or closes it.
+  const toggle = (path: string, open: boolean) => ({
+    to: `/sessions/${id}${open ? "" : path}`,
+    "aria-expanded": open,
+    className: cx(
       "inline-flex h-7 items-center rounded-pill px-3 text-label transition-colors duration-150",
-      isActive ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
-    );
+      open ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
+    ),
+  });
   return (
     <div className="flex h-full flex-col gap-1.5">
       <Panel className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-4">
-        <div className="min-w-0 flex-1 basis-56">
-          <div className="flex items-center gap-2.5">
-            <h1 className="truncate text-title">{s.title || "New session"}</h1>
-            <SessionBadge s={s.status} />
-          </div>
-          <div className="truncate text-caption text-ink-soft">
-            {place(s) || "Deleted template"}{s.changes?.branch && <> · <span className="font-mono">{s.changes.branch}</span></>}
-          </div>
+        <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
+          <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
+          <SessionBadge s={s.status} />
         </div>
-        <nav className="flex gap-0.5">
-          <NavLink end to={`/sessions/${id}`} className={tab}>Chat</NavLink>
+        <nav aria-label="Side panel" className="flex gap-0.5">
           {hasRepos && (
-            <NavLink to={`/sessions/${id}/changes`} className={tab}>
+            <Link {...toggle("/changes", changes)}>
               Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
-            </NavLink>
+            </Link>
           )}
-          <NavLink to={`/sessions/${id}/terminal`} className={tab}>Terminal</NavLink>
+          <Link {...toggle("/files", files)}>Files</Link>
+          <Link {...toggle("/terminal", terminal)}>Terminal</Link>
         </nav>
         <Popover label="Session menu" panelClass="top-full right-0 mt-1 w-64 p-1.5"
           buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
@@ -186,6 +188,8 @@ export function SessionPage() {
               <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
               <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
                 <p>{s.harness} in {s.environment.split("@")[0] || "a deleted template"}</p>
+                {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
+                {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
                 <p className="font-mono break-all">{s.cwd}</p>
               </div>
             </>
@@ -196,12 +200,12 @@ export function SessionPage() {
         <ErrorText error="This session's environment is broken. You can still read the conversation." />
       )}
       <div className="min-h-0 flex-1">
-        {terminal ? <Panel className="h-full"><SessionTerminal key={id} id={id} /></Panel> : (
-          <div className="flex h-full gap-1.5">
-            <Panel className={cx("flex-1", changes && "hidden xl:block")}><Thread key={id} id={id} /></Panel>
-            {changes && <Panel className="flex-1"><ChangesPanel key={id} s={s} /></Panel>}
-          </div>
-        )}
+        <div className="flex h-full">
+          <Panel className={cx("flex-1", (changes || files || terminal) && "hidden xl:block")}><Thread key={id} id={id} /></Panel>
+          {(changes || files || terminal) && (
+            <SidePanel>{changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}</SidePanel>
+          )}
+        </div>
       </div>
       {dialog === "delete" && <DeleteSessionModal s={s} onClose={() => setDialog(null)} />}
       {dialog === "rename" && <RenameModal s={s} onClose={() => setDialog(null)} />}
@@ -209,27 +213,37 @@ export function SessionPage() {
   );
 }
 
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // The repository the agent works in, or else the environment.
-const place = (s: Session) => (s.cwd && s.cwd !== "/home/dev" ? s.cwd.slice(s.cwd.lastIndexOf("/") + 1) : s.environment.split("@")[0]);
+const place = (s: Session) => (s.repos?.length ? baseName(s.repos[0]) : s.cwd && s.cwd !== "/home/dev" ? baseName(s.cwd) : s.environment.split("@")[0]);
 
 function SessionRow({ s }: { s: Session }) {
-  const broken = s.workspace_status === "error";
+  const waiting = s.status === "waiting_permission";
+  const busy = s.status === "running" || s.status === "starting";
+  const title = s.title || "New session";
+  const more = (s.repos?.length ?? 0) - 1;
   return (
     <NavLink
-      to={`/sessions/${s.id}`}
+      to={`/sessions/${s.id}`} title={[title, ...(s.repos?.length ? s.repos : [place(s)])].join("\n")}
       className={({ isActive }) => cx("block rounded-tile px-2.5 py-2 transition-colors duration-150", isActive ? "bg-raised shadow-hairline" : "hover:bg-fill")}
     >
       {({ isActive }) => <>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-label">{s.title || "New session"}</span>
-        {s.unread && !isActive && <span className="size-1.5 shrink-0 rounded-full bg-live" role="img" aria-label="Finished" title="Finished since you last looked" />}
+        <span className="min-w-0 flex-1 truncate text-label">{title}</span>
+        {waiting || busy ? <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", waiting ? "bg-warning-text" : "animate-live bg-live")} />
+          : s.unread && !isActive && <DoneMark />}
       </div>
-      <div className="flex gap-1 text-caption text-ink-soft">
-        <span className="truncate">{place(s)}</span>
-        <span className="shrink-0 tabular-nums">· {timeAgo(s.updated_at)}</span>
+      <div className="flex gap-2 text-caption text-ink-soft">
+        {/* What it wants or does says more than where it is. */}
+        {(waiting || busy) && s.step ? <span className={cx("min-w-0 flex-1 truncate font-mono", waiting && "text-warning-text")} data-testid="step">{s.step}</span>
+          : waiting || s.status === "starting" ? <span className="min-w-0 flex-1 truncate">{waiting ? "Needs approval" : "Setting up"}</span>
+          : <span className="flex min-w-0 flex-1 gap-1.5" data-testid="place">
+              <span className="truncate">{place(s)}</span>
+              {more > 0 && <span className="shrink-0 tabular-nums" aria-label={`and ${more} more`}>+{more}</span>}
+            </span>}
+        <span className="shrink-0 tabular-nums">{timeAgo(s.active_at).replace(" ago", "")}</span>
       </div>
-      {broken ? <div className="mt-1"><Badge status="error">Broken</Badge></div>
-        : s.status !== "ended" && s.status !== "idle" && <div className="mt-1"><SessionBadge s={s.status} /></div>}
+      {s.workspace_status === "error" && <div className="mt-1"><Badge status="error">Broken</Badge></div>}
       </>}
     </NavLink>
   );
@@ -241,21 +255,35 @@ const groups: { name: string; has: (s: Session) => boolean }[] = [
   { name: "Recent", has: (s) => s.status === "idle" || s.status === "ended" },
 ];
 
+const SEARCH_FROM = 8; // sessions; fewer are seen at a glance
+
 export function SessionList() {
   const q = useSessions();
+  const [search, setSearch] = useState("");
+  const all = q.data ?? [];
+  const searchable = all.length >= SEARCH_FROM;
+  const needle = searchable ? search.trim().toLowerCase() : "";
+  const found = needle ? all.filter((s) => `${s.title || "New session"} ${place(s)} ${s.repos?.join(" ") ?? ""}`.toLowerCase().includes(needle)) : all;
   return (
-    <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">
-      <ErrorText error={q.error} />
-      {q.data?.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No sessions yet.</p>}
-      {groups.map((g) => {
-        const list = q.data?.filter(g.has) ?? [];
-        return list.length > 0 && (
-          <section key={g.name} className="mb-3">
-            <h2 className="px-2.5 pb-1 text-caption font-medium text-ink-soft">{g.name}</h2>
-            <div className="space-y-0.5">{list.map((s) => <SessionRow key={s.id} s={s} />)}</div>
-          </section>
-        );
-      })}
-    </div>
+    <>
+      {searchable && (
+        <input type="search" aria-label="Search sessions" placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
+          onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearch(""); } }} />
+      )}
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">
+        <ErrorText error={q.error} />
+        {q.data?.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No sessions yet.</p>}
+        {needle && found.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No session matches.</p>}
+        {groups.map((g) => {
+          const list = found.filter(g.has);
+          return list.length > 0 && (
+            <section key={g.name} className="mb-3">
+              <h2 className="px-2.5 pb-1 text-caption font-medium text-ink-soft">{g.name}</h2>
+              <div className="space-y-0.5">{list.map((s) => <SessionRow key={s.id} s={s} />)}</div>
+            </section>
+          );
+        })}
+      </div>
+    </>
   );
 }

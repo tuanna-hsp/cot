@@ -38,7 +38,8 @@ export function useAlerts(sessions: Session[] | undefined, active?: string) {
   const looking = (s: Session) => visible && s.id === active;
 
   const n = sessions?.filter((s) => needs(s) && !looking(s)).length ?? 0;
-  useEffect(() => { document.title = n ? `(${n}) Cot` : "Cot"; }, [n]);
+  const title = active && (sessions?.find((s) => s.id === active)?.title || "New session");
+  useEffect(() => { document.title = `${n ? `(${n}) ` : ""}${title ? `${title} – Cot` : "Cot"}`; }, [n, title]);
 
   useEffect(() => {
     if (!sessions) return;
@@ -49,7 +50,7 @@ export function useAlerts(sessions: Session[] | undefined, active?: string) {
     for (const s of sessions) {
       const what = now.get(s.id);
       if (!what || what === before.get(s.id) || looking(s)) continue;
-      const note = new Notification(s.title || "New session", { body: what, tag: s.id, icon: "/favicon.svg" });
+      const note = new Notification(s.title || "New session", { body: s.status === "waiting_permission" && s.step ? `${what}: ${s.step}` : what, tag: s.id, icon: "/favicon.svg" });
       note.onclick = () => { window.focus(); nav(`/sessions/${s.id}`); note.close(); };
     }
   }, [sessions]); // eslint-disable-line

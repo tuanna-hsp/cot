@@ -47,6 +47,8 @@ type Harness struct {
 	// ConfigDirEnv is the variable pointing the CLI at its config dir for
 	// DirMountRW / CopyInWriteback.
 	ConfigDirEnv string `json:"config_dir_env,omitempty"`
+	// LoginFile is the file in ConfigDirEnv that exists while logged in.
+	LoginFile string `json:"-"`
 	// LoginHint tells the user how to obtain the credential.
 	LoginHint string `json:"login_hint,omitempty"`
 	// StatusCmd verifies the credential inside a sandbox (Milestone 2).
@@ -76,7 +78,7 @@ var builtin = []Harness{
 		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
 		TokenEnv:    "CLAUDE_CODE_OAUTH_TOKEN",
 		TokenPrefix: "sk-ant-oat",
-		LoginHint:   "run `claude setup-token` in a terminal, finish the browser login, and save the token it prints at the end (starts with sk-ant-oat), not the code from the browser page",
+		LoginHint:   "Run `claude setup-token` in a terminal and finish the login in the browser. Then add the token it prints at the end (it starts with `sk-ant-oat`), not the code from the browser page.",
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
 		InstallHint: "npm install -g @agentclientprotocol/claude-agent-acp",
@@ -84,7 +86,8 @@ var builtin = []Harness{
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
 		ConfigDirEnv: "CODEX_HOME",
-		LoginHint:    "run `codex login --device-auth` in a session's Terminal tab; the login is kept in your vault for all your sessions",
+		LoginFile:    "auth.json",
+		LoginHint:    "Run `codex login --device-auth` in the terminal of any session. The login is kept in your vault for all your sessions.",
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
 		InstallHint:  "npm install -g @agentclientprotocol/codex-acp",
@@ -92,7 +95,7 @@ var builtin = []Harness{
 	{
 		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,
 		TokenEnv:  "OPENAI_API_KEY",
-		LoginHint: "paste an API key into `cot auth set-token openai`",
+		LoginHint: "Create an API key at platform.openai.com and add it here. Codex and other tools in your sessions use it.",
 	},
 	{
 		ID: "gh", DisplayName: "GitHub CLI / git over HTTPS", Strategy: EnvToken,
@@ -103,7 +106,7 @@ var builtin = []Harness{
 	{
 		ID: "echo", DisplayName: "Echo (test agent, no AI)", Strategy: None,
 		ACPCommand: []string{"/usr/local/bin/cot-agent", "acp-echo"},
-		LoginHint:  "built in: needs no credentials",
+		LoginHint:  "Built in: needs no credentials.",
 	},
 }
 

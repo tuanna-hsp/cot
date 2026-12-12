@@ -100,7 +100,7 @@ export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; v
               if (p) { if (!picked.has(pickKey(p))) toggle(p); setQ(""); }
             }}
           />
-          <div className="mt-1 max-h-72 overflow-y-auto">
+          <div className="mt-1 max-h-[min(18rem,40vh)] overflow-y-auto">
             {url && !known && row({ pick: url, note: "clone" })}
             {envRows.some(match) && <>{head("In this environment")}{envRows.filter(match).map(row)}</>}
             {github ? (

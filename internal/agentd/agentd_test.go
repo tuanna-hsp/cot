@@ -240,3 +240,33 @@ func TestBadCommand(t *testing.T) {
 		t.Fatalf("state %s", s.Info().State)
 	}
 }
+
+// The agent may end the turn as soon as it hears of the cancel. The session must
+// not go back to running after that: it would refuse every later message.
+func TestCancelWhileWaitingLeavesSessionIdle(t *testing.T) {
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{Manager: mgr, Token: token}).Handler())
+	defer ts.Close()
+	c := client{t, ts.URL}
+	exe, _ := os.Executable()
+	c.do("POST", "/v1/sessions", proto.StartSessionReq{
+		ID: "s1", Harness: "echo", Command: []string{exe}, Cwd: t.TempDir(), UID: uint32(os.Getuid()),
+		Env: map[string]string{"COT_TEST_ECHO": "1"},
+	}, 201)
+	evs := stream(t, ts.URL, "s1", 0, func(e proto.Event) bool { return e.Kind == proto.KindSessionStarted })
+	last := evs[len(evs)-1].Seq
+	for range 200 {
+		c.do("POST", "/v1/sessions/s1/prompt", proto.PromptReq{Text: "go"}, 204)
+		evs = stream(t, ts.URL, "s1", last, func(e proto.Event) bool { return e.Kind == proto.KindPermissionReq })
+		last = evs[len(evs)-1].Seq
+		c.do("POST", "/v1/sessions/s1/cancel", nil, 204)
+		evs = stream(t, ts.URL, "s1", last, func(e proto.Event) bool { return e.Kind == proto.KindTurnCompleted })
+		last = evs[len(evs)-1].Seq
+		if !strings.Contains(kinds(evs), proto.KindPermissionRes) {
+			t.Fatalf("the turn ended before its permission request: %s", kinds(evs))
+		}
+	}
+}

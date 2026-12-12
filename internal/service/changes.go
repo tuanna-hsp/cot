@@ -51,6 +51,9 @@ type Totals struct {
 	// RepoCount counts all repositories; Branch is the first one's.
 	RepoCount int    `json:"repo_count"`
 	Branch    string `json:"branch,omitempty"`
+	// Git is each repository without its patch: what is left to commit, push
+	// or open a pull request for. Only stored, for the session page.
+	Git []RepoChanges `json:"git,omitempty"`
 }
 
 // Changes is what a session changed.
@@ -237,7 +240,14 @@ func (s *Service) collectChanges(ctx context.Context, owner *store.User, x *stor
 	return out, nil
 }
 
-func (s *Service) saveTotals(ctx context.Context, sessionID string, t Totals) json.RawMessage {
+func (s *Service) saveTotals(ctx context.Context, sessionID string, c Changes) json.RawMessage {
+	t := c.Totals
+	for _, r := range c.Repos {
+		if r.Error == "" {
+			r.Patch, r.Commits = "", ""
+			t.Git = append(t.Git, r)
+		}
+	}
 	b, _ := json.Marshal(t)
 	if err := s.Store.SetSessionChanges(ctx, sessionID, b); err != nil {
 		s.Log.Warn("store change totals", "session", sessionID, "err", err)
@@ -266,7 +276,8 @@ func (s *Service) refreshTotals(sessionID string) {
 		s.Log.Debug("change totals", "session", sessionID, "err", err)
 		return
 	}
-	b := s.saveTotals(ctx, sessionID, c.Totals)
+	s.findPRs(ctx, owner, c.Repos)
+	b := s.saveTotals(ctx, sessionID, c)
 	// Only here: clients that show the changes load them again on this event.
 	s.publish(sessionID, &store.SessionEvent{TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: KindChanges, Payload: b})
 }
@@ -299,185 +310,38 @@ func (s *Service) SessionChanges(ctx context.Context, actor *store.User, id, sco
 	if err != nil {
 		return c, err
 	}
+	s.findPRs(ctx, actor, c.Repos)
 	if scope == "all" {
-		s.saveTotals(ctx, e.ID, c.Totals)
-	}
-	if tok := s.githubToken(ctx, actor); tok != "" {
-		var wg sync.WaitGroup
-		for i := range c.Repos {
-			r := &c.Repos[i]
-			if r.GitHub == "" || !r.Pushed || r.OnBase {
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				defer cancel()
-				pr, err := s.GitHub.FindPR(pctx, tok, r.GitHub, r.Branch)
-				if err != nil {
-					s.Log.Debug("find pull request", "err", err)
-				}
-				r.PR = pr
-			}()
-		}
-		wg.Wait()
+		s.saveTotals(ctx, e.ID, c)
 	}
 	return c, nil
 }
 
-// ---------------------------------------------------------------------------
-// Commit, push, pull request
-
-// GitReq is an action on one repository of a session.
-type GitReq struct {
-	Path    string `json:"path"`
-	Message string `json:"message,omitempty"` // commit
-	Title   string `json:"title,omitempty"`   // pull request
-	Body    string `json:"body,omitempty"`
-	Draft   bool   `json:"draft,omitempty"`
-}
-
-// ensureBranch moves off the base branch $2 to work branch $3, creating it if
-// needed, so that nothing is committed or pushed to the base branch.
-const ensureBranch = `set -e
-cd "$1"
-cur=$(git symbolic-ref -q --short HEAD) || cur=
-if [ -z "$cur" ] || [ "$cur" = "$2" ] || [ "refs/remotes/origin/$cur" = "$(git symbolic-ref -q refs/remotes/origin/HEAD)" ]; then
-  if git rev-parse -q --verify "refs/heads/$3" >/dev/null; then echo "the branch $3 already exists; switch to it first" >&2; exit 1; fi
-  git switch -q -c "$3"
-fi
-`
-
-const commitScript = ensureBranch + `
-git add -A
-if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then echo "there is nothing to commit" >&2; exit 1; fi
-git commit -q -m "$4"`
-
-const pushScript = ensureBranch + `
-git config --get remote.origin.url >/dev/null || { echo "this repository has no remote to push to" >&2; exit 1; }
-git rev-parse -q --verify HEAD >/dev/null || { echo "there are no commits to push" >&2; exit 1; }
-git push -q -u origin "HEAD:refs/heads/$(git symbolic-ref --short HEAD)"`
-
-// gitTarget prepares a Git action: the agent must not be in a turn, and the
-// repository must be one of the session's.
-func (s *Service) gitTarget(ctx context.Context, actor *store.User, id, repoPath string) (*store.Session, *store.Sandbox, store.SessionRepo, error) {
-	var none store.SessionRepo
-	e, x, err := s.resumed(ctx, actor, id)
-	if err != nil {
-		return nil, nil, none, err
+// findPRs looks up the pull requests of the repositories' branches.
+func (s *Service) findPRs(ctx context.Context, owner *store.User, repos []RepoChanges) {
+	tok := s.githubToken(ctx, owner)
+	if tok == "" {
+		return
 	}
-	if e.Status == store.SessionRunning || e.Status == store.SessionWaiting {
-		return nil, nil, none, ErrBusy
-	}
-	repos, err := s.knownRepos(ctx, x, id)
-	if err != nil {
-		return nil, nil, none, err
-	}
-	for _, r := range repos {
-		if r.Path == repoPath {
-			s.ensureGitIdentity(ctx, actor)
-			return e, x, r, nil
+	var wg sync.WaitGroup
+	for i := range repos {
+		r := &repos[i]
+		if r.GitHub == "" || !r.Pushed || r.OnBase {
+			continue
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			pr, err := s.GitHub.FindPR(pctx, tok, r.GitHub, r.Branch)
+			if err != nil {
+				s.Log.Debug("find pull request", "err", err)
+			}
+			r.PR = pr
+		}()
 	}
-	return nil, nil, none, invalid("this session has no repository at %s", repoPath)
-}
-
-// pushDenied reports whether GitHub refused a push for lack of permission.
-func pushDenied(err error) bool {
-	ge, ok := err.(*gitError)
-	return ok && strings.Contains(ge.Msg, "https://github.com/") && strings.Contains(ge.Msg, "returned error: 403")
-}
-
-func gitFailed(err error) error {
-	if ge, ok := err.(*gitError); ok {
-		return invalid("%s", ge.Msg)
-	}
-	return err
-}
-
-// Commit commits everything in a repository.
-func (s *Service) Commit(ctx context.Context, actor *store.User, id string, req GitReq) error {
-	msg := strings.TrimSpace(req.Message)
-	if msg == "" {
-		return invalid("a commit message is required")
-	}
-	e, x, r, err := s.gitTarget(ctx, actor, id, req.Path)
-	if err != nil {
-		return err
-	}
-	defer s.trackAttach(x.ID)()
-	if _, err := s.git(ctx, actor, x, 5*time.Minute, commitScript, r.Path, r.BaseBranch, e.Branch, msg); err != nil {
-		return gitFailed(err)
-	}
-	go s.refreshTotals(e.ID)
-	return nil
-}
-
-// Push pushes the repository's work branch. It never forces.
-func (s *Service) Push(ctx context.Context, actor *store.User, id string, req GitReq) error {
-	e, x, r, err := s.gitTarget(ctx, actor, id, req.Path)
-	if err != nil {
-		return err
-	}
-	defer s.trackAttach(x.ID)()
-	return s.push(ctx, actor, x, e, r)
-}
-
-func (s *Service) push(ctx context.Context, actor *store.User, x *store.Sandbox, e *store.Session, r store.SessionRepo) error {
-	if _, err := s.git(ctx, actor, x, 10*time.Minute, pushScript, r.Path, r.BaseBranch, e.Branch); err != nil {
-		if pushDenied(err) {
-			return invalid("GitHub did not let your token push to %s. Give the token read and write access to Contents and Pull requests for this repository, or save a new token on the Credentials page, then try again", repoLabel(r))
-		}
-		return gitFailed(err)
-	}
-	s.Audit.Record(ctx, actor.ID, "git.push", "session", e.ID, map[string]any{"repo": repoLabel(r)})
-	return nil
-}
-
-// CreatePR pushes the branch and opens a pull request with the actor's token.
-func (s *Service) CreatePR(ctx context.Context, actor *store.User, id string, req GitReq) (*github.PR, error) {
-	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		return nil, invalid("a title is required")
-	}
-	e, x, r, err := s.gitTarget(ctx, actor, id, req.Path)
-	if err != nil {
-		return nil, err
-	}
-	tok, err := s.needGitHub(ctx, actor)
-	if err != nil {
-		return nil, err
-	}
-	defer s.trackAttach(x.ID)()
-	c := s.repoChanges(ctx, actor, x, r, "all", 0)
-	switch {
-	case c.Error != "":
-		return nil, invalid("%s", c.Error)
-	case c.GitHub == "":
-		return nil, invalid("pull requests need a github.com remote")
-	case c.Uncommitted > 0:
-		return nil, invalid("commit your changes first")
-	case c.Ahead == 0:
-		return nil, invalid("there are no commits to open a pull request with")
-	case c.Base == "":
-		return nil, invalid("the base branch is not known; ask the agent to open the pull request")
-	}
-	if err := s.push(ctx, actor, x, e, r); err != nil {
-		return nil, err
-	}
-	if c = s.repoChanges(ctx, actor, x, r, "all", 0); c.OnBase || c.Error != "" {
-		return nil, invalid("could not determine the pushed branch %s", c.Error)
-	}
-	if pr, err := s.GitHub.FindPR(ctx, tok, c.GitHub, c.Branch); err == nil && pr != nil && (pr.State == "open" || pr.State == "draft") {
-		return pr, nil
-	}
-	pr, err := s.GitHub.CreatePR(ctx, tok, c.GitHub, github.NewPR{Title: title, Body: strings.TrimSpace(req.Body), Head: c.Branch, Base: c.Base, Draft: req.Draft})
-	if err != nil {
-		return nil, ghErr(err)
-	}
-	s.Audit.Record(ctx, actor.ID, "git.pull_request", "session", e.ID, map[string]any{"url": pr.URL})
-	return pr, nil
+	wg.Wait()
 }
 
 // ---------------------------------------------------------------------------

@@ -53,7 +53,7 @@ Still to come in Milestone 1:
 
 - `cot-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `cotd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
 - `cotd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
-- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. It also covers templates, snapshots, credentials, users and the audit log.
+- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers templates, snapshots, credentials, users and the audit log.
 - Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
 
 Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
@@ -65,7 +65,7 @@ In a session you can:
 - **Keep writing while the agent works.** Messages wait in a queue, which you can edit, and are sent one by one as turns finish. "Stop and send" interrupts the agent. Stop (or Esc) holds the rest of the queue back.
 - **Attach images**: paste, drop or pick them.
 - **See the context usage** once it is half full, and compact the conversation.
-- **Review the changes** per repository, comment on lines and send the comments to the agent, then commit, push and open a pull request. Cot never commits to the base branch and never force-pushes.
+- **Review the changes** per repository, comment on lines and send the comments to the agent, then have the agent commit, push and open a pull request with the button above the message box. Cot tells the agent not to commit to the base branch and never to force-push. To enforce it, protect the branch on GitHub.
 - **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.
 

@@ -330,15 +330,6 @@ func (s *Service) ResumeSession(ctx context.Context, actor *store.User, id strin
 	return s.Store.GetSession(ctx, e.ID)
 }
 
-// SessionShell opens a terminal in a session's sandbox, resuming it first.
-func (s *Service) SessionShell(ctx context.Context, actor *store.User, id string, req ShellReq) (AttachFunc, error) {
-	e, err := s.ResumeSession(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	return s.SandboxShell(ctx, actor, e.Sandbox, req)
-}
-
 // pausable reports whether a sandbox's sessions are all inactive and since
 // when. Sessions that work or wait for an approval are never paused.
 func (s *Service) pausable(ctx context.Context, x *store.Sandbox) (bool, time.Time) {
@@ -521,10 +512,14 @@ done
 echo ok`
 
 func (s *Service) execAsDev(ctx context.Context, x *store.Sandbox, script string, args ...string) (runner.ExecResult, error) {
+	return s.execAsDevWith(ctx, x, "", script, args...)
+}
+
+func (s *Service) execAsDevWith(ctx context.Context, x *store.Sandbox, stdin, script string, args ...string) (runner.ExecResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.Runner.Exec(ctx, x.DriverRef, runner.ExecReq{
-		Command: append([]string{"sh", "-c", script, "sh"}, args...), UID: 1000, Cwd: "/home/dev",
+		Command: append([]string{"sh", "-c", script, "sh"}, args...), UID: 1000, Cwd: "/home/dev", Stdin: stdin,
 		Env: map[string]string{"GIT_OPTIONAL_LOCKS": "0"}})
 }
 

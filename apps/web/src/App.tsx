@@ -181,6 +181,7 @@ export function App() {
           <Route path="/" element={<NewSessionPage />} />
           <Route path="/sessions/:id" element={<SessionPage />} />
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
+          <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />

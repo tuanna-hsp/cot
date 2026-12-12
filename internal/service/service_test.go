@@ -35,6 +35,7 @@ func setup(t *testing.T) *env {
 	fr := fake.New()
 	svc := &Service{Store: st, Runner: fr, RunnerID: "local", Harnesses: harness.Builtin(),
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: Defaults{MaxRunning: 2}, Log: log}
+	svc.GitHub.BaseURL = "http://127.0.0.1:1" // never the real one
 	if err := svc.RegisterRunner(ctx); err != nil {
 		t.Fatal(err)
 	}

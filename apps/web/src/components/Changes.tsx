@@ -51,18 +51,24 @@ function CommentText({ c, onRemove, where }: { c: Comment; onRemove: () => void;
 
 type Review = { comments: Comment[]; add: (c: Omit<Comment, "id">) => void; remove: (id: string) => void };
 
-function FileDiff({ f, repo, review }: { f: DiffFile; repo: string; review: Review }) {
+function FileDiff({ f, repo, session, review }: { f: DiffFile; repo: string; session: string; review: Review }) {
   const comments = review.comments.filter((c) => c.repo === repo && c.file === f.path);
   const [open, setOpen] = useState(f.lines.length <= LARGE || comments.length > 0);
   const [writing, setWriting] = useState<DiffLine | null>(null);
   return (
     <div className="on-machine overflow-hidden rounded-tile bg-machine text-machine-ink shadow-machine" data-testid="file-diff">
-      <button className="flex w-full items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <div className="flex items-center">
+      <button className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Chevron open={open} className="text-machine-ink-soft" />
         <span className="min-w-0 flex-1 truncate font-mono text-code-small" title={f.path}>{f.from && `${f.from} → `}{f.path}</span>
         {f.status !== "modified" && <span className="text-caption text-machine-ink-soft">{f.status}</span>}
         <Totals machine c={{ additions: f.adds, deletions: f.dels }} />
       </button>
+      {f.status !== "deleted" && !f.binary && (
+        <Link to={`/sessions/${session}/files?file=${encodeURIComponent(`${repo}/${f.path}`)}`} aria-label={`Edit ${f.path}`}
+          className="mr-1.5 shrink-0 rounded-pill px-2 py-0.5 text-caption text-machine-ink-soft transition-colors duration-150 hover:bg-machine-raised hover:text-machine-ink">Edit</Link>
+      )}
+      </div>
       {open && (
         <div className="overflow-x-auto border-t border-machine-line py-1 font-mono text-code-small">
           {f.binary ? <p className="px-3 py-1 text-machine-ink-soft">Binary file</p> : f.lines.length === 0 ? <p className="px-3 py-1 text-machine-ink-soft">No text changes</p> : (
@@ -110,7 +116,7 @@ function FileDiff({ f, repo, review }: { f: DiffFile; repo: string; review: Revi
 
 const prTone = { open: "success", draft: "neutral", merged: "success", closed: "neutral" } as const;
 
-function PRBadge({ pr }: { pr: PullRequest }) {
+export function PRBadge({ pr }: { pr: PullRequest }) {
   const c = pr.checks;
   return (
     <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex flex-wrap items-center gap-1.5 rounded-pill hover:underline" title={pr.title} data-testid="pull-request">
@@ -120,86 +126,7 @@ function PRBadge({ pr }: { pr: PullRequest }) {
   );
 }
 
-function RepoActions({ s, r, busy, reload }: { s: Session; r: RepoChanges; busy: boolean; reload: () => void }) {
-  const toast = useToast();
-  const [form, setForm] = useState<"commit" | "pr" | null>(null);
-  const [message, setMessage] = useState("");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [draft, setDraft] = useState(false);
-  const fail = { onError: () => reload() };
-  const done = (text: string) => { setForm(null); toast(text); reload(); };
-  const commit = useMutation({
-    mutationFn: async (push: boolean) => {
-      await post(`/sessions/${s.id}/commit`, { path: r.path, message });
-      if (push) await post(`/sessions/${s.id}/push`, { path: r.path });
-      return push;
-    },
-    onSuccess: (pushed) => { setMessage(""); done(pushed ? "Committed and pushed" : "Committed"); }, ...fail,
-  });
-  const push = useMutation({ mutationFn: () => post(`/sessions/${s.id}/push`, { path: r.path }), onSuccess: () => done("Pushed"), ...fail });
-  const create = useMutation({
-    mutationFn: () => post<PullRequest>(`/sessions/${s.id}/pr`, { path: r.path, title, body, draft }),
-    onSuccess: (pr) => done(`Pull request #${pr.number} is open`), ...fail,
-  });
-  const ask = useMutation({
-    mutationFn: () => post(`/sessions/${s.id}/prompt`, { text: `Commit all changes in ${r.path} with a clear message that follows the repository's conventions. Do not push.` }),
-    onError: (e) => toast((e as Error).message, "error"),
-  });
-
-  const openPR = r.pr && (r.pr.state === "open" || r.pr.state === "draft");
-  const canPush = !!r.remote && r.unpushed > 0;
-  const canPR = !!r.github && !!r.base && r.ahead > 0 && !openPR;
-  const pending = commit.isPending || push.isPending || create.isPending || ask.isPending;
-  const off = busy || pending;
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {r.pr && <PRBadge pr={r.pr} />}
-        {r.uncommitted > 0 && (
-          <Button size="sm" variant={form ? "secondary" : "primary"} disabled={off} onClick={() => { setMessage(message || (s.title && s.title !== r.last_commit ? s.title : "")); setForm(form === "commit" ? null : "commit"); }}>Commit…</Button>
-        )}
-        {canPush && <Button size="sm" disabled={off} busy={push.isPending} onClick={() => push.mutate()}>Push {r.unpushed} commit{r.unpushed > 1 ? "s" : ""}</Button>}
-        {canPR && (
-          <Button size="sm" variant={r.uncommitted || form ? "secondary" : "primary"} disabled={off || r.uncommitted > 0} title={r.uncommitted ? "Commit your changes first" : undefined}
-            onClick={() => {
-              const subjects = (r.commits ?? "").split("\n").filter(Boolean);
-              setTitle(title || (subjects.length === 1 ? subjects[0] : s.title || r.last_commit || ""));
-              setBody(body || (subjects.length > 1 ? subjects.reverse().map((c) => `- ${c}`).join("\n") : ""));
-              setForm(form === "pr" ? null : "pr");
-            }}>
-            Create pull request…
-          </Button>
-        )}
-        {busy && (r.uncommitted > 0 || canPush || canPR) && <span className="text-caption text-ink-soft">Available when the agent is done.</span>}
-      </div>
-      {form === "commit" && r.uncommitted > 0 && (
-        <form className="space-y-2.5 rounded-tile p-3 shadow-hairline" onSubmit={(e) => { e.preventDefault(); commit.mutate(false); }}>
-          <textarea aria-label="Commit message" className={cx(inputCls, "min-h-16 font-mono text-code")} placeholder="Commit message" value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" type="submit" variant="primary" disabled={off || !message.trim()} busy={commit.isPending}>Commit {r.uncommitted} file{r.uncommitted > 1 ? "s" : ""}</Button>
-            {r.remote && <Button size="sm" type="button" disabled={off || !message.trim()} onClick={() => commit.mutate(true)}>Commit and push</Button>}
-            <Button size="sm" type="button" variant="ghost" disabled={off} onClick={() => { setForm(null); ask.mutate(); }}>Let the agent commit</Button>
-          </div>
-        </form>
-      )}
-      {form === "pr" && canPR && (
-        <form className="space-y-2.5 rounded-tile p-3 shadow-hairline" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-          <p className="text-ink-soft">Pushes <span className="font-mono text-code-small text-ink-medium">{r.on_base ? "a new branch" : r.branch}</span> and opens a pull request into <span className="font-mono text-code-small text-ink-medium">{r.base}</span> of {r.github}.</p>
-          <input aria-label="Pull request title" className={inputCls} placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
-          <textarea aria-label="Pull request description" className={cx(inputCls, "min-h-24")} placeholder="Description (Markdown)" value={body} onChange={(e) => setBody(e.target.value)} />
-          <div className="flex items-center gap-3">
-            <Button size="sm" type="submit" variant="primary" disabled={off || !title.trim()} busy={create.isPending}>Create pull request</Button>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} /> Draft</label>
-          </div>
-        </form>
-      )}
-      <ErrorText error={commit.error ?? push.error ?? create.error} />
-    </div>
-  );
-}
-
-function Repo({ s, r, busy, reload, only, review }: { s: Session; r: RepoChanges; busy: boolean; reload: () => void; only: boolean; review: Review }) {
+function Repo({ s, r, only, review }: { s: Session; r: RepoChanges; only: boolean; review: Review }) {
   const files = useMemo(() => parsePatch(r.patch), [r.patch]);
   // The agent may have changed the line since.
   const lost = review.comments.filter((c) => c.repo === r.path && !files.some((f) => f.path === c.file && f.lines.some((l) => isOn(c, l))));
@@ -216,7 +143,7 @@ function Repo({ s, r, busy, reload, only, review }: { s: Session; r: RepoChanges
       </button>
       {show && (
         <>
-          <RepoActions s={s} r={r} busy={busy} reload={reload} />
+          {r.pr && <PRBadge pr={r.pr} />}
           {r.error && <ErrorText error={r.error} />}
           {only && idle && <p className="py-2 text-ink-soft">No changes yet.</p>}
           {lost.length > 0 && (
@@ -225,7 +152,7 @@ function Repo({ s, r, busy, reload, only, review }: { s: Session; r: RepoChanges
               {lost.map((c) => <CommentText key={c.id} c={c} where onRemove={() => review.remove(c.id)} />)}
             </div>
           )}
-          {files.map((f) => <FileDiff key={`${f.path}:${f.adds}:${f.dels}`} f={f} repo={r.path} review={review} />)}
+          {files.map((f) => <FileDiff key={`${f.path}:${f.adds}:${f.dels}`} f={f} repo={r.path} session={s.id} review={review} />)}
           {r.truncated && <Caution>The diff is too large to show in full. {r.files} files changed; use the terminal to see the rest.</Caution>}
         </>
       )}
@@ -282,14 +209,13 @@ export function ChangesPanel({ s }: { s: Session }) {
               <svg className="size-3.5" viewBox="0 0 14 14" fill="none" aria-hidden><path d="M11.8 7A4.8 4.8 0 1 1 10.2 3.4L11.8 5M11.8 2v3h-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
             )}
           </IconButton>
-          <Link to={`/sessions/${s.id}`} aria-label="Close changes" className="grid size-7 place-items-center rounded-pill text-ink-soft hover:bg-fill hover:text-ink"><CloseIcon /></Link>
         </div>
       </div>
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pt-1 pb-4">
         {q.isLoading && <p className="flex items-center gap-2 text-ink-soft"><Spinner /> {s.workspace_status === "running" ? "Looking for changes…" : "Opening the environment…"}</p>}
         <ErrorText error={q.error} />
         {q.data && repos.length === 0 && <p className="py-2 text-ink-soft">This session has no Git repositories.</p>}
-        {repos.map((r) => <Repo key={r.path} s={s} r={r} busy={busy} reload={reload} only={repos.length === 1} review={review} />)}
+        {repos.map((r) => <Repo key={r.path} s={s} r={r} only={repos.length === 1} review={review} />)}
       </div>
       {comments.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5" data-testid="review">

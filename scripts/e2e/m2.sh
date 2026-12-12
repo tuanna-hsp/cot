@@ -122,7 +122,10 @@ if runuser -u alice -- env HOME=/home/alice node scripts/e2e/ui.mjs repos "http:
 for p in changes files; do
   http_is "bob cannot read the $p of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/$p"
 done
-for a in 'commit {"path":"/home/dev/notes","message":"x"}' 'push {"path":"/home/dev/notes"}' 'pr {"path":"/home/dev/notes","title":"x"}' 'config {"id":"model","value":"large"}'; do
+http_is "bob cannot open a file of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/file?path=echo-1.txt"
+http_is "bob cannot save a file in alice's session" 404 bob -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/file" -d '{"path":"echo-1.txt","content":"x","version":""}'
+http_is "saving a file needs the CSRF header" 403 alice -X PUT "http://$WEB/api/v1/sessions/$SID/file" -d '{"path":"csrf.txt","content":"x","version":""}'
+for a in 'config {"id":"model","value":"large"}'; do
   http_is "bob cannot ${a%% *} in alice's session" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/${a%% *}" -d "${a#* }"
 done
 

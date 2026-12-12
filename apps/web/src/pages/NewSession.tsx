@@ -7,7 +7,7 @@ import { useImages } from "../lib/images";
 import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Button, cx, Empty, ErrorText, Panel, pillSelectCls, Spinner } from "../components/ui";
+import { Button, cx, Empty, ErrorText, Inline, Panel, pillSelectCls, Spinner } from "../components/ui";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
@@ -21,6 +21,13 @@ function rememberedRepos(env: string): RepoPick[] {
   } catch {
     return [];
   }
+}
+
+// The agent's own default comes first. It stays "" so that the agent decides,
+// also when its settings change.
+function modeChoices(m: NonNullable<HarnessOptions[string]["modes"]>) {
+  const usual = m.availableModes.find((x) => x.id === m.currentModeId);
+  return [{ id: "", name: usual ? `${usual.name} (default)` : "Default mode" }, ...m.availableModes.filter((x) => x !== usual)];
 }
 
 // The home page: say what you want done; Cot prepares a private copy of
@@ -99,6 +106,7 @@ export function NewSessionPage() {
               submit();
             }}
           >
+            <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
             <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
               <Attachments images={img.images} onRemove={img.remove} />
               <textarea
@@ -123,7 +131,7 @@ export function NewSessionPage() {
                     <OptionSelects
                       config={options.config}
                       values={config}
-                      modes={options.modes ? [{ id: "", name: "Default mode" }, ...options.modes.availableModes] : undefined}
+                      modes={options.modes && modeChoices(options.modes)}
                       mode={mode}
                       onConfig={(id, value) => setConfig((c) => ({ ...c, [id]: value }))}
                       onMode={setMode}
@@ -153,15 +161,12 @@ export function NewSessionPage() {
                 </select>
               </label>
             </div>
-            <div className="px-1">
-              <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
-            </div>
             {agent && !connected(agent) && (
               <p className="px-1 text-warning-text">
                 {agent.display_name} is not connected. <Link className="underline underline-offset-2" to="/credentials">Add your token</Link> first.
               </p>
             )}
-            {agent?.strategy === "dir_mount_rw" && <p className="px-1 text-ink-soft">First time with {agent.display_name}? {agent.login_hint}</p>}
+            {agent?.strategy === "dir_mount_rw" && !auth.data?.find((a) => a.id === agent.id)?.connection && <p className="px-1 text-ink-soft">First time with {agent.display_name}? <Inline text={agent.login_hint ?? ""} /></p>}
             <ErrorText error={start.error ?? img.error} />
           </form>
         )}

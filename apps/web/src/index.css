@@ -32,7 +32,7 @@
   --color-machine-ink: #ececea;
   --color-machine-ink-soft: #8c9489;
   --color-machine-line: #ececea24;
-  --color-live: #36a34d;
+  --color-live: #2b8a3f;
   --color-machine-live: #56c271;
   --color-machine-working: #e89c6c;
   --color-success-text: #195c28;
@@ -92,12 +92,13 @@
   }
 }
 
-:root { color-scheme: light; --float: rgba(24, 29, 22, 0.14); }
+:root { color-scheme: light; --float: rgba(24, 29, 22, 0.14); --scroll: #181d164d; }
 
 /* public/theme.js sets data-theme before the first paint. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --float: rgba(0, 0, 0, 0.5);
+  --scroll: #ececea4d;
   --color-canvas: #0b0d0a;
   --color-ground: #191b18;
   --color-raised: #282c26;
@@ -125,6 +126,10 @@
 @layer base {
   html { background: var(--color-canvas); color: var(--color-ink); }
   body { @apply text-body; -webkit-font-smoothing: antialiased; }
+  /* Scrollbars show only where the pointer or the keyboard is. */
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  :is(:hover, :focus-visible) { scrollbar-color: var(--scroll) transparent; }
+  :is(.on-machine, .markdown pre, .xterm) { --scroll: #ececea4d; }
   button, select, summary, input[type="checkbox"] { cursor: pointer; }
   button:disabled, select:disabled { cursor: not-allowed; }
   ::placeholder { color: var(--color-ink-soft); opacity: 1; }

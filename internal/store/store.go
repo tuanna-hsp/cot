@@ -754,6 +754,13 @@ func (s *Store) UpsertAuthConnection(ctx context.Context, a *AuthConnection) err
 	return mapErr(err)
 }
 
+// SetAuthStatus records whether a credential worked. It keeps updated_at,
+// which is when the user last changed the credential.
+func (s *Store) SetAuthStatus(ctx context.Context, userID, harnessID, status string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE auth_connections SET status=?, last_verified_at=? WHERE user_id=? AND harness_id=?`, status, now(), userID, harnessID)
+	return err
+}
+
 // ListAuthConnections lists a user's connections.
 func (s *Store) ListAuthConnections(ctx context.Context, userID string) ([]*AuthConnection, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT user_id, harness_id, strategy, status, account_label, last_verified_at, updated_at FROM auth_connections WHERE user_id=? ORDER BY harness_id`, userID)

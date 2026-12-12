@@ -13,6 +13,17 @@ function flat(o: ConfigOption): Choice[] {
   return (o.options ?? []).flatMap((x) => ("options" in x ? x.options : [x]));
 }
 
+// "Default (recommended)" does not say which model it is; its description does.
+function modelName({ name, value, choices }: { name: string; value: string; choices: Choice[] }) {
+  const about = choices.find((c) => c.value === value)?.description?.split(" · ")[0];
+  return /^default/i.test(name) && about && about.length <= 24 ? about : name;
+}
+
+// Some descriptions begin with the name shown right above them.
+function aboutModel({ name, description }: Choice) {
+  return description?.split(" · ").filter((part, i) => i > 0 || part.trim().toLowerCase() !== name.trim().toLowerCase()).join(" · ");
+}
+
 // The permission mode, and one button for the model and everything else.
 export function OptionSelects({ config, values, modes, mode, disabled, onConfig, onMode }: {
   config?: ConfigOption[];
@@ -31,7 +42,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
   const model = options.find((x) => x.o.category === "model");
   const others = options.filter((x) => x !== model);
   // Only what differs from the usual: "Default" and "Off" say nothing.
-  const summary = [model?.name, ...others.filter((x) => !/^(default|off)$/i.test(x.name)).map((x) => (/^on$/i.test(x.name) ? x.o.name : x.name))].filter(Boolean).join(" · ") || "Options";
+  const summary = [model && modelName(model), ...others.filter((x) => !/^(default|off)$/i.test(x.name)).map((x) => (/^on$/i.test(x.name) ? x.o.name : x.name))].filter(Boolean).join(" · ") || "Options";
   return (
     <>
       {modes && modes.length > 0 && (
@@ -51,7 +62,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
                     <button key={c.value} type="button" role="radio" aria-checked={c.value === model.value} aria-label={c.name} disabled={disabled} className={menuItemCls} onClick={() => onConfig(model.o.id, c.value)}>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">{c.name}</span>
-                        {c.description && <span className="block text-caption text-ink-soft">{c.description}</span>}
+                        {aboutModel(c) && <span className="block text-caption text-ink-soft">{aboutModel(c)}</span>}
                       </span>
                       {c.value === model.value && <span aria-hidden>✓</span>}
                     </button>

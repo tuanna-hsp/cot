@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { diffLines } from "diff";
 import { get, imageURL, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
-import { Badge, Button, Caution, Chevron, CopyButton, cx, ErrorText, Spinner, useToast } from "./ui";
+import { changedLines, diffTotals } from "../lib/diff";
+import { Badge, Button, Caution, Chevron, CopyButton, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
 import { Totals } from "./Changes";
+import { GitActions } from "./GitActions";
 import { Composer } from "./Composer";
 import { ContextMeter, OptionSelects } from "./Options";
 
@@ -158,35 +159,38 @@ function StatusDot({ status }: { status?: string }) {
 
 const statusWord: Record<string, string> = { pending: "Waiting", in_progress: "Running", failed: "Failed" };
 
-const diffParts = (c: ToolContent) => diffLines(c.old_text ?? "", c.new_text ?? "");
-
 function Diff({ c }: { c: ToolContent }) {
-  const parts = useMemo(() => diffParts(c), [c.old_text, c.new_text]); // eslint-disable-line
+  const [full, setFull] = useState(false);
+  const lines = useMemo(() => changedLines(c.old_text ?? "", c.new_text ?? "", full), [c.old_text, c.new_text, full]);
   return (
     <div>
-      <div className="pb-1.5 font-mono text-code-small break-all text-machine-ink-soft">
-        {c.path} {c.old_text == null && "(new file)"}
-      </div>
+      <div className="mb-1 truncate font-mono text-code-small text-machine-ink-soft" title={c.path}>{c.path}{c.old_text == null && " (new file)"}</div>
       <pre className="max-h-96 overflow-auto text-code-small">
         <div className="w-max min-w-full">
-          {parts.map((part, i) =>
-            part.value
-              .replace(/\n$/, "")
-              .split("\n")
-              .map((line, j) => (
-                <div
-                  key={`${i}-${j}`}
-                  className={cx("px-1.5", part.added ? "bg-diff-add-tint text-diff-add" : part.removed ? "bg-diff-del-tint text-diff-del" : "text-machine-ink-soft")}
-                >
-                  {part.added ? "+ " : part.removed ? "- " : "  "}
-                  {line}
-                </div>
-              )),
-          )}
+          {lines.map((l, i) => l.t === "gap" ? (
+            <button key={i} type="button" className="block w-full bg-machine-raised px-1.5 text-left text-machine-ink-soft hover:text-machine-ink" onClick={() => setFull(true)}>
+              ⋯ {l.hidden} unchanged lines
+            </button>
+          ) : (
+            <div key={i} className={cx("px-1.5", l.t === "add" ? "bg-diff-add-tint text-diff-add" : l.t === "del" ? "bg-diff-del-tint text-diff-del" : "text-machine-ink-soft")}>
+              {l.t === "add" ? "+ " : l.t === "del" ? "- " : "  "}
+              {l.text}
+            </div>
+          ))}
         </div>
       </pre>
     </div>
   );
+}
+
+// The command a tool runs, if that is what it does.
+function commandOf(input: unknown) {
+  const c = (input as { command?: unknown } | null | undefined)?.command;
+  return Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : undefined;
+}
+
+function Command({ text }: { text: string }) {
+  return <pre className="overflow-auto text-code-small whitespace-pre-wrap"><span className="text-machine-ink-soft select-none">$ </span>{text}</pre>;
 }
 
 // What a tool was asked to do: a command, an edit or else its fields.
@@ -195,11 +199,12 @@ function ToolInput({ input }: { input: unknown }) {
   const v = input as Record<string, unknown>;
   const text = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : undefined);
   const path = text("file_path") ?? text("path");
-  if (Array.isArray(v.command) || text("command") !== undefined) {
+  const command = commandOf(v);
+  if (command !== undefined) {
     return (
       <>
         {text("description") && <p className="text-caption text-machine-ink-soft">{text("description")}</p>}
-        <pre className="overflow-auto text-code-small whitespace-pre-wrap"><span className="text-machine-ink-soft select-none">$ </span>{Array.isArray(v.command) ? v.command.join(" ") : text("command")}</pre>
+        <Command text={command} />
       </>
     );
   }
@@ -235,16 +240,13 @@ function ToolBody({ tool }: { tool: Tool }) {
 }
 
 function DiffTotals({ diffs }: { diffs: ToolContent[] }) {
-  const c = useMemo(() => {
-    const n = { additions: 0, deletions: 0 };
-    for (const p of diffs.flatMap(diffParts)) {
-      if (p.added) n.additions += p.count ?? 0;
-      if (p.removed) n.deletions += p.count ?? 0;
-    }
-    return n;
-  }, [diffs]);
+  const c = useMemo(() => diffs.map((d) => diffTotals(d.old_text ?? "", d.new_text ?? ""))
+    .reduce((a, b) => ({ additions: a.additions + b.additions, deletions: a.deletions + b.deletions }), { additions: 0, deletions: 0 }), [diffs]);
   return <Totals c={c} />;
 }
+
+const stepCls =
+  "-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-code px-2 py-1 text-left text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:cursor-default";
 
 // A quiet line while closed; its output is a machine panel.
 function ToolCard({ tool }: { tool: Tool }) {
@@ -255,7 +257,7 @@ function ToolCard({ tool }: { tool: Tool }) {
   return (
     <div data-testid="tool-call">
       <button
-        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-code px-2 py-1 text-left text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:cursor-default"
+        className={stepCls}
         aria-expanded={isOpen} disabled={empty} onClick={() => setOpen(!isOpen)}
       >
         <StatusDot status={tool.status} />
@@ -270,37 +272,140 @@ function ToolCard({ tool }: { tool: Tool }) {
   );
 }
 
+// Steps that only look around. A finished run of them folds into one line, so
+// that answers, edits and problems stand out.
+const routine: Record<string, (n: number) => string> = {
+  read: (n) => `read ${n} file${n > 1 ? "s" : ""}`,
+  search: (n) => `searched ${n === 1 ? "once" : `${n} times`}`,
+  execute: (n) => `ran ${n} command${n > 1 ? "s" : ""}`,
+  fetch: (n) => `fetched ${n} page${n > 1 ? "s" : ""}`,
+  other: (n) => `${n} other step${n > 1 ? "s" : ""}`,
+};
+const routineKind = (t: Tool) => (!t.kind || t.kind === "think" ? "other" : t.kind);
+const isRoutine = (it: Item): it is ToolItem => it.t === "tool" && it.tool.status === "completed" && routineKind(it.tool) in routine && !it.tool.content?.some((c) => c.type === "diff");
+// Shown as nothing, or not worth breaking up a run of steps.
+const isFiller = (it: Item) => it.t === "thought" || (it.t === "notice" && it.level === "info") || (it.t === "permission" && !!it.resolved && !rejected(it));
+const FOLD = 3;
+
+type ToolItem = Extract<Item, { t: "tool" }>;
+type Row = { at: number; item: Item } | { at: number; steps: Item[] };
+
+function toRows(items: Item[]): Row[] {
+  const rows: Row[] = [];
+  for (let i = 0; i < items.length; i++) {
+    let end = i;
+    let n = 0;
+    for (let j = i; isRoutine(items[i]) && j < items.length && (isRoutine(items[j]) || isFiller(items[j])); j++) {
+      if (isRoutine(items[j])) { n++; end = j; }
+    }
+    if (n >= FOLD) rows.push({ at: i, steps: items.slice(i, end + 1) });
+    else rows.push({ at: i, item: items[i] });
+    if (n >= FOLD) i = end;
+  }
+  return rows;
+}
+
+function Steps({ items }: { items: Item[] }) {
+  const [open, setOpen] = useState(false);
+  const counts = new Map<string, number>();
+  for (const it of items) if (it.t === "tool") counts.set(routineKind(it.tool), (counts.get(routineKind(it.tool)) ?? 0) + 1);
+  const text = [...counts].map(([k, n]) => routine[k](n)).join(", ");
+  return (
+    <div data-testid="steps">
+      <button className={stepCls} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <StatusDot status="completed" />
+        <span className="min-w-0 truncate">{text.charAt(0).toUpperCase() + text.slice(1)}</span>
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <div className="mt-1 ml-0.75 flex flex-col gap-1 border-l border-line pl-4">
+          {items.map((it) => it.t === "tool" ? <ToolCard key={it.key} tool={it.tool} /> : it.t === "thought" ? <Thought key={it.key} text={it.text} /> : null)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 type Permission = Extract<Item, { t: "permission" }>;
+
+const chosen = (it: Permission) => it.options.find((o) => o.option_id === it.resolved?.option_id);
+const rejected = (it: Permission) => !!chosen(it)?.kind.startsWith("reject");
 
 // Only a refusal is worth a line: the step itself shows what was allowed.
 function Answered({ item }: { item: Permission }) {
-  const chosen = item.options.find((o) => o.option_id === item.resolved?.option_id);
-  if (!chosen?.kind.startsWith("reject")) return null;
+  if (!rejected(item)) return null;
   return <p className="text-caption text-ink-soft" data-testid="rejected">You rejected: {item.tool.title || "Tool call"}</p>;
 }
 
 // Deny first, the plain "allow" last.
 const rank = (o: PermOption) => (o.kind.startsWith("reject") ? 0 : o.kind === "allow_once" ? 2 : 1);
+const shortName: Record<string, string> = { reject_once: "Deny", reject_always: "Always deny", allow_always: "Always allow", allow_once: "Allow" };
+
+const mac = /mac/i.test(navigator.platform);
+const keyCls = "font-normal opacity-60";
 
 // The request the agent waits for, above the composer.
 function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: string) => void; busy: boolean }) {
-  const hasBody = !!item.tool.content?.length || item.tool.raw_input != null;
-  const input = item.tool.raw_input as { plan?: unknown } | undefined;
-  const plan = typeof input?.plan === "string" ? input.plan : undefined;
+  const raw = item.tool.raw_input as { plan?: unknown; description?: unknown } | undefined;
+  const plan = typeof raw?.plan === "string" ? raw.plan : undefined;
+  const command = commandOf(raw);
+  const diffs = item.tool.content?.filter((c) => c.type === "diff") ?? [];
+  const hasBody = !!item.tool.content?.length || raw != null;
+  const options = [...item.options].sort((a, b) => rank(a) - rank(b));
+  // Agents write long names. Ours are short, unless they would hide what the
+  // options of this request mean.
+  const short = !plan && new Set(options.map((o) => o.kind)).size === options.length && options.every((o) => shortName[o.kind]);
+  const lasting = short ? options.filter((o) => o.kind.endsWith("_always") && o.name.toLowerCase() !== shortName[o.kind].toLowerCase()) : [];
+  const allow = short ? options.find((o) => o.kind === "allow_once")?.option_id : undefined;
+  const deny = short ? options.find((o) => o.kind === "reject_once")?.option_id : undefined;
+
+  // Ctrl or Command with Enter or Backspace answers. Not while a message is
+  // being written, where the same keys edit, nor right when the request shows up.
+  const answer = useRef(onAnswer);
+  answer.current = onAnswer;
+  useEffect(() => {
+    if (busy) return;
+    const since = performance.now();
+    const k = (e: KeyboardEvent) => {
+      const id = e.key === "Enter" ? allow : e.key === "Backspace" ? deny : undefined;
+      const t = e.target as HTMLElement;
+      const field = t.matches("input, select, textarea, [contenteditable]");
+      const idle = !field || (t.getAttribute("aria-label") === "Message" && !(t as HTMLTextAreaElement).value);
+      if (!id || !(mac ? e.metaKey : e.ctrlKey) || e.repeat || !idle || performance.now() - since < 400 || document.querySelector("[aria-modal=true]")) return;
+      e.preventDefault();
+      answer.current(id);
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [item.requestId, allow, deny, busy]);
+
   return (
     <div role="group" aria-label="Approval needed" className="rounded-tile bg-raised p-3 shadow-hairline" data-testid="permission">
-      <div className="flex items-start gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Badge status="waiting_permission">Needs approval</Badge>
-        <span className="min-w-0 flex-1 font-mono text-code break-words">{item.tool.title || "Tool call"}</span>
+        {command !== undefined ? <span className="min-w-0">{typeof raw?.description === "string" && raw.description ? raw.description : "Run this command"}</span>
+          : plan ? <span>Review the plan</span>
+          : <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">{item.tool.title || "Tool call"}</span>}
       </div>
       {plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
-        : hasBody && <div className="on-machine mt-2.5 max-h-60 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine"><ToolBody tool={item.tool} /></div>}
+        : hasBody && (
+          <div className="on-machine mt-2.5 max-h-60 space-y-3 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine">
+            {command !== undefined ? <><Command text={command} />{diffs.map((c, i) => <Diff key={i} c={c} />)}</> : <ToolBody tool={item.tool} />}
+          </div>
+        )}
+      {lasting.map((o) => <p key={o.option_id} className="mt-2 text-caption text-ink-soft [overflow-wrap:anywhere]">{shortName[o.kind]}: {o.name}</p>)}
       <div className="mt-3 flex flex-wrap justify-end gap-2">
-        {[...item.options].sort((a, b) => rank(a) - rank(b)).map((o) => (
-          <Button key={o.option_id} size="sm" variant={o.kind === "allow_once" ? "primary" : "secondary"} disabled={busy} onClick={() => onAnswer(o.option_id)}>
-            {o.name}
-          </Button>
-        ))}
+        {options.map((o) => {
+          const key = o.option_id === allow ? "Enter" : o.option_id === deny ? "Backspace" : undefined;
+          return (
+            <Button key={o.option_id} size="sm" variant={o.kind === "allow_once" ? "primary" : "secondary"} disabled={busy} onClick={() => onAnswer(o.option_id)}
+              className={short ? undefined : "h-auto! min-h-7 max-w-full py-1 text-left whitespace-normal!"}
+              title={short ? o.name : undefined} aria-keyshortcuts={key && `${mac ? "Meta" : "Control"}+${key}`}>
+              {short ? shortName[o.kind] : o.name}
+              {key && <span aria-hidden className={keyCls}>{mac ? "⌘" : "Ctrl "}{key === "Enter" ? "↵" : "⌫"}</span>}
+            </Button>
+          );
+        })}
       </div>
     </div>
   );
@@ -396,6 +501,7 @@ export function Thread({ id }: { id: string }) {
   const sess = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`) });
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [away, setAway] = useState(false); // scrolled up
 
   useEffect(() => {
     dispatch("reset");
@@ -403,7 +509,7 @@ export function Thread({ id }: { id: string }) {
       id,
       (e) => {
         dispatch(e);
-        if (e.kind === "session.changes") qc.invalidateQueries({ queryKey: ["changes", id] });
+        if (e.kind === "session.changes") for (const k of ["changes", "tree", "file"]) qc.invalidateQueries({ queryKey: [k, id] });
         if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes", "session.queue"].includes(e.kind)) {
           qc.invalidateQueries({ queryKey: ["session", id] });
           qc.invalidateQueries({ queryKey: ["sessions"] });
@@ -434,6 +540,7 @@ export function Thread({ id }: { id: string }) {
     return () => clearTimeout(t);
   }, [conn]);
 
+  const rows = useMemo(() => toRows(st.items), [st.items]);
   const status = st.status ?? sess.data?.status;
   const queue = sess.data?.queue ?? [];
   // Shown until the agent is ready to receive it.
@@ -485,24 +592,28 @@ export function Thread({ id }: { id: string }) {
 
   return (
     <div className="flex h-full flex-col">
+      <div className="relative min-h-0 flex-1">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setAway(!stick.current);
         }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-5 py-6">
+        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-5 pt-6 pb-16">
           {queue.length === 0 && st.items.every((it) => it.t === "notice" && it.level === "info") && conn === "live" && status !== "starting" && (
             <p className="py-4 text-lead">This session is ready. <span className="text-ink-soft">Send a message to start.</span></p>
           )}
-          {st.items.map((it, n) => {
+          {rows.map((row) => {
+            if ("steps" in row) return <Steps key={row.steps[0].key} items={row.steps} />;
+            const it = row.item;
             switch (it.t) {
               case "user":
                 return <UserText key={it.key} session={id} text={it.text} images={it.images} />;
               case "agent": {
-                const after = st.items[n + 1];
+                const after = st.items[row.at + 1];
                 return <AgentText key={it.key} text={it.text} answer={after ? after.t === "user" : !running} />;
               }
               case "thought":
@@ -536,6 +647,20 @@ export function Thread({ id }: { id: string }) {
             </div>
           )}
         </div>
+      </div>
+      {/* Floats over the messages; the space below the last one keeps it readable. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 @container">
+      {/* "Jump to latest" is centered, and moves right if the left side needs the room. */}
+      <div className={cx("mx-auto grid w-full max-w-3xl items-end gap-2 px-3 pb-2 sm:px-5", away && "grid-cols-[1fr_auto_1fr]")}>
+      {away && (
+        <button type="button" className={cx(floatCls, "pointer-events-auto col-start-2 row-start-1 inline-flex h-8 items-center gap-1.5 rounded-pill! px-3.5 text-label font-normal")}
+          onClick={() => { stick.current = true; setAway(false); const el = scroller.current!; el.scrollTop = el.scrollHeight; }}>
+          Jump to latest <Chevron open className="-mr-0.5" />
+        </button>
+      )}
+      {!running && status !== "starting" && sess.data && <GitActions s={sess.data} />}
+      </div>
+      </div>
       </div>
 
       {(pendingPerm || offline) && (

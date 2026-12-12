@@ -427,11 +427,15 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	s.providerID = sess.SessionID
 	s.mu.Unlock()
 	sess.Config = s.applyConfig(ctx, sess.SessionID, sess.Config, req.Config)
+	var before struct {
+		Current string `json:"currentModeId"`
+	}
+	_ = json.Unmarshal(sess.Modes, &before)
 	sess.Modes = s.applyMode(ctx, sess.SessionID, sess.Modes, req.ModeID)
 	sess.Config = syncMode(sess.Config, sess.Modes)
 	s.emit(proto.KindSessionStarted, proto.SessionStartedPayload{
 		ProviderSessionID: sess.SessionID, AgentName: init.AgentInfo.Name, AgentVersion: init.AgentInfo.Version,
-		Modes: sess.Modes, Config: sess.Config, Resumed: resumed,
+		Modes: sess.Modes, DefaultModeID: before.Current, Config: sess.Config, Resumed: resumed,
 	}, true)
 	s.setState(StateIdle)
 }
@@ -636,9 +640,8 @@ func (s *Session) Prompt(req proto.PromptReq) error {
 func (s *Session) Cancel() error {
 	s.mu.Lock()
 	sid := s.providerID
-	for id, ch := range s.perms {
-		close(ch)
-		delete(s.perms, id)
+	for id := range s.perms {
+		s.settleLocked(id, "")
 	}
 	s.mu.Unlock()
 	if s.conn == nil {
@@ -650,15 +653,32 @@ func (s *Session) Cancel() error {
 // ResolvePermission answers a pending permission request.
 func (s *Session) ResolvePermission(reqID, optionID string) error {
 	s.mu.Lock()
-	ch, ok := s.perms[reqID]
-	delete(s.perms, reqID)
-	s.mu.Unlock()
-	if !ok {
+	defer s.mu.Unlock()
+	if !s.settleLocked(reqID, optionID) {
 		return fmt.Errorf("no pending permission request %q", reqID)
 	}
-	ch <- optionID
-	close(ch)
 	return nil
+}
+
+// settleLocked ends a permission request; no option means cancelled. State and
+// event change before the agent hears of it: afterwards it may end the turn at
+// any moment, and a late change would mark the finished session as running.
+func (s *Session) settleLocked(reqID, optionID string) bool {
+	ch, ok := s.perms[reqID]
+	if !ok {
+		return false
+	}
+	delete(s.perms, reqID)
+	if s.state == StateWaiting {
+		s.state = StateRunning
+	}
+	outcome := "selected"
+	if optionID == "" {
+		outcome = "cancelled"
+	}
+	s.emitLocked(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: optionID, Outcome: outcome}, true)
+	ch <- optionID
+	return true
 }
 
 // SetMode switches the harness mode.
@@ -854,18 +874,16 @@ func (s *Session) onPermission(ctx context.Context, params json.RawMessage) (any
 	s.mu.Unlock()
 
 	var opt string
-	var ok bool
 	select {
-	case opt, ok = <-ch:
+	case opt = <-ch:
 	case <-ctx.Done():
+		s.mu.Lock()
+		s.settleLocked(reqID, "")
+		s.mu.Unlock()
 	}
-	s.setState(StateRunning)
-	cancelled := map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-	if !ok || opt == "" {
-		s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, Outcome: "cancelled"}, true)
-		return cancelled, nil
+	if opt == "" {
+		return map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}, nil
 	}
-	s.emit(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: opt, Outcome: "selected"}, true)
 	return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": opt}}, nil
 }
 

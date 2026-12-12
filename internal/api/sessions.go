@@ -52,6 +52,18 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	m.HandleFunc("GET "+v+"/sessions/{id}/files", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionFiles(r.Context(), u, r.PathValue("id"))
 	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/file", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ReadFile(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("path"))
+	}))
+	m.HandleFunc("PUT "+v+"/sessions/{id}/file", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.File
+		// In JSON one byte takes up to six.
+		if err := decodeMax(r, &req, 8*service.MaxFile); err != nil {
+			return nil, err
+		}
+		// Do not stop halfway if the browser goes away.
+		return svc.WriteFile(context.WithoutCancel(r.Context()), u, r.PathValue("id"), req)
+	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/work", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionWork(r.Context(), u, r.PathValue("id"))
 	}))
@@ -100,19 +112,6 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 				return nil, err
 			}
 			return nil, svc.SetConfig(ctx, u, id, req)
-		case "commit", "push", "pr":
-			var req service.GitReq
-			if err := decode(r, &req); err != nil {
-				return nil, err
-			}
-			ctx = context.WithoutCancel(ctx)
-			switch r.PathValue("action") {
-			case "commit":
-				return nil, svc.Commit(ctx, u, id, req)
-			case "push":
-				return nil, svc.Push(ctx, u, id, req)
-			}
-			return svc.CreatePR(ctx, u, id, req)
 		case "stop":
 			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
 		case "resume":

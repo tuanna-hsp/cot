@@ -490,6 +490,7 @@ cot/
 >
 > - start: clone, then create the session, then send the first message; a failure removes the Sandbox;
 > - pause: a one-minute timer stops Sandboxes whose sessions are idle past `--idle-timeout`, and the running cap pauses the longest-inactive one;
+> - terminal: `cotd` keeps one shell per session with its latest output, shared by all viewers, and hangs it up on a pause or restart;
 > - resume: a message or a terminal starts the Sandbox again, and the harness reloads its conversation with `session/load`;
 > - delete: the session goes with its Sandbox, guarded by a Git check that is also stored at pause (`sandboxes.work_json`).
 >

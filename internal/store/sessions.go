@@ -4,6 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/sugetek/cot/internal/proto"
 )
 
 // Session states.
@@ -26,6 +32,7 @@ type Session struct {
 	HarnessID         string          `json:"harness"`
 	Title             string          `json:"title"`
 	Cwd               string          `json:"cwd"`
+	Repos             []string        `json:"repos,omitempty"` // the picked repositories by name, in pick order
 	Status            string          `json:"status"`
 	AgentRef          string          `json:"-"`
 	AgentAckedSeq     int64           `json:"-"`
@@ -48,9 +55,14 @@ type Session struct {
 	Branch    string `json:"-"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	// ActiveAt is when something last happened in the conversation.
+	ActiveAt string `json:"active_at"`
+	// Step is what the agent does or asks for right now.
+	Step string `json:"step,omitempty"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at`
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at, e.active_at, e.step,
+	(SELECT coalesce(json_group_array(json_array(r.url, r.path) ORDER BY r.position), '[]') FROM session_repos r WHERE r.session_id = e.id AND r.picked)`
 const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
 	LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
 
@@ -59,9 +71,9 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 	var out []*Session
 	for rows.Next() {
 		var e Session
-		var modes, config, picks, usage, changes string
+		var modes, config, picks, usage, changes, repos string
 		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.Environment, &e.WorkspaceStatus, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
-			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.Unread, &e.Branch, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.Unread, &e.Branch, &e.CreatedAt, &e.UpdatedAt, &e.ActiveAt, &e.Step, &repos); err != nil {
 			return nil, err
 		}
 		if modes != "" {
@@ -77,22 +89,38 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 		if picks != "" {
 			_ = json.Unmarshal([]byte(picks), &e.Picks)
 		}
+		var picked [][2]string
+		_ = json.Unmarshal([]byte(repos), &picked)
+		for _, r := range picked {
+			e.Repos = append(e.Repos, repoName(r[0], r[1]))
+		}
 		out = append(out, &e)
 	}
 	return out, rows.Err()
 }
 
+// repoName is how people call a repository: "owner/name", or its folder. The
+// rest of the URL stays out, as it may hold a login.
+func repoName(remote, dir string) string {
+	if u, err := url.Parse(remote); err == nil && u.Host != "" {
+		if n := strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"); n != "" {
+			return n
+		}
+	}
+	return path.Base(dir)
+}
+
 // CreateSession inserts a session.
 func (s *Store) CreateSession(ctx context.Context, e *Session) error {
 	e.CreatedAt = now()
-	e.UpdatedAt = e.CreatedAt
+	e.UpdatedAt, e.ActiveAt = e.CreatedAt, e.CreatedAt
 	picks := ""
 	if len(e.Picks) > 0 {
 		b, _ := json.Marshal(e.Picks)
 		picks = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at, mode_id, picks_json, branch)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt, e.ModeID, picks, e.Branch)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (id, sandbox_id, owner_user_id, harness_id, title, cwd, status, agent_ref, created_at, updated_at, active_at, mode_id, picks_json, branch)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, e.SandboxID, e.OwnerUserID, e.HarnessID, e.Title, e.Cwd, e.Status, e.AgentRef, e.CreatedAt, e.UpdatedAt, e.ActiveAt, e.ModeID, picks, e.Branch)
 	return mapErr(err)
 }
 
@@ -128,9 +156,10 @@ func (s *Store) ListSessions(ctx context.Context, sandboxID string) ([]*Session,
 	return scanSessions(rows)
 }
 
-// ListSessionsOfOwner lists a user's sessions in all sandboxes, newest first.
+// ListSessionsOfOwner lists a user's sessions in all sandboxes, the last active
+// first.
 func (s *Store) ListSessionsOfOwner(ctx context.Context, owner string) ([]*Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+sessCols+sessFrom+` WHERE e.owner_user_id=? ORDER BY e.updated_at DESC`, owner)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessCols+sessFrom+` WHERE e.owner_user_id=? ORDER BY e.active_at DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +177,7 @@ type SessionUpdate struct {
 	Config            json.RawMessage
 	Picks             map[string]string
 	Usage             json.RawMessage
+	Step              *string
 }
 
 // UpdateSession applies u. Setting AgentRef resets the acked seq.
@@ -186,6 +216,9 @@ func (s *Store) UpdateSession(ctx context.Context, id string, u SessionUpdate) e
 	}
 	if u.Usage != nil {
 		set("usage_json", string(u.Usage))
+	}
+	if u.Step != nil {
+		set("step", *u.Step)
 	}
 	_, err := s.db.ExecContext(ctx, q+` WHERE id=?`, append(args, id)...)
 	return err
@@ -228,6 +261,10 @@ type SessionEvent struct {
 	Payload  json.RawMessage `json:"payload,omitempty"`
 }
 
+// activeKinds are the events that move a session up in the user's list. Not
+// every step of the agent: the list would never hold still.
+var activeKinds = []string{proto.KindUserMessage, proto.KindPermissionReq, proto.KindTurnCompleted, proto.KindTurnFailed}
+
 // AppendSessionEvent stores an event. Agent events (agentSeq > 0) are
 // deduplicated by (agent_ref, agent_seq) and advance the session's acked seq
 // in the same transaction; a duplicate returns id 0 and no error.
@@ -249,6 +286,11 @@ func (s *Store) AppendSessionEvent(ctx context.Context, sessionID string, ev *Se
 			ev.ID = 0
 		} else if ev.ID, err = res.LastInsertId(); err != nil {
 			return err
+		}
+		if ev.ID != 0 && slices.Contains(activeKinds, ev.Kind) {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET active_at=? WHERE id=?`, now(), sessionID); err != nil {
+				return err
+			}
 		}
 		if ev.AgentSeq > 0 {
 			_, err = tx.ExecContext(ctx, `UPDATE sessions SET agent_acked_seq=max(agent_acked_seq, ?), updated_at=? WHERE id=? AND agent_ref=?`, ev.AgentSeq, now(), sessionID, ev.AgentRef)

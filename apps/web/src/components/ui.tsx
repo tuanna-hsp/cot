@@ -72,6 +72,21 @@ export function Badge({ status, tone = tones[status] ?? "neutral", children }: {
   );
 }
 
+// A finished session: a shape of its own, so that it is not mistaken for the
+// dot of one that works.
+export function DoneMark() {
+  return (
+    <svg className="size-3 shrink-0 text-success-text" viewBox="0 0 12 12" fill="none" role="img" aria-label="Finished">
+      <path d="m2.2 6.4 2.6 2.6 5-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// Text with `code` in backticks, as in hints from the server.
+export function Inline({ text }: { text: string }) {
+  return <>{text.split("`").map((t, i) => (i % 2 ? <code key={i} className="rounded-[4px] bg-fill px-1 py-px font-mono text-code-small text-ink-medium">{t}</code> : t))}</>;
+}
+
 // A rounded surface of the shell. The gap to the next one separates them.
 export function Panel({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cx("min-w-0 rounded-card bg-ground", className)} {...rest}>{children}</div>;
@@ -147,7 +162,7 @@ export function Popover({ button, label, buttonClass, panelClass, title, disable
         trigger.current?.focus();
       }}>
       <button ref={trigger} type="button" aria-label={label} aria-expanded={open} title={title} disabled={disabled} className={buttonClass} onClick={() => setOpen(!open)}>{button}</button>
-      {open && <div className={cx(floatCls, "absolute z-30", panelClass)}>{children(() => setOpen(false))}</div>}
+      {open && <div className={cx(floatCls, "absolute z-30", panelClass)}>{children(() => { setOpen(false); trigger.current?.focus(); })}</div>}
     </div>
   );
 }
@@ -173,22 +188,50 @@ export function Caution({ children, ...rest }: React.HTMLAttributes<HTMLDivEleme
   return <div className="rounded-tile bg-warning-tint px-3 py-2 text-warning-text" {...rest}>{children}</div>;
 }
 
+// A native dialog: it keeps the keyboard inside and the page behind it inert.
+// data-autofocus marks what gets the focus, else it is the first field.
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+    const d = ref.current!;
+    const before = document.activeElement as HTMLElement | null;
+    d.showModal();
+    (d.querySelector<HTMLElement>("[data-autofocus]") ?? d.querySelector<HTMLElement>("input, textarea, select") ?? d).focus();
+    return () => { d.close(); before?.focus(); };
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4" onMouseDown={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={cx(floatCls, "max-h-full w-full max-w-md overflow-y-auto p-5")} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-title">{title}</h2>
-          <IconButton label="Close" onClick={onClose}><CloseIcon /></IconButton>
-        </div>
-        {children}
+    <dialog ref={ref} aria-modal="true" aria-label={title} tabIndex={-1}
+      className={cx(floatCls, "m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 outline-none backdrop:bg-scrim")}
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const r = e.currentTarget.getBoundingClientRect(); // its padding is not the backdrop
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onClose();
+      }}>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="text-title">{title}</h2>
+        <IconButton label="Close" onClick={onClose}><CloseIcon /></IconButton>
       </div>
-    </div>
+      {children}
+    </dialog>
+  );
+}
+
+// Asks before something that cannot be undone. An error stays in the dialog.
+export function ConfirmModal({ title, children, action, run, onClose }: { title: string; children: ReactNode; action: string; run: () => Promise<unknown>; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="space-y-4">
+        <p>{children}</p>
+        <ErrorText error={error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" data-autofocus onClick={onClose}>Cancel</Button>
+          <Button variant="danger" busy={busy} onClick={() => { setBusy(true); run().then(onClose, (e) => { setError(e); setBusy(false); }); }}>{action}</Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

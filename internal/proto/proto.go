@@ -135,8 +135,9 @@ type SessionStartedPayload struct {
 	ProviderSessionID string          `json:"provider_session_id"`
 	AgentName         string          `json:"agent_name,omitempty"`
 	AgentVersion      string          `json:"agent_version,omitempty"`
-	Modes             json.RawMessage `json:"modes,omitempty"`  // ACP SessionModeState
-	Config            json.RawMessage `json:"config,omitempty"` // ACP config options
+	Modes             json.RawMessage `json:"modes,omitempty"`           // ACP SessionModeState
+	DefaultModeID     string          `json:"default_mode_id,omitempty"` // the mode before the user's choice was applied
+	Config            json.RawMessage `json:"config,omitempty"`          // ACP config options
 	Resumed           bool            `json:"resumed,omitempty"`
 }
 

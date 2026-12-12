@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -1025,6 +1026,10 @@ func (d *Driver) ReadVaultFile(ctx context.Context, owner, harnessID, name strin
 	return d.vault.ReadFile(owner, harnessID, name)
 }
 
+func (d *Driver) HasVaultFile(_ context.Context, owner, harnessID, name string) bool {
+	return d.vault.HasFile(owner, harnessID, name)
+}
+
 func (d *Driver) RemoveVaultHarness(ctx context.Context, owner, harnessID string) error {
 	return d.vault.RemoveHarness(owner, harnessID)
 }
@@ -1120,7 +1125,7 @@ func (d *Driver) Exec(ctx context.Context, ref string, req runner.ExecReq) (runn
 	op, err := d.c.ExecInstance(ref, api.InstanceExecPost{
 		Command: dropTo(req.UID, req.Command), WaitForWS: true, Environment: execEnv(req.UID, req.Env),
 		Cwd: req.Cwd,
-	}, &incus.InstanceExecArgs{Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: &stderr, DataDone: done})
+	}, &incus.InstanceExecArgs{Stdin: strings.NewReader(req.Stdin), Stdout: &stdout, Stderr: &stderr, DataDone: done})
 	if err != nil {
 		return runner.ExecResult{}, d.wrapNotFound(err)
 	}
@@ -1144,12 +1149,13 @@ func (d *Driver) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 		Width: req.Width, Height: req.Height, Cwd: req.Cwd,
 	}, &incus.InstanceExecArgs{Stdin: io.NopCloser(stream), Stdout: stream, Stderr: stream, DataDone: done,
 		Control: func(conn *websocket.Conn) {
-			if req.Resize == nil {
-				return
-			}
 			for {
 				select {
 				case <-done:
+					return
+				case <-ctx.Done():
+					// Incus keeps the command running when its streams close.
+					_ = conn.WriteJSON(api.InstanceExecControl{Command: "signal", Signal: int(syscall.SIGHUP)})
 					return
 				case sz, ok := <-req.Resize:
 					if !ok {
@@ -1164,12 +1170,14 @@ func (d *Driver) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 	if err != nil {
 		return -1, d.wrapNotFound(err)
 	}
-	if err := op.WaitContext(ctx); err != nil {
-		return -1, err
-	}
+	err = op.WaitContext(ctx)
+	// On cancel, this leaves time for the hangup signal.
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
+	}
+	if err != nil {
+		return -1, err
 	}
 	return exitCode(op), nil
 }

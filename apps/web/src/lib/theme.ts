@@ -26,12 +26,15 @@ export function onThemeChange(f: () => void) {
 
 const role = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
 
+// Hues for what a machine prints or reads: the terminal and the editor.
+export const ansi = { yellow: "#ecb776", blue: "#8ab4f8", magenta: "#c8a8ee", cyan: "#7fcfc9" };
+
 // Colors for xterm, which cannot use CSS variables.
 export function terminalTheme() {
   return {
     background: role("terminal"), foreground: role("machine-ink"), cursor: role("machine-ink"), cursorAccent: role("terminal"),
     selectionBackground: role("machine-line"),
-    black: "#252924", red: role("diff-del"), green: role("diff-add"), yellow: "#ecb776", blue: "#8ab4f8", magenta: "#c8a8ee", cyan: "#7fcfc9", white: "#c4c9c1",
+    black: "#252924", red: role("diff-del"), green: role("diff-add"), ...ansi, white: "#c4c9c1",
     brightBlack: role("machine-ink-soft"), brightRed: "#f7ab9b", brightGreen: "#93e2a7", brightYellow: "#f4cd9a", brightBlue: "#adcbfb", brightMagenta: "#dcc6f5", brightCyan: "#a5e0dc", brightWhite: role("machine-ink"),
   };
 }

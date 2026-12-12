@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, del, get, post, put, type Snapshot, type Template } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, Button, Card, cx, Empty, ErrorText, Field, inputCls, Modal, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, Modal, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
 
 function NewTemplateModal({ onClose }: { onClose: () => void }) {
@@ -91,6 +91,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const me = useMe();
   const snaps = useQuery({ queryKey: ["snapshots", t.name], queryFn: () => get<Snapshot[]>(`/snapshots?template=${t.name}`) });
   const [addM, setAddM] = useState("");
+  const [breaking, setBreaking] = useState(false);
   const isMaint = !!me.data && (t.maintainers.includes(me.data.id) || me.data.role === "admin");
   const act = useMutation({
     mutationFn: (a: string) => (a === "delete" ? del(`/templates/${t.name}`) : post(`/templates/${t.name}/${a}`)),
@@ -105,6 +106,12 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
   const lockedByMe = t.lock_holder && t.lock_holder === me.data?.id;
   return (
     <Card className="p-4">
+      {breaking && (
+        <ConfirmModal title={`Break ${t.lock_holder}'s edit lock?`} action="Break lock" onClose={() => setBreaking(false)}
+          run={() => post(`/templates/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["templates"] }))}>
+          They may still be working in this template. Ask them first if you can.
+        </ConfirmModal>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-title">{t.name}</h2>
         <Badge status={t.status} />
@@ -123,7 +130,7 @@ function TemplateCard({ t, onShell, onSnapshot }: { t: Template; onShell: () => 
             )}
             {lockedByMe && <Button size="sm" variant="ghost" onClick={() => act.mutate("unlock")}>Release lock</Button>}
             {t.lock_holder && !lockedByMe && me.data?.role === "admin" && (
-              <Button size="sm" variant="ghost" onClick={() => confirm(`Break ${t.lock_holder}'s edit lock?`) && post(`/templates/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["templates"] }))}>
+              <Button size="sm" variant="ghost" onClick={() => setBreaking(true)}>
                 Break lock
               </Button>
             )}

@@ -20,7 +20,9 @@ colors:
   machine-ink: "#ececea"
   machine-ink-soft: "#8c9489"
   machine-line: "#ececea24"
-  live: "#36a34d"
+  live: "#2b8a3f"
+  scroll: "#181d164d"
+  machine-scroll: "#ececea4d"
   machine-live: "#56c271"
   machine-working: "#e89c6c"
   success-text: "#195c28"
@@ -204,6 +206,7 @@ Light is the default token set above. Dark replaces these values and changes not
 | `terminal` | `#0b0d0a` |
 | `machine-line` | `#ececea1f` |
 | `live` | `#56c271` |
+| `scroll` | `#ececea4d` |
 | `success-text` | `#86d99b` |
 | `success-tint` | `#56c27126` |
 | `warning-text` | `#ecb776` |
@@ -231,9 +234,10 @@ Light is the default token set above. Dark replaces these values and changes not
 
 ## Layout
 
+- Scrollbars are thin and hidden until the pointer or the keyboard focus is in the area. They use `scroll`, or `machine-scroll` on machine panels.
 - The shell is a set of rounded `ground` panels on `canvas`, separated by `gutter`. Use the gap to separate panels, not borders.
-- A session has three places: the rail of sessions, the thread, and an optional side panel for changes or the terminal. The thread keeps its reading width when the side panel opens.
-- In the rail, put sessions that wait on the user where they cannot be missed, grouped apart from those that are working.
+- A session has three places: the rail of sessions, the thread, and an optional side panel for changes, files or the terminal. The buttons in the header open and close it; there is no button for the thread, which is always there. The edge between the two can be dragged, also with the arrow keys, and Cot remembers the width.
+- In the rail, put sessions that wait on the user where they cannot be missed, grouped apart from those that are working. Order follows the conversation: looking at a session never moves it.
 - Inside a panel, separate sections with space first, then a single `line` hairline.
 - Below tablet width, show one place at a time and keep the composer reachable.
 
@@ -253,10 +257,13 @@ Light is the default token set above. Dark replaces these values and changes not
 
 - **Buttons:** one primary per view or decision. Everything else is secondary. Use danger only for the confirming button of a destructive action. Pressing scales to 0.97.
 - **Focus:** a 2px `ink` outline with a 2px offset on every control, `machine-ink` on machine panels. Never remove it without a replacement.
-- **Session row:** name, then repository and age in `ink-soft`, then a status pill only while it works or needs the user. A `live` dot after the name marks a session that finished since the user last looked. A session that just waits for the next message, paused or not, shows no status.
-- **Tool card:** a quiet line on `ground` with a status dot, action and target on the left and counts in mono on the right. Opening it shows the output in a machine tile. Edits and failures start open. Show commands and edits as such, never as raw JSON. Never truncate output without a way to see the rest.
-- **Diff:** tint the whole line and keep the `+` and `-` signs.
-- **Approval:** name the exact command or file in mono. Put it directly above the composer with Deny as secondary and Allow as primary.
+- **Session row:** two lines. First the name, with an amber dot while it waits on the user or a pulsing `live` dot while it works. Then the request or the current step in mono, or else the repository ("app +2" with several), and the age. The group heading carries the status in words. A check mark after the name marks a session that finished since the user last looked; it is not a dot, so that it is not mistaken for one that works. The tooltip has the full name and all repositories. The session header shows the name and status only; repositories, branch and folder are in its "⋯" menu. Search appears from eight sessions. A session that just waits for the next message, paused or not, shows no status.
+- **Tool card:** a quiet line on `ground` with a status dot, action and target on the left and counts in mono on the right. Opening it shows the output in a machine tile. Edits and failures start open. Show commands and edits as such, never as raw JSON. Never truncate output without a way to see the rest. Three or more finished steps in a row that only read, search, fetch or run something fold into one line that counts them. Edits and failures never fold.
+- **Diff:** tint the whole line and keep the `+` and `-` signs. In the thread, show three unchanged lines around a change and fold the rest into a line that says how many.
+- **Approval:** show the exact command or file in mono, once. Put it directly above the composer with Deny as secondary and Allow as primary. Use our short names for the options and write out what "Always allow" covers; keep the agent's names where ours would hide a difference. Ctrl or ⌘ with Enter allows and with Backspace denies, unless a message is being written.
+- **File editor:** the list of files sits on `ground`, the file itself on `machine`. Syntax colours are the hues of the terminal (`ansi` in `apps/web/src/lib/theme.ts`), the one place besides it where hue does not mean status. Say "Unsaved" in words. When the file changed underneath, keep both versions until the user chooses.
+- **Git actions:** one pill floating over the end of the chat, just above the composer, only while the agent rests and there is something to commit, push or open a pull request for. It names the furthest step, such as "Commit & create PR"; the arrow has the smaller ones. A click sends the agent a message that says what to do in each repository; there are no forms. Open pull requests are linked next to it. The diff view is for reading and commenting.
+- **Dialog:** it takes the keyboard and gives it back. Focus starts on the first field, or on Cancel when the action is destructive. Never use the browser's own `confirm`.
 - **Composer:** text on top; below it attach, mode and one pill for the model and its options, then a round `ink` send button. Context usage appears once it is half full. Messages that wait for the agent are listed directly above it.
 - **Progress:** setup steps show while they happen and leave no trace in the thread. Only problems stay.
 - **Menus:** rare or destructive actions live behind a "⋯" or the user's name, not in the header.
