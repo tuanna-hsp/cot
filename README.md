@@ -35,4 +35,50 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 ## Status
 
-**Phase 0 — Design & Architecture.** Drafting requirements and system design before scaffolding Milestone 1 (Incus template/snapshot/clone CLI with multi-user isolation).
+**Milestone 1 — in progress.** The proof of concept in [`poc/`](poc/README.md) validated the core assumptions ([findings](poc/FINDINGS.md)). The Milestone 1 core engine is implemented as a CLI-first MVP:
+
+- `twinboxd` is the control plane, with an embedded local Incus runner. It provides a SQLite store, `authz.Can` with a full matrix test, an append-only audit log, and preflight checks. Local users are identified by their Unix uid over the API socket.
+- Templates support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
+- Sandboxes are owned by one user and run in isolated idmaps on a dedicated bridge. That bridge's ACL rejects the host and the tailnet, and NIC port isolation plus an nftables guard block other traffic. Each Sandbox has resource limits and a per-user quota, and is generalized before first boot.
+- Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `gh`, `openai`) or a mounted config dir (`codex`).
+- Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
+
+Still to come in Milestone 1:
+
+- `tsnet` remote access
+- Auth Helper login flow (`twinbox auth login`)
+- Lima dev VM
+
+Milestone 2 adds ACP sessions.
+
+## Getting started (Linux host)
+
+```bash
+sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs pool, nftables
+make build && sudo make install
+sudo twinboxd --bootstrap-admin "$USER:$(id -u)" &   # or: systemctl enable --now twinboxd
+twinbox whoami
+twinbox template create myapp --image debian/12
+twinbox template shell myapp                 # install toolchains, Docker, repos... (no logins!)
+twinbox snapshot create myapp                # credential scan → snapshot → releases the edit lock
+twinbox auth set-token claude < token.txt    # your own credentials, kept in your vault
+twinbox sandbox clone myapp --name feature-x
+twinbox sandbox shell feature-x
+```
+
+To add a teammate, an admin runs `twinbox user add bob --unix-uid 1001`. Bob then uses his own `twinbox` against the same socket. Behind a TLS-intercepting proxy, start `twinboxd` with `--trust-bundle /path/ca.pem`.
+
+`sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `cmd/twinboxd`, `cmd/twinbox`, `cmd/twinbox-agent` | Daemon, CLI, in-sandbox agent |
+| `internal/runner`, `internal/driver/incus` | Runner interface and the Incus driver |
+| `internal/service`, `internal/api`, `internal/client` | Use cases (authz + audit), HTTP API over the Unix socket, client |
+| `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
+| `internal/store` | SQLite schema and queries |
+| `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
+| `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 validation |
+| `poc/` | Proof of concept (separate Go module) |

@@ -1,0 +1,590 @@
+// Command twinbox is the Twinbox CLI. It talks to twinboxd over its Unix
+// socket; twinboxd identifies you by your Unix uid.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"golang.org/x/term"
+
+	"github.com/sugetek/twinbox/internal/client"
+	"github.com/sugetek/twinbox/internal/runner"
+	"github.com/sugetek/twinbox/internal/service"
+	"github.com/sugetek/twinbox/internal/store"
+)
+
+const usage = `twinbox: drive isolated, replicated dev environments
+
+Usage: twinbox [--socket PATH] [--json] <command> ...
+
+  whoami
+  template  create <name> [--image debian/12] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
+            lock <name> | unlock <name> [--force] | start <name> | stop <name> | rm <name>
+            maintainer add|rm <name> <user>
+  snapshot  create <template> [--label v3] [--notes ..] [--allow-path P --reason ..] | ls [template]
+            rm <template>@<label>
+  sandbox   clone <template>[@label] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
+            show <name> | shell <name> [--root] [-- cmd...] | exec <name> [--root] -- <cmd...>
+            start <name> | stop <name> | rm <name>
+  auth      ls | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
+  harness   ls
+  runner    ls
+  user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--git-name ..] [--git-email ..]
+            ls | set-role <id> <role> | rm <id>   (admin)
+  audit     [--limit 50]   (admin)
+`
+
+type cli struct {
+	c    *client.Client
+	json bool
+	ctx  context.Context
+	out  io.Writer
+}
+
+func main() {
+	gfs := flag.NewFlagSet("twinbox", flag.ContinueOnError)
+	socket := gfs.String("socket", envOr("TWINBOX_SOCKET", client.DefaultSocket), "twinboxd socket")
+	asJSON := gfs.Bool("json", false, "print JSON")
+	devUser := gfs.String("dev-user", os.Getenv("TWINBOX_DEV_USER"), "act as this user (dev builds of twinboxd only)")
+	gfs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	if err := gfs.Parse(os.Args[1:]); err != nil {
+		os.Exit(2)
+	}
+	if gfs.NArg() == 0 {
+		gfs.Usage()
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c := client.New(*socket)
+	c.DevUser = *devUser
+	app := &cli{c: c, json: *asJSON, ctx: ctx, out: os.Stdout}
+	code, err := app.run(gfs.Args())
+	if err != nil {
+		var ae *client.Error
+		var findings []any
+		if errors.As(err, &ae) {
+			findings, _ = ae.Body.Findings.([]any)
+		}
+		if len(findings) > 0 {
+			fmt.Fprintln(os.Stderr, "error: credential scan blocked the snapshot:")
+			for _, f := range findings {
+				m, _ := f.(map[string]any)
+				fmt.Fprintf(os.Stderr, "  %v  (%v)\n", m["Path"], m["Why"])
+			}
+			fmt.Fprintln(os.Stderr, "remove these files from the template (or ask an admin to override with --allow-path ... --reason ...)")
+		} else {
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+// parse parses flags interspersed with positional arguments. Everything after
+// "--" is returned in rest.
+func parse(fs *flag.FlagSet, args []string) (pos, rest []string, err error) {
+	for i, a := range args {
+		if a == "--" {
+			rest = args[i+1:]
+			args = args[:i]
+			break
+		}
+	}
+	fs.SetOutput(io.Discard)
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, nil, err
+		}
+		if fs.NArg() == 0 {
+			return pos, rest, nil
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+func need(pos []string, n int, what string) error {
+	if len(pos) != n {
+		return fmt.Errorf("usage: %s", what)
+	}
+	return nil
+}
+
+func (a *cli) print(v any, table func(w *tabwriter.Writer)) error {
+	if a.json || table == nil {
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	w := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
+	table(w)
+	return w.Flush()
+}
+
+func (a *cli) do(method, path string, in, out any) error { return a.c.Do(a.ctx, method, path, in, out) }
+
+func (a *cli) run(args []string) (int, error) {
+	group, args := args[0], args[1:]
+	sub := ""
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	switch group {
+	case "whoami":
+		var u store.User
+		if err := a.do("GET", "/api/v1/whoami", nil, &u); err != nil {
+			return 1, err
+		}
+		return 0, a.print(u, func(w *tabwriter.Writer) { fmt.Fprintf(w, "%s\t%s\n", u.ID, u.Role) })
+	case "template", "templates", "tpl":
+		return 0, a.template(sub, args)
+	case "snapshot", "snapshots", "snap":
+		return 0, a.snapshot(sub, args)
+	case "sandbox", "sandboxes", "sbx":
+		return a.sandbox(sub, args)
+	case "auth":
+		return 0, a.auth(sub, args)
+	case "harness", "harnesses":
+		var hs []map[string]any
+		if err := a.do("GET", "/api/v1/harnesses", nil, &hs); err != nil {
+			return 1, err
+		}
+		return 0, a.print(hs, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "ID\tNAME\tSTRATEGY")
+			for _, h := range hs {
+				fmt.Fprintf(w, "%v\t%v\t%v\n", h["id"], h["display_name"], h["strategy"])
+			}
+		})
+	case "runner", "runners":
+		var rs []store.Runner
+		if err := a.do("GET", "/api/v1/runners", nil, &rs); err != nil {
+			return 1, err
+		}
+		return 0, a.print(rs, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "NAME\tMODE\tDRIVER\tOS/ARCH\tSTATUS\tLABELS")
+			for _, r := range rs {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s/%s\t%s\t%s\n", r.Name, r.Mode, r.Driver, r.OS, r.Arch, r.Status, r.LabelsJSON)
+			}
+		})
+	case "user", "users":
+		return 0, a.user(sub, args)
+	case "audit":
+		fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+		limit := fs.Int("limit", 50, "")
+		if sub != "" {
+			args = append([]string{sub}, args...)
+		}
+		if _, _, err := parse(fs, args); err != nil {
+			return 2, err
+		}
+		var evs []store.AuditEvent
+		if err := a.do("GET", "/api/v1/audit?limit="+strconv.Itoa(*limit), nil, &evs); err != nil {
+			return 1, err
+		}
+		return 0, a.print(evs, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "TIME\tACTOR\tACTION\tRESOURCE\tDETAILS")
+			for _, e := range evs {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s:%s\t%s\n", e.TS[:19], e.ActorUserID, e.Action, e.ResourceType, e.ResourceID, e.DetailsJSON)
+			}
+		})
+	case "help", "-h", "--help":
+		fmt.Fprint(a.out, usage)
+		return 0, nil
+	}
+	return 2, fmt.Errorf("unknown command %q (see twinbox help)", group)
+}
+
+// ---------------------------------------------------------------------------
+
+func printTemplates(a *cli, ts []store.Template) error {
+	return a.print(ts, func(w *tabwriter.Writer) {
+		fmt.Fprintln(w, "NAME\tSTATUS\tIMAGE\tMAINTAINERS\tLOCKED BY")
+		for _, t := range ts {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.Status, t.Image, strings.Join(t.Maintainers, ","), t.LockHolder)
+		}
+	})
+}
+
+func (a *cli) template(sub string, args []string) error {
+	fs := flag.NewFlagSet("template", flag.ContinueOnError)
+	image := fs.String("image", "debian/12", "base image alias")
+	force := fs.Bool("force", false, "break another user's lock (admin)")
+	user := fs.String("user", "root", "shell user: root or dev")
+	pos, rest, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	base := "/api/v1/templates"
+	var t store.Template
+	one := func(err error) error {
+		if err != nil {
+			return err
+		}
+		return printTemplates(a, []store.Template{t})
+	}
+	switch sub {
+	case "create":
+		if err := need(pos, 1, "twinbox template create <name> [--image debian/12]"); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "creating template %s from %s (first use downloads the image)...\n", pos[0], *image)
+		return one(a.do("POST", base, service.CreateTemplateReq{Name: pos[0], Image: *image}, &t))
+	case "ls", "list", "":
+		var ts []store.Template
+		if err := a.do("GET", base, nil, &ts); err != nil {
+			return err
+		}
+		return printTemplates(a, ts)
+	case "show":
+		if err := need(pos, 1, "twinbox template show <name>"); err != nil {
+			return err
+		}
+		if err := a.do("GET", base+"/"+pos[0], nil, &t); err != nil {
+			return err
+		}
+		return a.print(t, nil)
+	case "lock", "start", "stop":
+		if err := need(pos, 1, "twinbox template "+sub+" <name>"); err != nil {
+			return err
+		}
+		return one(a.do("POST", base+"/"+pos[0]+"/"+sub, nil, &t))
+	case "unlock":
+		if err := need(pos, 1, "twinbox template unlock <name> [--force]"); err != nil {
+			return err
+		}
+		return one(a.do("POST", base+"/"+pos[0]+"/unlock?force="+strconv.FormatBool(*force), nil, &t))
+	case "rm", "delete":
+		if err := need(pos, 1, "twinbox template rm <name>"); err != nil {
+			return err
+		}
+		return a.do("DELETE", base+"/"+pos[0], nil, nil)
+	case "maintainer", "maintainers":
+		if len(pos) != 3 || (pos[0] != "add" && pos[0] != "rm") {
+			return errors.New("usage: twinbox template maintainer add|rm <template> <user>")
+		}
+		m := "PUT"
+		if pos[0] == "rm" {
+			m = "DELETE"
+		}
+		return one(a.do(m, base+"/"+pos[1]+"/maintainers/"+pos[2], nil, &t))
+	case "shell":
+		if err := need(pos, 1, "twinbox template shell <name> [--user dev]"); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "editing template %s (you hold its edit lock; `twinbox snapshot create %s` releases it)\n", pos[0], pos[0])
+		_, err := a.shell(base+"/"+pos[0]+"/shell", *user != "dev", rest)
+		return err
+	}
+	return fmt.Errorf("unknown template command %q", sub)
+}
+
+func (a *cli) snapshot(sub string, args []string) error {
+	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
+	label := fs.String("label", "", "snapshot label (default v<N>)")
+	notes := fs.String("notes", "", "notes")
+	reason := fs.String("reason", "", "justification for --allow-path (admin)")
+	var allow multiFlag
+	fs.Var(&allow, "allow-path", "override a credential-scan finding (admin, repeatable)")
+	pos, _, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "create", "take":
+		if err := need(pos, 1, "twinbox snapshot create <template> [--label L]"); err != nil {
+			return err
+		}
+		var sn store.Snapshot
+		if err := a.do("POST", "/api/v1/snapshots", service.CreateSnapshotReq{Template: pos[0], Label: *label, Notes: *notes, AllowPaths: allow, Reason: *reason}, &sn); err != nil {
+			return err
+		}
+		return a.print(sn, func(w *tabwriter.Writer) {
+			fmt.Fprintf(w, "snapshot %s@%s created (credential scan passed; edit lock released)\n", sn.TemplateName, sn.Label)
+		})
+	case "ls", "list", "":
+		q := ""
+		if len(pos) == 1 {
+			q = "?template=" + url.QueryEscape(pos[0])
+		}
+		var ss []store.Snapshot
+		if err := a.do("GET", "/api/v1/snapshots"+q, nil, &ss); err != nil {
+			return err
+		}
+		return a.print(ss, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "SNAPSHOT\tCREATED BY\tCREATED\tNOTES")
+			for _, s := range ss {
+				fmt.Fprintf(w, "%s@%s\t%s\t%s\t%s\n", s.TemplateName, s.Label, s.CreatedByUserID, s.CreatedAt[:19], s.Notes)
+			}
+		})
+	case "rm", "delete":
+		if len(pos) != 1 || !strings.Contains(pos[0], "@") {
+			return errors.New("usage: twinbox snapshot rm <template>@<label>")
+		}
+		tpl, l, _ := strings.Cut(pos[0], "@")
+		return a.do("DELETE", "/api/v1/snapshots/"+tpl+"/"+l, nil, nil)
+	}
+	return fmt.Errorf("unknown snapshot command %q", sub)
+}
+
+func printSandboxes(a *cli, xs []store.Sandbox) error {
+	return a.print(xs, func(w *tabwriter.Writer) {
+		fmt.Fprintln(w, "NAME\tSTATUS\tSNAPSHOT\tINSTANCE\tERROR")
+		for _, x := range xs {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", x.Name, x.Status, x.Snapshot, x.DriverRef, x.Error)
+		}
+	})
+}
+
+func (a *cli) sandbox(sub string, args []string) (int, error) {
+	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
+	name := fs.String("name", "", "sandbox name")
+	cpu := fs.String("cpu", "", "CPU limit")
+	mem := fs.String("memory", "", "memory limit")
+	disk := fs.String("disk", "", "disk quota")
+	root := fs.Bool("root", false, "run as root instead of dev")
+	pos, rest, err := parse(fs, args)
+	if err != nil {
+		return 2, err
+	}
+	base := "/api/v1/sandboxes"
+	var x store.Sandbox
+	one := func(err error) (int, error) {
+		if err != nil {
+			return 1, err
+		}
+		return 0, printSandboxes(a, []store.Sandbox{x})
+	}
+	switch sub {
+	case "clone", "new", "create":
+		if err := need(pos, 1, "twinbox sandbox clone <template>[@label] [--name N]"); err != nil {
+			return 2, err
+		}
+		tpl, label, _ := strings.Cut(pos[0], "@")
+		return one(a.do("POST", base, service.CloneReq{Name: *name, Template: tpl, Label: label,
+			Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}}, &x))
+	case "ls", "list", "":
+		var xs []store.Sandbox
+		if err := a.do("GET", base, nil, &xs); err != nil {
+			return 1, err
+		}
+		return 0, printSandboxes(a, xs)
+	case "show":
+		if err := need(pos, 1, "twinbox sandbox show <name>"); err != nil {
+			return 2, err
+		}
+		if err := a.do("GET", base+"/"+pos[0], nil, &x); err != nil {
+			return 1, err
+		}
+		return 0, a.print(x, nil)
+	case "start", "stop":
+		if err := need(pos, 1, "twinbox sandbox "+sub+" <name>"); err != nil {
+			return 2, err
+		}
+		return one(a.do("POST", base+"/"+pos[0]+"/"+sub, nil, &x))
+	case "rm", "delete", "destroy":
+		if err := need(pos, 1, "twinbox sandbox rm <name>"); err != nil {
+			return 2, err
+		}
+		return 0, a.do("DELETE", base+"/"+pos[0], nil, nil)
+	case "exec":
+		if len(pos) != 1 || len(rest) == 0 {
+			return 2, errors.New("usage: twinbox sandbox exec <name> [--root] -- <cmd...>")
+		}
+		var res runner.ExecResult
+		if err := a.do("POST", base+"/"+pos[0]+"/exec", service.ExecReq{Command: rest, Root: *root}, &res); err != nil {
+			return 1, err
+		}
+		if a.json {
+			return res.Exit, a.print(res, nil)
+		}
+		fmt.Fprint(os.Stdout, res.Stdout)
+		fmt.Fprint(os.Stderr, res.Stderr)
+		return res.Exit, nil
+	case "shell":
+		if err := need(pos, 1, "twinbox sandbox shell <name> [--root]"); err != nil {
+			return 2, err
+		}
+		return a.shell(base+"/"+pos[0]+"/shell", *root, rest)
+	}
+	return 2, fmt.Errorf("unknown sandbox command %q", sub)
+}
+
+func (a *cli) auth(sub string, args []string) error {
+	fs := flag.NewFlagSet("auth", flag.ContinueOnError)
+	label := fs.String("label", "", "account label, e.g. your email")
+	pos, _, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "ls", "list", "status", "":
+		var st []service.AuthStatus
+		if err := a.do("GET", "/api/v1/auth", nil, &st); err != nil {
+			return err
+		}
+		return a.print(st, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "HARNESS\tSTRATEGY\tSTATUS\tACCOUNT\tHOW TO CONNECT")
+			for _, s := range st {
+				status, acct := "-", ""
+				if s.Connection != nil {
+					status, acct = s.Connection.Status, s.Connection.AccountLabel
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Strategy, status, acct, s.LoginHint)
+			}
+		})
+	case "set-token":
+		if err := need(pos, 1, "twinbox auth set-token <harness> [--label L] < token"); err != nil {
+			return err
+		}
+		var tok []byte
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprintf(os.Stderr, "paste the %s token (input hidden): ", pos[0])
+			tok, err = term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+		} else {
+			tok, err = io.ReadAll(io.LimitReader(os.Stdin, 16384))
+		}
+		if err != nil {
+			return err
+		}
+		var c store.AuthConnection
+		if err := a.do("PUT", "/api/v1/auth/"+pos[0]+"/token", map[string]string{"token": string(tok), "label": *label}, &c); err != nil {
+			return err
+		}
+		return a.print(c, func(w *tabwriter.Writer) { fmt.Fprintf(w, "%s credentials saved to your vault\n", c.HarnessID) })
+	case "rm", "logout":
+		if err := need(pos, 1, "twinbox auth rm <harness>"); err != nil {
+			return err
+		}
+		return a.do("DELETE", "/api/v1/auth/"+pos[0], nil, nil)
+	}
+	return fmt.Errorf("unknown auth command %q", sub)
+}
+
+func (a *cli) user(sub string, args []string) error {
+	fs := flag.NewFlagSet("user", flag.ContinueOnError)
+	role := fs.String("role", "member", "admin or member")
+	uid := fs.Int("unix-uid", -1, "local Unix uid that authenticates as this user")
+	login := fs.String("tailscale-login", "", "Tailscale login name")
+	gitName := fs.String("git-name", "", "Git author name")
+	gitEmail := fs.String("git-email", "", "Git author email")
+	maxRun := fs.Int("max-running", 0, "running sandbox cap (0: default)")
+	pos, _, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	printUsers := func(us []store.User) error {
+		return a.print(us, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "ID\tROLE\tSTATUS\tUNIX UID\tTAILSCALE\tMAX RUNNING")
+			for _, u := range us {
+				uidS := "-"
+				if u.UnixUID != nil {
+					uidS = strconv.Itoa(*u.UnixUID)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Role, u.Status, uidS, u.TailscaleLogin, u.MaxRunningSandboxes)
+			}
+		})
+	}
+	switch sub {
+	case "add":
+		if err := need(pos, 1, "twinbox user add <id> [--unix-uid N] [--role member]"); err != nil {
+			return err
+		}
+		req := service.AddUserReq{ID: pos[0], Role: *role, TailscaleLogin: *login, GitName: *gitName, GitEmail: *gitEmail, MaxRunning: *maxRun}
+		if *uid >= 0 {
+			req.UnixUID = uid
+		}
+		var u store.User
+		if err := a.do("POST", "/api/v1/users", req, &u); err != nil {
+			return err
+		}
+		return printUsers([]store.User{u})
+	case "ls", "list", "":
+		var us []store.User
+		if err := a.do("GET", "/api/v1/users", nil, &us); err != nil {
+			return err
+		}
+		return printUsers(us)
+	case "set-role":
+		if err := need(pos, 2, "twinbox user set-role <id> admin|member"); err != nil {
+			return err
+		}
+		var u store.User
+		if err := a.do("PUT", "/api/v1/users/"+pos[0]+"/role", map[string]string{"role": pos[1]}, &u); err != nil {
+			return err
+		}
+		return printUsers([]store.User{u})
+	case "rm", "remove", "offboard":
+		if err := need(pos, 1, "twinbox user rm <id>"); err != nil {
+			return err
+		}
+		var res service.OffboardResult
+		if err := a.do("DELETE", "/api/v1/users/"+pos[0], nil, &res); err != nil {
+			return err
+		}
+		return a.print(res, func(w *tabwriter.Writer) {
+			fmt.Fprintf(w, "offboarded %s: access revoked, credentials detached and wiped, %d sandbox(es) destroyed\n", res.User, len(res.SandboxesDestroyed))
+			for _, e := range res.Errors {
+				fmt.Fprintf(w, "  warning: %s\n", e)
+			}
+		})
+	}
+	return fmt.Errorf("unknown user command %q", sub)
+}
+
+// shell attaches the terminal to a remote PTY.
+func (a *cli) shell(path string, root bool, cmd []string) (int, error) {
+	q := url.Values{}
+	if root {
+		q.Set("root", "true")
+	}
+	fd := int(os.Stdin.Fd())
+	if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
+		q.Set("w", strconv.Itoa(w))
+		q.Set("h", strconv.Itoa(h))
+	}
+	for _, c := range cmd {
+		q.Add("cmd", c)
+	}
+	conn, br, err := a.c.Attach(a.ctx, path, q)
+	if err != nil {
+		return 1, err
+	}
+	defer conn.Close()
+	if term.IsTerminal(fd) {
+		old, err := term.MakeRaw(fd)
+		if err == nil {
+			defer term.Restore(fd, old)
+		}
+	}
+	go func() { _, _ = io.Copy(conn, os.Stdin) }()
+	_, _ = io.Copy(os.Stdout, br)
+	return 0, nil
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }

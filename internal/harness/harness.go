@@ -1,0 +1,123 @@
+// Package harness is the registry of agent CLIs Twinbox knows about and of
+// their Credential Adapters: how a user's credentials reach a Sandbox.
+//
+// Defaults follow poc/FINDINGS.md §3.4: Claude Code and gh use long-lived
+// tokens (env_token); Codex mounts its config dir (dir_mount_rw) so ChatGPT
+// logins and refreshes persist in the owner's vault.
+package harness
+
+import (
+	"fmt"
+	"sort"
+)
+
+// Strategy is how credentials are delivered into a Sandbox.
+type Strategy string
+
+const (
+	// EnvToken injects a token from the vault into the harness environment,
+	// in memory only.
+	EnvToken Strategy = "env_token"
+	// DirMountRW mounts the vault directory at AuthMountRoot/<harness>
+	// (shift=true) and points the CLI at it with ConfigDirEnv.
+	DirMountRW Strategy = "dir_mount_rw"
+	// CopyInWriteback copies the vault directory in on start and back on stop.
+	// Used automatically for DirMountRW when the host can't do idmapped mounts.
+	CopyInWriteback Strategy = "copy_in_writeback"
+)
+
+// AuthMountRoot is the neutral in-sandbox mount point for credentials. It must
+// not be under /run or /tmp: systemd mounts a tmpfs there at boot.
+const AuthMountRoot = "/opt/twinbox/auth"
+
+// TokenFile is the vault file holding an env_token credential.
+const TokenFile = "token"
+
+// Harness describes one agent CLI and its Credential Adapter.
+type Harness struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Strategy    Strategy `json:"strategy"`
+	// TokenEnv is the variable set to the token for EnvToken.
+	TokenEnv string `json:"token_env,omitempty"`
+	// ConfigDirEnv is the variable pointing the CLI at its config dir for
+	// DirMountRW / CopyInWriteback.
+	ConfigDirEnv string `json:"config_dir_env,omitempty"`
+	// LoginHint tells the user how to obtain the credential.
+	LoginHint string `json:"login_hint,omitempty"`
+	// StatusCmd verifies the credential inside a sandbox (Milestone 2).
+	StatusCmd []string `json:"status_cmd,omitempty"`
+}
+
+// MountPath is where a DirMountRW/CopyInWriteback harness's vault appears.
+func (h Harness) MountPath() string { return AuthMountRoot + "/" + h.ID }
+
+// UsesDir reports whether the harness's credentials live in a directory that
+// is mounted or copied into the Sandbox.
+func (h Harness) UsesDir() bool { return h.Strategy == DirMountRW || h.Strategy == CopyInWriteback }
+
+var builtin = []Harness{
+	{
+		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
+		TokenEnv:  "CLAUDE_CODE_OAUTH_TOKEN",
+		LoginHint: "run `claude setup-token` on any machine and paste the token into `twinbox auth set-token claude`",
+		StatusCmd: []string{"claude", "auth", "status"},
+	},
+	{
+		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
+		ConfigDirEnv: "CODEX_HOME",
+		LoginHint:    "run `codex login --device-auth` inside one of your Sandboxes; the login is kept in your vault",
+		StatusCmd:    []string{"codex", "login", "status"},
+	},
+	{
+		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,
+		TokenEnv:  "OPENAI_API_KEY",
+		LoginHint: "paste an API key into `twinbox auth set-token openai`",
+	},
+	{
+		ID: "gh", DisplayName: "GitHub CLI / git over HTTPS", Strategy: EnvToken,
+		TokenEnv:  "GH_TOKEN",
+		LoginHint: "create a fine-grained token and paste it into `twinbox auth set-token gh`",
+		StatusCmd: []string{"gh", "auth", "status"},
+	},
+}
+
+// Registry is a set of harnesses keyed by ID.
+type Registry map[string]Harness
+
+// Builtin returns the default registry.
+func Builtin() Registry {
+	r := Registry{}
+	for _, h := range builtin {
+		r[h.ID] = h
+	}
+	return r
+}
+
+// Get returns a harness or an error naming the known ones.
+func (r Registry) Get(id string) (Harness, error) {
+	h, ok := r[id]
+	if !ok {
+		return Harness{}, fmt.Errorf("unknown harness %q (known: %v)", id, r.IDs())
+	}
+	return h, nil
+}
+
+// IDs lists harness IDs in order.
+func (r Registry) IDs() []string {
+	ids := make([]string, 0, len(r))
+	for id := range r {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// List returns all harnesses sorted by ID.
+func (r Registry) List() []Harness {
+	out := make([]Harness, 0, len(r))
+	for _, id := range r.IDs() {
+		out = append(out, r[id])
+	}
+	return out
+}

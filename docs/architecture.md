@@ -439,6 +439,14 @@ twinbox/
 
 ### Milestone 1 — Core Engine, Multi-User Isolation & Spikes (CLI-first MVP)
 *Goal: Prove the "your local, replicated" loop for two users on one box, with isolation enforced from day one.*
+
+> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, templates with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `scripts/e2e/m1.sh` validation. Still open:
+>
+> - `tsnet` identity
+> - the Auth Helper (`twinbox auth login`); until it lands, tokens are set with `twinbox auth set-token`, and `dir_mount_rw` logins such as `codex login` are run inside a Sandbox, where they persist to the vault
+> - the Lima dev VM
+> - per-template default limits
+> - Op handles and `op_id` idempotency; Runner calls are synchronous for now
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
 - `internal/runner.Runner` interface + runner-aware SQLite schema, backed by the **embedded local Incus driver**.
 - Identity & authorization: `tsnet` WhoIs (+ Unix socket, + dev-user in dev builds), `users` table, `authz.Can` with matrix tests, audit log.

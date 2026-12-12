@@ -1,0 +1,90 @@
+package api_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/sugetek/twinbox/internal/api"
+	"github.com/sugetek/twinbox/internal/audit"
+	"github.com/sugetek/twinbox/internal/auth"
+	"github.com/sugetek/twinbox/internal/client"
+	"github.com/sugetek/twinbox/internal/harness"
+	"github.com/sugetek/twinbox/internal/runner/fake"
+	"github.com/sugetek/twinbox/internal/service"
+	"github.com/sugetek/twinbox/internal/store"
+)
+
+func serve(t *testing.T, bootstrapUID int) *client.Client {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := &service.Service{Store: st, Runner: fake.New(), RunnerID: "local", Harnesses: harness.Builtin(),
+		Audit: &audit.Log{Store: st, Log: log}, Log: log}
+	ctx := context.Background()
+	if err := svc.RegisterRunner(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Bootstrap(ctx, "admin", bootstrapUID); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "api.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: (&api.Server{Svc: svc, Log: log}).Handler(), ConnContext: auth.ConnContext}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return client.New(sock)
+}
+
+func TestPeerUIDIdentity(t *testing.T) {
+	c := serve(t, os.Getuid())
+	var u store.User
+	if err := c.Do(context.Background(), "GET", "/api/v1/whoami", nil, &u); err != nil || u.ID != "admin" {
+		t.Fatalf("whoami: %+v %v", u, err)
+	}
+}
+
+func TestUnmappedUIDRejected(t *testing.T) {
+	c := serve(t, os.Getuid()+12345)
+	err := c.Do(context.Background(), "GET", "/api/v1/whoami", nil, nil)
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != http.StatusUnauthorized {
+		t.Fatalf("unmapped uid: %v", err)
+	}
+}
+
+func TestErrorMapping(t *testing.T) {
+	c := serve(t, os.Getuid())
+	ctx := context.Background()
+	cases := []struct {
+		method, path string
+		body         any
+		status       int
+	}{
+		{"GET", "/api/v1/sandboxes/nope", nil, http.StatusNotFound},
+		{"POST", "/api/v1/templates", map[string]string{"name": "Bad Name"}, http.StatusBadRequest},
+		{"POST", "/api/v1/templates", map[string]string{"bogus": "x"}, http.StatusBadRequest},
+		{"POST", "/api/v1/sandboxes/x/shell", nil, http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		err := c.Do(ctx, tc.method, tc.path, tc.body, nil)
+		var ae *client.Error
+		if !errors.As(err, &ae) || ae.Status != tc.status {
+			t.Errorf("%s %s: got %v, want %d", tc.method, tc.path, err, tc.status)
+		}
+	}
+}

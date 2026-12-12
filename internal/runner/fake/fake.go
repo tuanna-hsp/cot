@@ -1,0 +1,253 @@
+// Package fake is an in-memory runner.Runner for tests.
+package fake
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/sugetek/twinbox/internal/credscan"
+	"github.com/sugetek/twinbox/internal/harness"
+	"github.com/sugetek/twinbox/internal/runner"
+)
+
+// Instance is a fake instance.
+type Instance struct {
+	Kind, Status, Owner string
+	Snapshots           []string
+	// Mounts are the owners whose vault dirs are attached.
+	Mounts map[string]string // harness -> owner
+	Files  map[string]bool   // files present in a template (credential scan)
+}
+
+// Runner records calls.
+type Runner struct {
+	mu        sync.Mutex
+	Instances map[string]*Instance
+	Vault     map[string][]byte // owner/harness/name -> data
+	LastEnv   map[string]string
+}
+
+var _ runner.Runner = (*Runner)(nil)
+
+// New returns an empty fake runner.
+func New() *Runner {
+	return &Runner{Instances: map[string]*Instance{}, Vault: map[string][]byte{}}
+}
+
+func (r *Runner) Preflight(context.Context) (runner.PreflightReport, error) {
+	return runner.PreflightReport{IdmappedMounts: true}, nil
+}
+func (r *Runner) Capabilities(context.Context) (runner.Info, error) {
+	return runner.Info{Name: "local", Driver: "fake", OS: "linux", Arch: "amd64"}, nil
+}
+func (r *Runner) EnsureNetworkPolicy(context.Context) error { return nil }
+
+func (r *Runner) ListInstances(context.Context) ([]runner.InstanceState, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []runner.InstanceState
+	for ref, i := range r.Instances {
+		out = append(out, runner.InstanceState{Ref: ref, Kind: i.Kind, Status: i.Status, Owner: i.Owner})
+	}
+	return out, nil
+}
+
+func (r *Runner) get(ref string) (*Instance, error) {
+	i, ok := r.Instances[ref]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", runner.ErrNotFound, ref)
+	}
+	return i, nil
+}
+
+func (r *Runner) CreateTemplate(_ context.Context, req runner.CreateTemplateReq) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Instances[req.Ref] = &Instance{Kind: "template", Status: "running", Files: map[string]bool{}}
+	return nil
+}
+
+func (r *Runner) setStatus(ref, st string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(ref)
+	if err != nil {
+		return err
+	}
+	i.Status = st
+	return nil
+}
+
+func (r *Runner) Start(_ context.Context, ref string) error { return r.setStatus(ref, "running") }
+func (r *Runner) Stop(_ context.Context, ref string) error  { return r.setStatus(ref, "stopped") }
+func (r *Runner) Delete(_ context.Context, ref string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.Instances, ref)
+	return nil
+}
+
+// AddTemplateFile plants a file in a template for the credential scan.
+func (r *Runner) AddTemplateFile(ref, path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Instances[ref].Files[path] = true
+}
+
+func (r *Runner) Snapshot(_ context.Context, req runner.SnapshotReq) (runner.SnapshotResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(req.TemplateRef)
+	if err != nil {
+		return runner.SnapshotResult{}, err
+	}
+	var res runner.SnapshotResult
+	var blocking []credscan.Finding
+	for p := range i.Files {
+		f := credscan.Finding{Path: p, Why: "test"}
+		allowed := false
+		for _, a := range req.AllowPaths {
+			allowed = allowed || a == p
+		}
+		if allowed {
+			res.Overridden = append(res.Overridden, f)
+		} else {
+			blocking = append(blocking, f)
+		}
+	}
+	if len(blocking) > 0 {
+		return runner.SnapshotResult{}, &runner.ScanError{Findings: blocking}
+	}
+	i.Snapshots = append(i.Snapshots, req.Label)
+	res.Ref = req.TemplateRef + "/" + req.Label
+	return res, nil
+}
+
+func (r *Runner) DeleteSnapshot(_ context.Context, ref, label string) error { return nil }
+
+func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tpl, _, _ := strings.Cut(req.SnapshotRef, "/")
+	if _, err := r.get(tpl); err != nil {
+		return runner.CloneResult{}, err
+	}
+	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}}
+	for _, h := range req.Creds {
+		if h.Strategy == harness.DirMountRW {
+			// Like the real driver: the path derives from req.Owner only.
+			i.Mounts[h.ID] = req.Owner
+		}
+	}
+	r.Instances[req.Ref] = i
+	return runner.CloneResult{}, nil
+}
+
+func (r *Runner) StartSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
+	return r.Start(ctx, ref)
+}
+func (r *Runner) StopSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
+	return r.Stop(ctx, ref)
+}
+
+func (r *Runner) AttachCredentials(_ context.Context, ref, owner string, creds []harness.Harness) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(ref)
+	if err != nil {
+		return err
+	}
+	if i.Owner != owner {
+		return fmt.Errorf("refusing to attach %s's credentials to %s's sandbox", owner, i.Owner)
+	}
+	for _, h := range creds {
+		i.Mounts[h.ID] = owner
+	}
+	return nil
+}
+
+func (r *Runner) DetachCredentials(_ context.Context, ref string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(ref)
+	if err != nil {
+		return err
+	}
+	i.Mounts = map[string]string{}
+	return nil
+}
+
+func key(owner, h, name string) string { return owner + "/" + h + "/" + name }
+
+func (r *Runner) WriteVaultFile(_ context.Context, owner, h, name string, data []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Vault[key(owner, h, name)] = data
+	return nil
+}
+
+func (r *Runner) ReadVaultFile(_ context.Context, owner, h, name string) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Vault[key(owner, h, name)]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return d, nil
+}
+
+func (r *Runner) RemoveVaultHarness(_ context.Context, owner, h string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k := range r.Vault {
+		if strings.HasPrefix(k, owner+"/"+h+"/") {
+			delete(r.Vault, k)
+		}
+	}
+	return nil
+}
+
+func (r *Runner) WipeUserVault(_ context.Context, owner string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k := range r.Vault {
+		if strings.HasPrefix(k, owner+"/") {
+			delete(r.Vault, k)
+		}
+	}
+	return nil
+}
+
+// VaultKeys lists stored vault entries.
+func (r *Runner) VaultKeys() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ks []string
+	for k := range r.Vault {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func (r *Runner) Exec(_ context.Context, ref string, req runner.ExecReq) (runner.ExecResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.get(ref); err != nil {
+		return runner.ExecResult{}, err
+	}
+	r.LastEnv = req.Env
+	return runner.ExecResult{Stdout: strings.Join(req.Command, " ")}, nil
+}
+
+func (r *Runner) Attach(_ context.Context, ref string, req runner.AttachReq, stream io.ReadWriter) (int, error) {
+	r.mu.Lock()
+	r.LastEnv = req.Env
+	r.mu.Unlock()
+	return 0, nil
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Twinbox control plane (embedded local Incus runner)
+After=network-online.target incus.service
+Requires=incus.service
+
+[Service]
+# Replace <you> with your user id and $(id -u) on first start; it is ignored
+# once any user exists.
+ExecStart=/usr/local/bin/twinboxd --bootstrap-admin <you>:1000
+Restart=on-failure
+RuntimeDirectory=twinbox
+RuntimeDirectoryPreserve=yes
+StateDirectory=twinbox
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
