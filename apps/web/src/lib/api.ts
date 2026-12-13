@@ -41,6 +41,7 @@ export type Skill = {
   name: string;
   description: string;
   body: string;
+  files: { path: string; size: number }[]; // beside SKILL.md, from an upload
   updated_by: string;
   updated_at: string;
 };

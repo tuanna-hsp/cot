@@ -79,6 +79,17 @@ check "an admin adds skills for everyone" test "$(skill root '{"scope":"global",
 check "a member cannot add one for everyone" test "$(skill alice '{"scope":"global","name":"x","description":"x","body":"x"}')" = 403
 check "alice adds her own, replacing a shared one" test "$(skill alice '{"scope":"personal","name":"e2e-review","description":"Review my way","body":"Alice review."}')" = 200
 check "bob adds his own" test "$(skill bob '{"scope":"personal","name":"e2e-bob","description":"Bob","body":"Bob only."}')" = 200
+ZIPDIR=$(mktemp -d)
+python3 - "$ZIPDIR/skill.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("e2e-zip/SKILL.md", "---\nname: e2e-zip\ndescription: Say hello\nlicense: MIT\n---\nRun scripts/hello.sh.\n")
+    i = zipfile.ZipInfo("e2e-zip/scripts/hello.sh"); i.external_attr = 0o100755 << 16
+    z.writestr(i, "#!/bin/sh\necho hello from a skill\n")
+PY
+printf '{"scope":"personal","archive":"%s"}' "$(base64 -w0 "$ZIPDIR/skill.zip")" >"$ZIPDIR/body.json"
+chmod -R a+rX "$ZIPDIR"
+check "alice uploads a skill with a script as a zip" test "$(runuser -u alice -- curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/skills/archive" --data-binary @"$ZIPDIR/body.json")" = 200
 
 section "browser as alice: start an echo session, approval, terminal"
 if browse create; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
@@ -107,13 +118,15 @@ harness_owner() {
   incus exec "$REF" -- sh -c 'for d in /proc/[0-9]*; do case "$(tr "\0" " " <"$d/cmdline" 2>/dev/null)" in "/usr/local/bin/cot-agent acp-echo"*) stat -c %U "$d";; esac; done'
 }
 check "harness runs as dev, not root" test "$(harness_owner | sort -u)" = "dev"
-sk() { incus exec "$REF" -- cat "$1/$2/SKILL.md" 2>/dev/null; }
-for d in /home/dev/.claude/skills /opt/cot/auth/codex/skills; do
-  check "the shared skill is in $d" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-release | grep -q 'Tag it.'"
-  check "alice's own skill replaces the shared one in $d" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-review | grep -q 'Alice review.'"
-  refuse "bob's skill is not in alice's sandbox ($d)" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-bob | grep -q ."
-done
-check "skills belong to dev" test "$(incus exec "$REF" -- stat -c %U /home/dev/.claude/skills/e2e-release/SKILL.md)" = dev
+# Only the session's agent gets them: the echo agent reads ~/.agents/skills.
+sk() { incus exec "$REF" -- cat "/home/dev/.agents/skills/$1/SKILL.md" 2>/dev/null; }
+check "the shared skill is in the sandbox" bash -c "$(declare -f sk); REF=$REF; sk e2e-release | grep -q 'Tag it.'"
+check "alice's own skill replaces the shared one" bash -c "$(declare -f sk); REF=$REF; sk e2e-review | grep -q 'Alice review.'"
+refuse "bob's skill is not in alice's sandbox" bash -c "$(declare -f sk); REF=$REF; sk e2e-bob | grep -q ."
+check "the uploaded skill keeps its front matter" bash -c "$(declare -f sk); REF=$REF; sk e2e-zip | grep -q '^license: MIT'"
+check "the uploaded skill's script runs" test "$(incus exec "$REF" -- su dev -c /home/dev/.agents/skills/e2e-zip/scripts/hello.sh)" = "hello from a skill"
+refuse "other agents' folders get nothing" incus exec "$REF" -- test -e /home/dev/.claude/skills/e2e-release
+check "skills belong to dev" test "$(incus exec "$REF" -- stat -c %U /home/dev/.agents/skills/e2e-zip/scripts/hello.sh)" = dev
 
 section "restart cotd: history is durable and pumps resume"
 stop_cotd

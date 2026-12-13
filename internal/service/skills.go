@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/proto"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
@@ -59,43 +61,61 @@ func skillScope(actor *store.User, scope string) (string, error) {
 	return "", invalid("a skill is %s or %s", store.SkillGlobal, store.SkillPersonal)
 }
 
-// SetSkill adds or replaces a skill. Sessions get it when their agent next
-// starts.
+// SetSkill adds or replaces a skill from the form. It keeps the files and
+// front matter that an uploaded skill of that name brought. Sessions get it
+// when their agent next starts.
 func (s *Service) SetSkill(ctx context.Context, actor *store.User, req SkillReq) (*store.Skill, error) {
 	owner, err := skillScope(actor, req.Scope)
 	if err != nil {
 		return nil, err
 	}
-	req.Description = strings.TrimSpace(req.Description)
-	switch {
-	case len(req.Name) > 64 || !skillName.MatchString(req.Name):
-		return nil, invalid("a name has lowercase letters, digits and single hyphens, up to 64 characters, such as release-notes")
-	case req.Description == "" || len(req.Description) > maxSkillDesc || strings.ContainsAny(req.Description, "\r\n"):
-		return nil, invalid("the description is one line of up to %d characters; it tells the agent when to use the skill", maxSkillDesc)
-	case strings.TrimSpace(req.Body) == "" || len(req.Body) > maxSkillBody:
-		return nil, invalid("the instructions must be 1 character to %d KB of text", maxSkillBody>>10)
-	case strings.ContainsRune(req.Body, 0) || !utf8.ValidString(req.Body) || !utf8.ValidString(req.Description):
-		return nil, invalid("a skill must be text")
-	}
-	all, err := s.Store.ListSkills(ctx, actor.ID)
-	if err != nil {
+	x := &store.Skill{Scope: req.Scope, OwnerID: owner, Name: req.Name, Description: strings.TrimSpace(req.Description), Body: req.Body}
+	if err := checkSkill(x); err != nil {
 		return nil, err
 	}
+	return x, s.putSkill(ctx, actor, x, true)
+}
+
+func checkSkill(x *store.Skill) error {
+	switch {
+	case len(x.Name) > 64 || !skillName.MatchString(x.Name):
+		return invalid("a name has lowercase letters, digits and single hyphens, up to 64 characters, such as release-notes")
+	case x.Description == "" || len(x.Description) > maxSkillDesc || strings.ContainsAny(x.Description, "\r\n"):
+		return invalid("the description is one line of up to %d characters; it tells the agent when to use the skill", maxSkillDesc)
+	case strings.TrimSpace(x.Body) == "" || len(x.Body) > maxSkillBody:
+		return invalid("the instructions must be 1 character to %d KB of text", maxSkillBody>>10)
+	case strings.ContainsRune(x.Body, 0) || !utf8.ValidString(x.Body) || !utf8.ValidString(x.Description):
+		return invalid("a skill must be text")
+	}
+	return nil
+}
+
+// putSkill stores a checked skill. With keep, it takes the files and front
+// matter of the one it replaces.
+func (s *Service) putSkill(ctx context.Context, actor *store.User, x *store.Skill, keep bool) error {
+	all, err := s.Store.ListSkills(ctx, actor.ID)
+	if err != nil {
+		return err
+	}
 	n := 0
-	for _, x := range all {
-		if x.Scope == req.Scope && x.Name != req.Name {
+	for _, o := range all {
+		switch {
+		case o.Scope != x.Scope:
+		case o.Name != x.Name:
 			n++
+		case keep:
+			x.Files, x.Archive, x.Frontmatter = o.Files, o.Archive, o.Frontmatter
 		}
 	}
 	if n >= maxSkills {
-		return nil, invalid("there are already %d skills here; delete one first", maxSkills)
+		return invalid("there are already %d skills here; delete one first", maxSkills)
 	}
-	x := &store.Skill{Scope: req.Scope, OwnerID: owner, Name: req.Name, Description: req.Description, Body: req.Body, UpdatedBy: actor.ID}
+	x.UpdatedBy = actor.ID
 	if err := s.Store.PutSkill(ctx, x); err != nil {
-		return nil, err
+		return err
 	}
-	s.Audit.Record(ctx, actor.ID, "skill.set", "skill", req.Scope+"/"+req.Name, nil)
-	return x, nil
+	s.Audit.Record(ctx, actor.ID, "skill.set", "skill", x.Scope+"/"+x.Name, map[string]any{"files": len(x.Files)})
+	return nil
 }
 
 // DeleteSkill removes a skill.
@@ -136,54 +156,56 @@ func (s *Service) userSkills(ctx context.Context, userID string) ([]*store.Skill
 // skillFile is a skill as the agents read it.
 func skillFile(x *store.Skill) string {
 	desc, _ := json.Marshal(x.Description) // a JSON string is a YAML string
-	return "---\nname: " + x.Name + "\ndescription: " + string(desc) + "\n---\n\n" + strings.TrimRight(x.Body, "\n") + "\n"
+	fm := ""
+	if x.Frontmatter != "" {
+		fm = strings.TrimRight(x.Frontmatter, "\n") + "\n"
+	}
+	return "---\nname: " + x.Name + "\ndescription: " + string(desc) + "\n" + fm + "---\n\n" + strings.TrimRight(x.Body, "\n") + "\n"
 }
 
-// installSkills writes the owner's skills into every skills directory of the
-// sandbox's agents and removes the ones Cot wrote before that are gone. A list
-// in each directory says which are Cot's, so skills that the environment
-// brings stay, unless one of the user's has the same name.
+// installSkills writes the owner's skills into the skills directory of the
+// session's agent, and removes the ones Cot wrote before that are gone. Only
+// that agent's: some agents also read the others' directories and would see
+// each skill twice. A list in the directory says which are Cot's, so skills
+// that the environment brings stay, unless one of the user's has the same
+// name. A directory in a vault that is not mounted is skipped.
 const installSkillsScript = `set -e
-mkdir -p "$HOME/.claude"
+d=$1
+case "$d" in
+  ` + harness.AuthMountRoot + `/*) [ -d "$(dirname "$d")" ] || exit 0 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tar -x -C "$tmp"
-for d in "$@"; do
-  [ -d "$(dirname "$d")" ] || continue
-  mkdir -p "$d"
-  if [ -f "$d/.cot-skills" ]; then
-    while read -r n; do case "$n" in ''|*/*|.*) ;; *) rm -rf "$d/$n" ;; esac; done < "$d/.cot-skills"
-  fi
-  cp -R "$tmp/." "$d/"
-  ls "$tmp" > "$d/.cot-skills"
-done
+mkdir -p "$d"
+if [ -f "$d/.cot-skills" ]; then
+  while read -r n; do case "$n" in ''|*/*|.*) ;; *) rm -rf "$d/$n" ;; esac; done < "$d/.cot-skills"
+fi
+cp -R "$tmp/." "$d/"
+ls "$tmp" > "$d/.cot-skills"
 `
 
-func (s *Service) installSkills(ctx context.Context, owner *store.User, x *store.Sandbox, sessionID string) {
+func (s *Service) installSkills(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) {
+	h, err := s.Harnesses.Get(e.HarnessID)
+	if err != nil || h.SkillsDir == "" {
+		return
+	}
 	skills, err := s.userSkills(ctx, owner.ID)
 	if err != nil {
 		s.Log.Warn("list skills", "user", owner.ID, "err", err)
 		return
 	}
-	var dirs []string
-	for _, h := range s.Harnesses.List() {
-		if h.SkillsDir != "" {
-			dirs = append(dirs, h.SkillsDir)
-		}
-	}
-	if len(dirs) == 0 {
-		return
-	}
-	res, err := s.execAsDevWith(ctx, x, skillsTar(skills), installSkillsScript, dirs...)
+	res, err := s.execAsDevWith(ctx, x, skillsTar(skills), installSkillsScript, h.SkillsDir)
 	if err == nil && res.Exit == 0 {
 		return
 	}
 	s.Log.Warn("install skills", "sandbox", x.Name, "exit", res.Exit, "stderr", strings.TrimSpace(res.Stderr), "err", err)
-	s.record(ctx, sessionID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
+	s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
 		Text: "Your skills could not be copied into this session, so the agent does not have them. Send a message to try again; if it keeps failing, the log of cotd says why."})
 }
 
-// skillsTar is the skills as the archive that installSkillsScript reads.
+// skillsTar is the skills, with their files, as the archive that
+// installSkillsScript reads.
 func skillsTar(skills []*store.Skill) string {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -192,6 +214,16 @@ func skillsTar(skills []*store.Skill) string {
 		_ = tw.WriteHeader(&tar.Header{Name: k.Name + "/", Typeflag: tar.TypeDir, Mode: 0o755})
 		_ = tw.WriteHeader(&tar.Header{Name: k.Name + "/SKILL.md", Mode: 0o644, Size: int64(len(f))})
 		_, _ = tw.Write([]byte(f))
+		tr := tar.NewReader(bytes.NewReader(k.Archive))
+		for len(k.Archive) > 0 {
+			h, err := tr.Next()
+			if err != nil {
+				break // io.EOF; Cot wrote the archive itself
+			}
+			h.Name = k.Name + "/" + h.Name
+			_ = tw.WriteHeader(h)
+			_, _ = io.Copy(tw, tr)
+		}
 	}
 	_ = tw.Close()
 	return buf.String()

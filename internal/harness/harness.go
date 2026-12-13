@@ -121,12 +121,14 @@ var builtin = []Harness{
 		LoginHint:  "Create a user API key in the Cursor dashboard (cursor.com/dashboard) and add it here. It uses your Cursor plan.",
 		StatusCmd:  []string{"cursor-agent", "status"},
 		ACPCommand: []string{"cursor-agent", "acp"},
+		SkillsDir:  "/home/dev/.cursor/skills",
 	},
 	{
 		ID: "opencode", DisplayName: "OpenCode", Strategy: EnvToken, Optional: true,
 		TokenEnv:   "OPENCODE_API_KEY",
 		LoginHint:  "OpenCode works without this, with its free models. Add an API key from opencode.ai for its paid ones. To use another provider, connect OpenAI or Gemini on this page, or add a key such as `ANTHROPIC_API_KEY` in Settings → Secrets.",
 		ACPCommand: []string{"opencode", "acp"},
+		SkillsDir:  "/home/dev/.config/opencode/skills",
 	},
 	{
 		// agy has no variable for its directory: the wrapper made by
@@ -160,6 +162,7 @@ var builtin = []Harness{
 	{
 		ID: "echo", DisplayName: "Echo (test agent, no AI)", Strategy: None,
 		ACPCommand: []string{"/usr/local/bin/cot-agent", "acp-echo"},
+		SkillsDir:  "/home/dev/.agents/skills", // so tests can see what an agent gets
 		LoginHint:  "Built in: needs no credentials.",
 	},
 }

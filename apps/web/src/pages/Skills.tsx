@@ -1,12 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { del, get, put, type Harness, type Skill } from "../lib/api";
+import { useRef, useState, type FormEvent } from "react";
+import { del, get, installable, put, type Harness, type Skill } from "../lib/api";
 import { useMe } from "../lib/hooks";
 import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
 const query = (scope: Skill["scope"], name: string) => new URLSearchParams({ scope, name }).toString();
 
 // The skill's own name rule; the server checks it again.
+const maxZip = 10 << 20; // the server's limit
+
+const size = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${Math.round(n / 1024)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function base64(f: File): Promise<string> {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1] ?? "");
+    r.onerror = () => fail(new Error(`${f.name} could not be read.`));
+    r.readAsDataURL(f);
+  });
+}
+
 const validName = (n: string) => n.length <= 64 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(n);
 
 function SkillModal({ scope, skill, onClose }: { scope: Skill["scope"]; skill?: Skill; onClose: () => void }) {
@@ -38,6 +52,17 @@ function SkillModal({ scope, skill, onClose }: { scope: Skill["scope"]; skill?: 
             placeholder={"1. List the pull requests merged since the last tag.\n2. Group them by area.\n3. …"}
             value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>
+        {skill && skill.files.length > 0 && (
+          <div>
+            <p className="text-label">Files</p>
+            <ul className="mt-1 max-h-40 overflow-y-auto rounded-tile bg-fill px-3 py-2 font-mono text-code">
+              {skill.files.map((f) => (
+                <li key={f.path} className="flex gap-3"><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.path}</span><span className="text-ink-soft">{size(f.size)}</span></li>
+              ))}
+            </ul>
+            <p className="mt-1 text-caption text-ink-soft">Saving keeps them. To change them, upload the skill again as a .zip.</p>
+          </div>
+        )}
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -54,13 +79,31 @@ function Group({ title, hint, scope, skills, editable, replaced, empty }: {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<{ skill?: Skill } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const toast = useToast();
+  const input = useRef<HTMLInputElement>(null);
+  const upload = useMutation({
+    mutationFn: async (f: File) => {
+      if (f.size > maxZip) throw new Error(`${f.name} is larger than 10 MB. Leave out what the agent does not need.`);
+      return put<Skill>("/skills/archive", { scope, archive: await base64(f) });
+    },
+    onSuccess: (s) => { qc.invalidateQueries({ queryKey: ["skills"] }); toast(`${s.name} uploaded`); },
+  });
   return (
     <Card className="p-4">
       <div className="flex items-center gap-2">
         <h2 className="text-title">{title}</h2>
-        {editable && <Button size="sm" className="ml-auto" aria-label={`Add a skill: ${title}`} onClick={() => setEditing({})}>Add</Button>}
+        {editable && (
+          <span className="ml-auto flex gap-1">
+            <Button size="sm" variant="ghost" busy={upload.isPending} aria-label={`Upload a skill: ${title}`} title="A .zip with SKILL.md and the files it uses"
+              onClick={() => { upload.reset(); input.current?.click(); }}>Upload .zip</Button>
+            <Button size="sm" aria-label={`Add a skill: ${title}`} onClick={() => setEditing({})}>Add</Button>
+            <input ref={input} type="file" hidden accept=".zip,application/zip" data-testid={`skill-zip-${scope}`}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload.mutate(f); }} />
+          </span>
+        )}
       </div>
       <p className="mt-1 text-ink-soft">{hint}</p>
+      {upload.error != null && <div className="mt-3"><ErrorText error={upload.error} /></div>}
       {skills.length === 0 && empty && <p className="mt-3 text-caption text-ink-soft">{empty}</p>}
       {skills.length > 0 && (
         <ul className="mt-3 divide-y divide-line">
@@ -72,7 +115,10 @@ function Group({ title, hint, scope, skills, editable, replaced, empty }: {
                   {replaced?.has(s.name) && <span className="text-caption text-ink-soft">replaced by yours</span>}
                 </div>
                 <p className="text-caption text-ink-soft">{s.description}</p>
-                <p className="text-caption text-ink-soft">{scope === "personal" ? `Changed ${timeAgo(s.updated_at)}` : `${s.updated_by} · ${timeAgo(s.updated_at)}`}</p>
+                <p className="text-caption text-ink-soft">
+                  {scope === "personal" ? `Changed ${timeAgo(s.updated_at)}` : `${s.updated_by} · ${timeAgo(s.updated_at)}`}
+                  {s.files.length > 0 && ` · ${plural(s.files.length, "file")}`}
+                </p>
               </div>
               {editable && (
                 <span className="flex gap-1">
@@ -103,10 +149,11 @@ export function SkillsPage() {
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const admin = me.data?.role === "admin";
   const of = (scope: Skill["scope"]) => q.data!.filter((s) => s.scope === scope);
-  const agents = (harnesses.data ?? []).filter((h) => h.skills_dir).map((h) => h.display_name);
+  const agents = (harnesses.data ?? []).filter((h) => h.skills_dir && installable(h)).map((h) => h.display_name);
   return (
     <Page title="Skills" subtitle={<>
-      Playbooks the agent loads when a task calls for one, such as how to write release notes.
+      Playbooks the agent loads when a task calls for one, such as how to write release notes. Write one here, or upload a
+      .zip of a skill folder with its SKILL.md and the scripts and references it uses.
       {agents.length > 0 && <> {list(agents)} use them.</>} A change reaches a session when its agent next starts.
     </>}>
       <div className="space-y-2.5">

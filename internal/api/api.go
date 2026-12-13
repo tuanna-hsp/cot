@@ -330,6 +330,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.SetSkill(r.Context(), u, req)
 	}))
+	m.HandleFunc("PUT "+v+"/skills/archive", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.SkillUpload
+		if err := decodeMax(r, &req, service.MaxSkillZip*4/3+4096); err != nil { // base64
+			return nil, err
+		}
+		return svc.UploadSkill(r.Context(), u, req)
+	}))
 	m.HandleFunc("DELETE "+v+"/skills", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		q := r.URL.Query()
 		return nil, svc.DeleteSkill(r.Context(), u, service.SkillReq{Scope: q.Get("scope"), Name: q.Get("name")})

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
 
@@ -87,58 +88,74 @@ func TestInstallSkillsScript(t *testing.T) {
 		t.Skip("no tar")
 	}
 	home := t.TempDir()
-	claude := filepath.Join(home, ".claude", "skills")
-	codex := filepath.Join(home, "codex", "skills")    // its parent, the vault, is mounted
-	missing := filepath.Join(home, "absent", "skills") // an agent whose vault is not there
+	dir := filepath.Join(home, ".config", "agent", "skills") // its parents are made
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	must(os.MkdirAll(filepath.Dir(codex), 0o755))
-	must(os.MkdirAll(filepath.Join(claude, "from-environment"), 0o755))
-	run := func(skills ...*store.Skill) {
+	run := func(dir string, skills ...*store.Skill) {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", installSkillsScript, "sh", claude, codex, missing)
+		cmd := exec.Command("sh", "-c", installSkillsScript, "sh", dir)
 		cmd.Env = append(os.Environ(), "HOME="+home)
 		cmd.Stdin = strings.NewReader(skillsTar(skills))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	has := func(dir, name string) bool {
+	has := func(name string) bool {
 		_, err := os.Stat(filepath.Join(dir, name, "SKILL.md"))
 		return err == nil
 	}
+	zipped, err := readSkillZip(zipOf(t, map[string]string{
+		"b/SKILL.md":         "---\nname: b\ndescription: B\n---\nRun scripts/go.sh.",
+		"b/scripts/go.sh*":   "#!/bin/sh\necho go",
+		"b/reference/api.md": "# API",
+	}))
+	must(err)
 
-	run(&store.Skill{Name: "a", Description: "A", Body: "one"}, &store.Skill{Name: "b", Description: "B", Body: "two"})
-	for _, d := range []string{claude, codex} {
-		if !has(d, "a") || !has(d, "b") {
-			t.Fatalf("%s lacks a skill", d)
-		}
+	run(dir, &store.Skill{Name: "a", Description: "A", Body: "one"}, zipped)
+	if !has("a") || !has("b") {
+		t.Fatal("a skill is missing")
 	}
-	if _, err := os.Stat(missing); err == nil {
-		t.Fatal("made a directory for an agent that is not there")
+	st, err := os.Stat(filepath.Join(dir, "b", "scripts", "go.sh"))
+	must(err)
+	if st.Mode()&0o100 == 0 {
+		t.Fatalf("the script lost its executable bit: %v", st.Mode())
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, "b", "reference", "api.md")); err != nil || string(b) != "# API" {
+		t.Fatalf("reference: %q %v", b, err)
+	}
+	must(os.MkdirAll(filepath.Join(dir, "from-environment"), 0o755))
 
 	// a was deleted and b changed: a goes, the environment's own stays.
-	run(&store.Skill{Name: "b", Description: "B", Body: "changed"})
-	if has(claude, "a") || has(codex, "a") {
+	run(dir, &store.Skill{Name: "b", Description: "B", Body: "changed"})
+	if has("a") {
 		t.Fatal("a deleted skill stayed")
 	}
-	if _, err := os.Stat(filepath.Join(claude, "from-environment")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "from-environment")); err != nil {
 		t.Fatal("removed a skill that the environment brought")
 	}
-	b, err := os.ReadFile(filepath.Join(codex, "b", "SKILL.md"))
+	if _, err := os.Stat(filepath.Join(dir, "b", "scripts")); err == nil {
+		t.Fatal("files of the old b stayed")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "b", "SKILL.md"))
 	must(err)
 	if !strings.Contains(string(b), "changed") {
 		t.Fatalf("b was not updated: %s", b)
 	}
 
 	// No skills left: Cot's are removed.
-	run()
-	if has(claude, "b") {
+	run(dir)
+	if has("b") {
 		t.Fatal("the last skill stayed")
+	}
+
+	// A vault that is not mounted is left alone.
+	vault := harness.AuthMountRoot + "/not-mounted-" + filepath.Base(home) + "/skills"
+	run(vault, zipped)
+	if _, err := os.Stat(filepath.Dir(vault)); err == nil {
+		t.Fatal("made a vault directory")
 	}
 }
