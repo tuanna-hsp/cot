@@ -321,6 +321,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.SetToken(r.Context(), u, r.PathValue("harness"), req.Token, req.Label)
 	}))
+	m.HandleFunc("POST "+v+"/auth/{harness}/check", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.CheckAuth(r.Context(), u, r.PathValue("harness"))
+	}))
 	m.HandleFunc("DELETE "+v+"/auth/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return nil, svc.RemoveAuth(r.Context(), u, r.PathValue("harness"))
 	}))

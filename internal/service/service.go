@@ -23,6 +23,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/github"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/keycheck"
 	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -54,6 +55,7 @@ type Service struct {
 	Defaults  Defaults
 	Log       *slog.Logger
 	GitHub    github.Client
+	Keys      keycheck.Checker // asks OpenAI and Google about their keys
 	Secrets   seal.Box
 
 	liveOnce sync.Once
@@ -1012,6 +1014,7 @@ func (s *Service) SandboxExec(ctx context.Context, actor *store.User, name strin
 type AuthStatus struct {
 	harness.Harness
 	Connection *store.AuthConnection `json:"connection,omitempty"`
+	Checkable  bool                  `json:"checkable,omitempty"` // CheckAuth can ask the provider
 }
 
 // ListAuth lists harnesses and the actor's connections.
@@ -1041,7 +1044,7 @@ func (s *Service) ListAuth(ctx context.Context, actor *store.User) ([]AuthStatus
 				c = &store.AuthConnection{UserID: actor.ID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: "unverified"}
 			}
 		}
-		out = append(out, AuthStatus{Harness: h, Connection: c})
+		out = append(out, AuthStatus{Harness: h, Connection: c, Checkable: h.ID == "gh" || keycheck.Checks(h.ID)})
 	}
 	return out, nil
 }
@@ -1066,20 +1069,12 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 	if !strings.HasPrefix(token, h.TokenPrefix) {
 		return nil, invalid("this is not a %s token (it should start with %s): %s", h.DisplayName, h.TokenPrefix, h.LoginHint)
 	}
-	status, verified := "unverified", ""
-	if h.ID == "gh" {
-		// The only token that can be checked without an agent.
-		g, err := s.GitHub.User(ctx, token)
-		var ge *github.Error
-		switch {
-		case err == nil:
-			status, verified = "ok", time.Now().UTC().Format(time.RFC3339Nano)
-			if label == "" {
-				label = g.Login
-			}
-		case errors.As(err, &ge) && ge.Status == http.StatusUnauthorized:
-			return nil, invalid("GitHub rejected this token. Check that you copied all of it and that it has not expired")
-		}
+	status, verified, account, err := s.checkToken(ctx, h, token)
+	if err != nil {
+		return nil, err
+	}
+	if label == "" {
+		label = account
 	}
 	if err := s.Runner.WriteVaultFile(ctx, actor.ID, h.ID, harness.TokenFile, []byte(token+"\n")); err != nil {
 		return nil, err
@@ -1091,6 +1086,70 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 	s.Audit.Record(ctx, actor.ID, "auth.connect", "auth_connection", actor.ID+"/"+h.ID, map[string]any{"strategy": h.Strategy, "label": label})
 	s.reloadAgents(ctx, actor, h.ID)
 	return c, nil
+}
+
+// checkToken asks the provider about a token, where that costs nothing. A
+// provider that cannot be reached leaves it unverified; one that rejects it
+// is an error that says how to fix it.
+func (s *Service) checkToken(ctx context.Context, h harness.Harness, token string) (status, verified, account string, err error) {
+	ok := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	switch {
+	case h.ID == "gh":
+		g, err := s.GitHub.User(ctx, token)
+		var ge *github.Error
+		switch {
+		case err == nil:
+			return "ok", ok(), g.Login, nil
+		case errors.As(err, &ge) && ge.Status == http.StatusUnauthorized:
+			return "", "", "", invalid("GitHub rejected this token. Check that you copied all of it and that it has not expired")
+		}
+	case keycheck.Checks(h.ID):
+		switch s.Keys.Check(ctx, h.ID, token) {
+		case keycheck.Accepted:
+			return "ok", ok(), "", nil
+		case keycheck.Rejected:
+			return "", "", "", invalid("%s was rejected. Check that you copied all of it and that the key is still active", h.DisplayName)
+		}
+	}
+	return "unverified", "", "", nil
+}
+
+// CheckAuth asks the provider again about the actor's saved token.
+func (s *Service) CheckAuth(ctx context.Context, actor *store.User, harnessID string) (*store.AuthConnection, error) {
+	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: actor.ID}); err != nil {
+		return nil, err
+	}
+	h, err := s.Harnesses.Get(harnessID)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	if h.Strategy != harness.EnvToken || !(h.ID == "gh" || keycheck.Checks(h.ID)) {
+		return nil, invalid("Cot cannot check %s itself; it is checked when the agent next uses it", h.DisplayName)
+	}
+	raw, err := s.Runner.ReadVaultFile(ctx, actor.ID, h.ID, harness.TokenFile)
+	if err != nil {
+		return nil, invalid("%s is not connected", h.DisplayName)
+	}
+	status, _, _, err := s.checkToken(ctx, h, strings.TrimSpace(string(raw)))
+	switch {
+	case err != nil:
+		status = "error"
+	case status == "unverified":
+		return nil, invalid("%s could not be reached. Try again in a minute", h.DisplayName)
+	}
+	if err := s.Store.SetAuthStatus(ctx, actor.ID, h.ID, status); err != nil {
+		return nil, err
+	}
+	conns, err := s.Store.ListAuthConnections(ctx, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range conns {
+		if c.HarnessID == h.ID {
+			return c, nil
+		}
+	}
+	return nil, invalid("%s is not connected", h.DisplayName)
 }
 
 // authFailure matches what agents say when their credentials do not work.

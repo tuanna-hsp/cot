@@ -458,9 +458,9 @@ cot/
 ### Milestone 1 — Core Engine, Multi-User Isolation & Spikes (CLI-first MVP)
 *Goal: Prove the "your local, replicated" loop for two users on one box, with isolation enforced from day one.*
 
-> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, environments with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `e2e/isolation.sh` suite. Still open:
+> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, environments with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `e2e/isolation.sh` suite. Deferred (Requirements, "Current focus"):
 >
-> - the Auth Helper's own image, login egress limits and `status_cmd` checks (the sign-in itself works: see §3.1)
+> - the Auth Helper's own image and login egress limits (the sign-in itself works: see §3.1)
 > - per-environment default limits
 > - Op handles and `op_id` idempotency; Runner calls are synchronous for now
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
@@ -500,7 +500,7 @@ cot/
 >
 > A lock per Sandbox serializes these. Saving a new token restarts that harness's idle agents.
 >
-> Still open: verifying that saved credentials are accepted. `cot chat` is deferred (see Requirements, "Current focus").
+> Saved credentials are checked where that costs nothing: GitHub tokens and OpenAI and Gemini keys when they are saved and on "Check again" (`internal/keycheck`), and every agent's credential by the result of its next turn. `status_cmd` is not run, since it would need a sandbox. `cot chat` is deferred (see Requirements, "Current focus").
 - `cot-agent` static Linux binary + `Runner.OpenAgentTunnel` multiplexed RPC channel over the host Unix socket (containers) / vsock (VMs).
 - ACP JSON-RPC 2.0 client + Harness Registry (start with **Claude Code** + **OpenCode** + **Codex**), wired to Credential Adapters.
 - Durable agent outbox with seq/ack; event-sourced SQLite log with `after_seq` replay, delta coalescing, and permission approval round-trip.

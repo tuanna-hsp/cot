@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { del, get, put, type AuthStatus } from "../lib/api";
+import { del, get, post, put, type AuthStatus } from "../lib/api";
 import { BrandIcon } from "../components/BrandIcon";
 import { Terminal } from "../components/Terminal";
 import { Badge, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Panel, Popover, Spinner, timeAgo, useToast } from "../components/ui";
@@ -20,7 +20,7 @@ function meta(h: AuthStatus, c: Conn) {
   else if (c.status === "ok" && c.last_verified_at) parts.push(`worked ${timeAgo(c.last_verified_at)}`);
   else {
     if (c.updated_at) parts.push(`added ${timeAgo(c.updated_at)}`);
-    if (c.status === "unverified") parts.push(h.id === "gh" ? "checked when you next pick a repository" : h.acp_command ? "checked when the agent next uses it" : "Cot cannot check it");
+    if (c.status === "unverified") parts.push(h.id === "gh" ? "checked when you next pick a repository" : h.checkable ? "" : h.acp_command ? "checked when the agent next uses it" : "checked when a tool next uses it");
   }
   const s = parts.filter(Boolean).join(" · ");
   return c.account_label ? s : s.charAt(0).toUpperCase() + s.slice(1); // an account keeps its own case
@@ -70,8 +70,14 @@ function ConnectModal({ h, replace, signIn, onClose }: { h: AuthStatus; replace?
 
 function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => void; replace: () => void }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const [removing, setRemoving] = useState(false);
   const tokenBased = h.strategy === "env_token";
+  const check = useMutation({
+    mutationFn: () => post<{ status: string }>(`/auth/${h.id}/check`, {}),
+    onSuccess: (c) => { qc.invalidateQueries({ queryKey: ["auth"] }); toast(c.status === "ok" ? `${h.display_name} works` : `${h.display_name} was rejected`, c.status === "ok" ? "info" : "error"); },
+    onError: (e) => toast(e instanceof Error ? e.message : String(e), "error"),
+  });
   return (
     <div className="flex items-center gap-3 px-3.5 py-2.75 not-first:shadow-[inset_0_1px_0_var(--color-line)]">
       <BrandIcon id={h.id} name={h.display_name} />
@@ -88,6 +94,7 @@ function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => 
       <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
         {(close) => (
           <>
+            {h.checkable && <button className={menuItemCls} disabled={check.isPending} onClick={() => { close(); check.mutate(); }}>Check again</button>}
             {tokenBased && h.login_cmd && <button className={menuItemCls} onClick={() => { close(); replace(); }}>Replace token</button>}
             <button className={menuItemCls} onClick={() => { close(); setRemoving(true); }}>Disconnect</button>
           </>

@@ -119,6 +119,7 @@ export const installable = (h: Harness) => !!h.acp_command?.length && h.strategy
 
 export type AuthStatus = Harness & {
   connection?: { status: string; account_label?: string; last_verified_at?: string; updated_at: string };
+  checkable?: boolean; // Cot can ask the provider whether the key works
 };
 
 export type Mode = { id: string; name: string; description?: string };

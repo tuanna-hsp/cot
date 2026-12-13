@@ -32,6 +32,9 @@ Everything works on a **single box**, used on it or from another computer throug
 - Phone use (Journey D) and the installable PWA (part of FR-5.1)
 - Further CLI work (FR-5.3); the existing admin and setup commands stay
 - Further offboarding work (FR-4.7): grace period and retained transcripts
+- The Auth Helper's own image and egress limits for sign-in (the sign-in works without them)
+- Default resource limits per environment (the per-user running cap stays)
+- Op handles and `op_id` idempotency for retried requests; Runner calls stay synchronous
 
 ---
 

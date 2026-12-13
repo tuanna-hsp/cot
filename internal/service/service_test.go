@@ -13,6 +13,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/audit"
 	"github.com/tuanna-hsp/cot/internal/authz"
 	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/keycheck"
 	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/runner/fake"
 	"github.com/tuanna-hsp/cot/internal/seal"
@@ -41,6 +42,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	svc.GitHub.BaseURL = "http://127.0.0.1:1" // never the real one
+	svc.Keys = keycheck.Checker{OpenAI: "http://127.0.0.1:1", Gemini: "http://127.0.0.1:1"}
 	if err := svc.RegisterRunner(ctx); err != nil {
 		t.Fatal(err)
 	}
