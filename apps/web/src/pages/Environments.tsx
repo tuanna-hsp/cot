@@ -177,7 +177,7 @@ function StartupModal({ t, onClose }: { t: Environment; onClose: () => void }) {
     <Modal title={`Startup script of ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <p className="text-ink-soft">Runs in the session's repository before the agent starts, in new sessions and again after a pause. Leave it empty for none.</p>
-        <Field label="Script" hint={<>Bash. Use it to start what the project needs. <span className="font-mono">$COT_FIRST_START</span> is 1 in a new session. Everyone can read it: keep passwords on the Secrets page.</>}>
+        <Field label="Script" hint={<>Bash. Use it to start what the project needs. <span className="font-mono">$COT_FIRST_START</span> is 1 in a new session. Everyone can read it: keep passwords in Settings → Secrets.</>}>
           <textarea className={cx(inputCls, "block min-h-40 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"docker compose up -d\nnpm install"} value={script} onChange={(e) => setScript(e.target.value)} />
         </Field>
         <Field label="Time limit in minutes"><input type="number" min="0.5" max="30" step="0.5" required className={inputCls} value={minutes} onChange={(e) => setMinutes(e.target.value)} /></Field>
@@ -290,7 +290,7 @@ export function EnvironmentsPage() {
   // The home page links to ?new when there is no environment yet.
   const [params, setParams] = useSearchParams();
   const open = params.has("new");
-  const setOpen = (v: boolean) => setParams(v ? { new: "" } : {}, { replace: true });
+  const setOpen = (v: boolean) => setParams((p) => { if (v) p.set("new", ""); else p.delete("new"); return p; }, { replace: true });
   const [shell, setShell] = useState<string | null>(null);
   const [snap, setSnap] = useState<Environment | null>(null);
   if (shell) {

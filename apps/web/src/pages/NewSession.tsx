@@ -8,6 +8,7 @@ import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
 import { Button, cx, ErrorText, Inline, Panel, pillSelectCls, Spinner } from "../components/ui";
+import { settingsLink } from "./Settings";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
@@ -49,7 +50,7 @@ function SetUpFirst({ envs }: { envs: Environment[] }) {
           ? "Sessions start from an environment: a Linux setup with your agents and your project's tools."
           : `Sessions start from a snapshot, and ${envs.length === 1 ? `${envs[0].name} has` : "your environments have"} none yet. Install what your project needs in its shell, then take one.`}
       </p>
-      <Link to={none ? "/environments?new" : "/environments"} className="inline-flex h-8 self-start items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">
+      <Link to={{ search: none ? "?settings=environments&new" : "?settings=environments" }} className="inline-flex h-8 self-start items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">
         {none ? "New environment" : "Go to Environments"}
       </Link>
     </>
@@ -195,7 +196,7 @@ export function NewSessionPage() {
               </div>
               {agent && !connected(agent) && (
                 <p className="px-1 text-warning-text">
-                  {agent.display_name} is not connected. <Link className="underline underline-offset-2" to="/credentials">Add your token</Link> first.
+                  {agent.display_name} is not connected. <Link className="underline underline-offset-2" to={settingsLink("credentials")}>Connect it</Link> first.
                 </p>
               )}
               {agent?.strategy === "dir_mount_rw" && !auth.data?.find((a) => a.id === agent.id)?.connection && <p className="px-1 text-ink-soft">First time with {agent.display_name}? <Inline text={agent.login_hint ?? ""} /></p>}

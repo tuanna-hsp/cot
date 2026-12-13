@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,7 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 	if len(h.LoginCmd) == 0 {
 		return nil, invalid("%s has no sign-in: %s", h.DisplayName, h.LoginHint)
 	}
-	env, err := s.loginEnvironment(ctx, h)
+	envName, err := s.loginEnvironment(ctx, h)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +62,7 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 			say("%s\n", err)
 			return 1, nil
 		}
-		x, err := s.CreateSandbox(ctx, actor, CloneReq{Environment: env, managed: true})
+		x, err := s.CreateSandbox(ctx, actor, CloneReq{Environment: envName, managed: true})
 		if err != nil {
 			say("Could not start a sandbox: %s\n", err)
 			return 1, nil
@@ -85,7 +86,8 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 			envVars[h.ConfigDirEnv] = h.MountPath()
 		}
 		ar := attachReq(ShellReq{Width: req.Width, Height: req.Height}, envVars)
-		ar.Command = h.LoginCmd
+		// Where install-agents.sh may put the CLI, as for finding agents.
+		ar.Command = append([]string{"sh", "-c", `PATH="$HOME/.local/bin:$PATH"; exec "$@"`, "sh"}, h.LoginCmd...)
 		out := &screen{width: req.Width}
 		if req.Resize != nil {
 			resize := make(chan runner.WindowSize, 8)
@@ -116,7 +118,7 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 				io.Writer
 			}{stream, io.MultiWriter(stream, out)}
 		}
-		_, err = s.Runner.Attach(ctx, x.DriverRef, ar, tee)
+		code, err := s.Runner.Attach(ctx, x.DriverRef, ar, tee)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			say("\nThe sign-in took longer than %d minutes and was stopped. Start it again.\n", int(loginTTL.Minutes()))
 			return 1, nil
@@ -126,6 +128,11 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 		}
 		if err != nil {
 			s.Log.Warn("sign-in", "user", actor.ID, "harness", h.ID, "err", err)
+		}
+		// Incus says so in an error, a shell with exit code 127.
+		if code == 127 || err != nil && strings.Contains(err.Error(), "Command not found") {
+			say("\nThe environment %s does not have %s. Add it with Agents in Settings → Environments, take a snapshot, then sign in again.\n", envName, h.DisplayName)
+			return 1, nil
 		}
 		switch {
 		case h.Strategy == harness.EnvToken:
@@ -157,30 +164,33 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 	}, nil
 }
 
-// loginEnvironment picks the environment whose newest snapshot has the
-// harness's CLI, preferring the most recent.
+// loginEnvironment picks the environment whose newest snapshot is known to
+// have the harness's CLI, the most recent one. Without one, it tries a
+// snapshot from before Cot recorded agents.
 func (s *Service) loginEnvironment(ctx context.Context, h harness.Harness) (string, error) {
 	envs, err := s.Store.ListEnvironments(ctx)
 	if err != nil {
 		return "", err
 	}
-	best, newest := "", ""
+	var known, unknown, knownAt, unknownAt string
 	for _, t := range envs {
 		sn, err := s.Store.GetSnapshot(ctx, t.ID, "")
 		if err != nil {
 			continue
 		}
 		var ids []string
-		// A snapshot from before agents were recorded may have it.
-		if len(sn.Agents) > 0 && (json.Unmarshal(sn.Agents, &ids) != nil || !slices.Contains(ids, h.ID)) {
-			continue
-		}
-		if sn.CreatedAt > newest {
-			best, newest = t.Name, sn.CreatedAt
+		switch {
+		case len(sn.Agents) == 0 || json.Unmarshal(sn.Agents, &ids) != nil:
+			if sn.CreatedAt > unknownAt {
+				unknown, unknownAt = t.Name, sn.CreatedAt
+			}
+		case slices.Contains(ids, h.ID) && sn.CreatedAt > knownAt:
+			known, knownAt = t.Name, sn.CreatedAt
 		}
 	}
+	best := cmp.Or(known, unknown)
 	if best == "" {
-		return "", invalid("no environment has %s yet. Add it with Agents on the Environments page, then sign in again", h.DisplayName)
+		return "", invalid("no environment has %s yet. Add it with Agents in Settings → Environments, then sign in again", h.DisplayName)
 	}
 	return best, nil
 }

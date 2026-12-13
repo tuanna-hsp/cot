@@ -227,7 +227,7 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 		}
 		if _, bad := s.secretEnv(ctx, owner.ID, x.EnvironmentID); len(bad) > 0 {
 			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
-				Text: "Some secrets could not be read and are not set: " + strings.Join(bad, ", ") + ". Save them again on the Secrets page, or ask an admin to."})
+				Text: "Some secrets could not be read and are not set: " + strings.Join(bad, ", ") + ". Save them again in Settings → Secrets, or ask an admin to."})
 		}
 		if err := s.runStartup(ctx, owner, x, e); err != nil {
 			return err
@@ -269,7 +269,7 @@ func (s *Service) checkConnected(ctx context.Context, actor *store.User, h harne
 			return nil
 		}
 	}
-	return invalid("%s is not connected; add your token on the Credentials page first", h.DisplayName)
+	return invalid("%s is not connected; add your token in Settings → Credentials first", h.DisplayName)
 }
 
 // discardSandbox removes a managed sandbox that has no session.

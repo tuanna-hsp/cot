@@ -80,7 +80,7 @@ func (s *Service) SetSecret(ctx context.Context, actor *store.User, req SecretRe
 	up := strings.ToUpper(req.Name)
 	for _, h := range s.Harnesses.List() {
 		if up == h.TokenEnv {
-			return nil, invalid("%s is set by Cot; add your %s token on the Credentials page instead", req.Name, h.DisplayName)
+			return nil, invalid("%s is set by Cot; add your %s token in Settings → Credentials instead", req.Name, h.DisplayName)
 		}
 		if up == h.ConfigDirEnv {
 			return nil, invalid("%s is set by Cot; choose another name", req.Name)

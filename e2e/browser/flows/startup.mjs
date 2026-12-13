@@ -1,7 +1,7 @@
 // Secrets, a refused snapshot and a failing startup script.
 
 export default async function ({ page, url, shot, step, errors, writeState }) {
-  await page.goto(url + "/secrets");
+  await page.goto(url + "/?settings=secrets");
   await page.getByText("E2E_TEAM").waitFor();
   if (await page.getByRole("button", { name: "Replace E2E_TEAM" }).count()) throw new Error("a member can replace a shared secret");
   await page.getByRole("button", { name: "Add a secret: Yours" }).click();
@@ -20,7 +20,7 @@ export default async function ({ page, url, shot, step, errors, writeState }) {
   await shot("21-secrets");
   step("added a secret");
 
-  await page.goto(url + "/environments");
+  await page.goto(url + "/?settings=environments");
   await page.getByRole("button", { name: "Snapshot", exact: true }).first().click();
   const snap = page.getByRole("dialog", { name: /^Snapshot/ });
   await snap.getByRole("button", { name: "Take snapshot" }).click();

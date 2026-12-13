@@ -31,7 +31,7 @@ type Error struct {
 func (e *Error) Error() string {
 	switch e.Status {
 	case http.StatusUnauthorized:
-		return "GitHub rejected your token; replace it on the Credentials page"
+		return "GitHub rejected your token; replace it in Settings → Credentials"
 	case http.StatusForbidden, http.StatusNotFound:
 		return fmt.Sprintf("GitHub: %s (your token may lack access to this repository)", e.Message)
 	}

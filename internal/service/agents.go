@@ -111,7 +111,7 @@ func (s *Service) checkInstalled(ctx context.Context, environment, label string,
 	if json.Unmarshal(sn.Agents, &ids) != nil || slices.Contains(ids, h.ID) {
 		return nil
 	}
-	return invalid("%s is not in the snapshot %s@%s. Add it with Agents on the Environments page, then take a new snapshot", h.DisplayName, t.Name, sn.Label)
+	return invalid("%s is not in the snapshot %s@%s. Add it with Agents in Settings → Environments, then take a new snapshot", h.DisplayName, t.Name, sn.Label)
 }
 
 // EnvironmentAgents lists the agents in an environment, for its maintainers.

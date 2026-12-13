@@ -1,18 +1,20 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
-import { notifications, useAlerts } from "./lib/alerts";
-import { devUser } from "./lib/api";
-import { useMe, useUIConfig } from "./lib/hooks";
-import { setThemeChoice, themeChoice, type ThemeChoice } from "./lib/theme";
-import { Button, Chevron, cx, inputCls, Panel, pillSelectCls, Popover, Spinner } from "./components/ui";
+import { Link, Navigate, Route, Routes, useLocation, useMatch, useParams } from "react-router";
+import { useAlerts } from "./lib/alerts";
+import { useMe } from "./lib/hooks";
+import { Button, cx, Panel, Spinner } from "./components/ui";
 import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
-import { EnvironmentsPage } from "./pages/Environments";
-import { CredentialsPage } from "./pages/Credentials";
-import { SecretsPage } from "./pages/Secrets";
-import { UsersPage } from "./pages/Users";
-import { AuditPage } from "./pages/Audit";
+import { DevSwitcher, SettingsDialog, useSettings } from "./pages/Settings";
+
+function GearIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 function Logo() {
   return (
@@ -23,75 +25,13 @@ function Logo() {
   );
 }
 
-function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
-  return (
-    <NavLink
-      to={to}
-      className={({ isActive }) =>
-        cx(
-          "rounded-code px-2.5 py-1.5 transition-colors duration-150 hover:bg-fill", isActive && "bg-fill",
-        )
-      }
-    >
-      {children}
-    </NavLink>
-  );
-}
-
-function DevSwitcher() {
-  const qc = useQueryClient();
-  const cfg = useUIConfig();
-  if (!cfg.data?.dev) return null;
-  return (
-    <label className="mt-3 block text-caption text-ink-soft">
-      Dev build: act as
-      <input
-        defaultValue={devUser.get()}
-        placeholder="(your unix user)"
-        className={cx(inputCls, "mt-1")}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            devUser.set((e.target as HTMLInputElement).value.trim());
-            qc.clear();
-            location.assign("/");
-          }
-        }}
-      />
-    </label>
-  );
-}
-
-function ThemeSelect() {
-  const [choice, setChoice] = useState(themeChoice);
-  return (
-    <select
-      aria-label="Theme"
-      className={pillSelectCls}
-      value={choice}
-      onChange={(e) => {
-        setThemeChoice(e.target.value as ThemeChoice);
-        setChoice(e.target.value as ThemeChoice);
-      }}
-    >
-      <option value="system">System</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-  );
-}
-
-function NotifySwitch() {
-  const [on, setOn] = useState(notifications.on);
-  const [blocked, setBlocked] = useState(notifications.blocked);
-  return (
-    <div>
-      <label className="flex items-center justify-between gap-3">
-        Notifications
-        <input type="checkbox" checked={on} disabled={blocked} onChange={async (e) => { setOn(await notifications.set(e.target.checked)); setBlocked(notifications.blocked); }} />
-      </label>
-      <p className="text-caption text-ink-soft">{blocked ? "Your browser blocks them. Allow notifications for this page in its settings." : "When a session finishes or needs your approval."}</p>
-    </div>
-  );
+// The pages that moved into Settings keep their old addresses: they open it
+// over the home page, query included.
+function Moved({ section }: { section?: string }) {
+  const p = useParams().section;
+  const q = new URLSearchParams(useLocation().search);
+  q.set("settings", section ?? p ?? "general");
+  return <Navigate to={{ pathname: "/", search: "?" + q.toString().replace(/=(&|$)/g, "$1") }} replace />;
 }
 
 // Signed in: follow all sessions, whatever page is open.
@@ -103,6 +43,7 @@ function Alerts() {
 
 export function App() {
   const me = useMe();
+  const settings = useSettings();
   // Narrow windows show the rail or the page, not both.
   const [rail, setRail] = useState(false);
   const { key } = useLocation();
@@ -151,37 +92,13 @@ export function App() {
           </Link>
         </div>
         <SessionList />
-        <Popover panelClass="bottom-full left-0 mb-1.5 w-full p-1.5"
-          buttonClass="mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 text-left transition-colors duration-150 hover:bg-fill"
-          button={
-            <>
-              <span className="min-w-0 flex-1 truncate text-label" data-testid="me">{u.display_name || u.id}</span>
-              <Chevron open={false} className="-rotate-90 text-ink-soft" />
-            </>
-          }>
-          {(close) => (
-            <>
-              <nav className="flex flex-col" onClick={close}>
-                <NavItem to="/environments">Environments</NavItem>
-                <NavItem to="/credentials">Credentials</NavItem>
-                <NavItem to="/secrets">Secrets</NavItem>
-                {u.role === "admin" && (
-                  <>
-                    <NavItem to="/users">Users</NavItem>
-                    <NavItem to="/audit">Audit log</NavItem>
-                  </>
-                )}
-              </nav>
-              <div className="mt-1.5 space-y-2.5 border-t border-line px-2.5 pt-2.5 pb-1.5">
-                <div className="flex items-center justify-between gap-3">Theme <ThemeSelect /></div>
-                <NotifySwitch />
-                <p className="text-caption text-ink-soft">Signed in as {u.id} ({u.role})</p>
-                <DevSwitcher />
-              </div>
-            </>
-          )}
-        </Popover>
+        <button type="button" aria-label="Settings" onClick={() => settings.open()} data-testid="me"
+          className={cx("mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 text-left transition-colors duration-150 hover:bg-fill", settings.section !== null && "bg-fill")}>
+          <span className="min-w-0 flex-1 truncate text-label">{u.display_name || u.id}</span>
+          <GearIcon />
+        </button>
       </aside>
+      {settings.section !== null && <SettingsDialog />}
       <main className={cx("min-h-0 min-w-0 flex-1 md:block", rail && "hidden")}>
         <Routes>
           <Route path="/" element={<NewSessionPage />} />
@@ -189,11 +106,10 @@ export function App() {
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
           <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
-          <Route path="/environments" element={<EnvironmentsPage />} />
-          <Route path="/credentials" element={<CredentialsPage />} />
-          <Route path="/secrets" element={<SecretsPage />} />
-          <Route path="/users" element={<UsersPage />} />
-          <Route path="/audit" element={<AuditPage />} />
+          <Route path="/settings/:section?" element={<Moved />} />
+          {["environments", "credentials", "secrets", "users", "audit"].map((p) => (
+            <Route key={p} path={`/${p}`} element={<Moved section={p} />} />
+          ))}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

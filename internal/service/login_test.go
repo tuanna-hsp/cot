@@ -71,7 +71,7 @@ func TestLoginSavesThePrintedToken(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Signed in to Claude Code") {
 		t.Fatalf("exit %d: %q", code, out)
 	}
-	if strings.Join(cmd, " ") != "claude setup-token" {
+	if strings.Join(cmd[len(cmd)-2:], " ") != "claude setup-token" {
 		t.Fatalf("ran %q", cmd)
 	}
 	tok, err := e.fr.ReadVaultFile(ctx, "alice", "claude", harness.TokenFile)
@@ -141,10 +141,34 @@ func TestLoginRefusals(t *testing.T) {
 	if _, err := e.svc.Login(ctx, e.alice, "codex", LoginReq{}); err != nil {
 		t.Fatal(err)
 	}
+	// An environment known to have the agent wins over a newer, unknown one.
+	e.fr.ExecHook = func(string, runner.ExecReq) (runner.ExecResult, error) { return runner.ExecResult{}, errors.New("no") }
+	e.environment(t, e.alice, "unknown")
+	if env, err := e.svc.loginEnvironment(ctx, e.svc.Harnesses["codex"]); err != nil || env != "myapp" {
+		t.Fatalf("picked %q %v", env, err)
+	}
+	if env, err := e.svc.loginEnvironment(ctx, e.svc.Harnesses["claude"]); err != nil || env != "unknown" {
+		t.Fatalf("without a known one: %q %v", env, err)
+	}
 	if _, err := e.svc.Login(ctx, e.alice, "gh", LoginReq{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("gh has no sign-in: %v", err)
 	}
 	if _, err := e.svc.Login(ctx, nil, "claude", LoginReq{}); !errors.Is(err, authz.ErrDenied) {
 		t.Fatalf("anonymous: %v", err)
+	}
+}
+
+func TestLoginWithoutTheCLI(t *testing.T) {
+	e := setup(t)
+	e.environment(t, e.alice, "myapp")
+	e.fr.AttachHook = func(context.Context, runner.AttachReq, io.ReadWriter) (int, error) { return 127, nil }
+	f, err := e.svc.Login(context.Background(), e.alice, "codex", LoginReq{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, _ := f(context.Background(), &rw{strings.NewReader(""), &out})
+	if code == 0 || !strings.Contains(out.String(), "The environment myapp does not have Codex") {
+		t.Fatalf("exit %d: %q", code, out.String())
 	}
 }

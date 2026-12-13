@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { get, type EnvRepo, type GitHubRepo, type RepoPick } from "../lib/api";
 import { Button, CloseIcon, cx, floatCls, IconButton, inputCls, Spinner, timeAgo } from "./ui";
+import { settingsLink } from "../pages/Settings";
 
 const ghName = (url?: string) => url?.match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
 export const pickKey = (p: RepoPick) => (p.repo ? `repo:${(ghName(p.repo) ?? p.repo).toLowerCase()}` : `path:${p.path}`);
@@ -113,7 +114,7 @@ export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; v
               </>
             ) : (
               <p className="px-2.5 py-2 text-ink-soft">
-                <Link className="link" to="/credentials">Connect GitHub</Link> to pick from your repositories.
+                <Link className="link" to={settingsLink("credentials")}>Connect GitHub</Link> to pick from your repositories.
               </p>
             )}
           </div>

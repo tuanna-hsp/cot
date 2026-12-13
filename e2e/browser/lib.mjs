@@ -1,16 +1,22 @@
 // Helpers that several browser flows use.
 
-export const userMenu = (page) => page.getByTestId("me").click();
+// The user's name at the bottom of the sidebar opens Settings, a dialog.
+export async function openSettings(page) {
+  await page.getByTestId("me").click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("heading", { name: "General" }).waitFor();
+}
 
 export async function sessionMenu(page, item) {
   await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: item }).click();
 }
 
+// Sets the theme in Settings and closes it.
 export async function setTheme(page, value) {
-  await userMenu(page);
+  await openSettings(page);
   await page.getByLabel("Theme").selectOption(value);
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached" });
 }
 
 export const options = (page) => page.getByRole("button", { name: /^Model and options/ });

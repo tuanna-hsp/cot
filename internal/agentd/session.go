@@ -308,7 +308,7 @@ func (s *Session) start(req proto.StartSessionReq) error {
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("%s is not installed here. Add the agent on the Environments page, take a new snapshot, and start a new session", req.Command[0])
+			return fmt.Errorf("%s is not installed here. Add the agent in Settings → Environments, take a new snapshot, and start a new session", req.Command[0])
 		}
 		return fmt.Errorf("start %s: %w", req.Command[0], err)
 	}
@@ -349,9 +349,9 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		msg := fmt.Sprintf("%s failed: %v", stage, err)
 		var ae *acp.Error
 		if errors.As(err, &ae) && ae.Code == acp.CodeAuthRequired {
-			msg = fmt.Sprintf("%s needs credentials: see the Credentials page (%v)", req.Harness, err)
+			msg = fmt.Sprintf("%s needs credentials: see Settings → Credentials (%v)", req.Harness, err)
 		} else if stage == "session/new" {
-			msg += "\nIf you connected a key for this agent, check on the Credentials page that it is still valid."
+			msg += "\nIf you connected a key for this agent, check in Settings → Credentials that it is still valid."
 		}
 		if tail := strings.TrimSpace(s.stderr.String()); tail != "" {
 			msg += "\n" + tail

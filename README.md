@@ -43,7 +43,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 - Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `cursor`, `opencode`, `gemini`, `openai`, `gh`) or a mounted config dir (`codex`, `antigravity`).
 - Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
 
-- Agent sign-in: **Sign in** on the Credentials page (or `cot auth login <agent>`) runs the agent's own login in a temporary sandbox. Claude's token, or the Codex or Antigravity login, goes to your vault, and Cot deletes the sandbox.
+- Agent sign-in: **Sign in** in Settings → Credentials (or `cot auth login <agent>`) runs the agent's own login in a temporary sandbox. Claude's token, or the Codex or Antigravity login, goes to your vault, and Cot deletes the sandbox.
 
 **Milestone 2 — first slice implemented: agent sessions and the web UI.**
 
@@ -67,8 +67,8 @@ In a session you can:
 
 Environments and secrets set up what every session needs:
 
-- **Startup script.** Maintainers give an environment a Bash script (Environments page). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
-- **Secrets** are environment variables for sessions (Secrets page): your own, or shared by an admin with everyone or with one environment. Yours win over an environment's, and an environment's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
+- **Startup script.** Maintainers give an environment a Bash script (Settings → Environments). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
+- **Secrets** are environment variables for sessions (Settings → Secrets): your own, or shared by an admin with everyone or with one environment. Yours win over an environment's, and an environment's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
 
 Cot runs on one box. People reach it there, with `ssh -L`, or [through Tailscale](docs/deploy.md), in a browser or the [desktop app](#desktop-app). Phone use, more CLI commands and offboarding extras are deferred.
 
@@ -110,7 +110,7 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent.
 
-A new environment comes with Claude Code, Codex, Cursor, OpenCode and Antigravity (about 2 GB, for Debian and Ubuntu images). Choose fewer in the dialog, or with `--agents claude,codex` or `--agents none`. They do not update themselves. To install current versions or to add an agent later, use **Agents** on the Environments page or:
+A new environment comes with Claude Code, Codex, Cursor, OpenCode and Antigravity (about 2 GB, for Debian and Ubuntu images). Choose fewer in the dialog, or with `--agents claude,codex` or `--agents none`. They do not update themselves. To install current versions or to add an agent later, use **Agents** in Settings → Environments or:
 
 ```bash
 cot environment agents myapp                     # update those that are installed
@@ -118,14 +118,14 @@ cot environment agents myapp --agents cursor     # add or update one
 cot snapshot create myapp      # new sessions use the latest snapshot
 ```
 
-Then connect your credentials on the Credentials page:
+Then connect your credentials in Settings → Credentials:
 
 | Agent | How to connect |
 | --- | --- |
 | Claude Code | **Sign in**, or a token from `claude setup-token` |
 | Codex | **Sign in** with ChatGPT, or an OpenAI API key |
 | Cursor | An API key from the Cursor dashboard |
-| OpenCode | Nothing for its free models; an OpenCode API key, or another provider's key on the Secrets page |
+| OpenCode | Nothing for its free models; an OpenCode API key, or another provider's key in Settings → Secrets |
 | Antigravity | **Sign in** with Google, or a Gemini API key |
 
 **Sign in** opens a terminal that runs the agent's own login in a temporary sandbox: open the link, sign in, and paste the code back if it asks for one. It needs an environment that has the agent, and stops after 10 minutes. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.

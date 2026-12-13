@@ -42,7 +42,7 @@ cot user set-tailscale you you@example.com
 cot user ls
 ```
 
-Use the login that the Tailscale admin console shows, such as `you@example.com` or `you@github`. Admins can also set it on the Users page. If it is wrong, the page that opens on your Mac names the login to use.
+Use the login that the Tailscale admin console shows, such as `you@example.com` or `you@github`. Admins can also set it in Settings → Users. If it is wrong, the page that opens on your Mac names the login to use.
 
 ## 4. Open it on your Mac
 

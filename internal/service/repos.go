@@ -197,7 +197,7 @@ func (s *Service) githubToken(ctx context.Context, u *store.User) string {
 func (s *Service) needGitHub(ctx context.Context, u *store.User) (string, error) {
 	tok := s.githubToken(ctx, u)
 	if tok == "" {
-		return "", invalid("GitHub is not connected; add a token on the Credentials page first")
+		return "", invalid("GitHub is not connected; add a token in Settings → Credentials first")
 	}
 	return tok, nil
 }
@@ -248,7 +248,7 @@ func (s *Service) GitHubRepos(ctx context.Context, actor *store.User) ([]github.
 		return nil, err
 	}
 	rs, err := s.GitHub.Repos(ctx, tok)
-	// The Credentials page shows whether the token works.
+	// Settings → Credentials shows whether the token works.
 	var ge *github.Error
 	if err == nil {
 		_ = s.Store.SetAuthStatus(ctx, actor.ID, "gh", "ok")
