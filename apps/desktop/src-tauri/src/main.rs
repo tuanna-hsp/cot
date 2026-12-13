@@ -143,9 +143,9 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(LIGHTS.0, LIGHTS.1));
-    builder
+        .hidden_title(true);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    let window = builder
         .title("Cot")
         .inner_size(1280.0, 840.0)
         .min_inner_size(380.0, 480.0)
@@ -170,44 +170,30 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             let count = title.strip_prefix('(').and_then(|t| t.split_once(')')).and_then(|(n, _)| n.parse::<i64>().ok());
             let _ = window.set_badge_count(count);
             let _ = window.set_title(&title);
-            #[cfg(target_os = "macos")]
-            place_lights(window.as_ref().window());
         })
         .build()?;
+    #[cfg(target_os = "macos")]
+    toolbar(&window);
     Ok(())
 }
 
-/// Where the window buttons go: centred on the UI's 52px header row, inside
-/// its floating sidebar and beside its sidebar and search buttons.
+/// Gives the window an empty toolbar. macOS then makes the title bar as tall
+/// as the UI's 52px header row and places the window buttons in it itself,
+/// with the inset of its own apps, so they stay put on resize.
 #[cfg(target_os = "macos")]
-const LIGHTS: (f64, f64) = (20.0, 19.0);
-
-/// Puts the window buttons back where `LIGHTS` says. AppKit moves them back to
-/// its default place when the window resizes, gains or loses focus, or changes
-/// its title or theme, and the web view keeps tao from noticing every time.
-#[cfg(target_os = "macos")]
-fn place_lights(window: tauri::Window) {
-    use objc2_app_kit::{NSView, NSWindow, NSWindowButton};
+fn toolbar(window: &WebviewWindow) {
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowToolbarStyle};
+    use objc2_foundation::NSString;
     let Ok(ptr) = window.ns_window() else { return };
     let ptr = ptr as usize;
-    // Queued, so that it runs after AppKit has laid out the title bar.
     let _ = window.run_on_main_thread(move || unsafe {
+        let Some(mtm) = MainThreadMarker::new() else { return };
         let w: &NSWindow = &*(ptr as *const NSWindow);
-        let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
-            .map(|b| w.standardWindowButton(b));
-        let [Some(close), Some(mini), Some(zoom)] = buttons else { return };
-        let Some(bar) = close.superview().and_then(|v| v.superview()) else { return };
-        let (x, y) = LIGHTS;
-        let height = NSView::frame(&close).size.height + y;
-        let mut frame = NSView::frame(&bar);
-        frame.size.height = height;
-        frame.origin.y = w.frame().size.height - height;
-        bar.setFrame(frame);
-        let gap = NSView::frame(&mini).origin.x - NSView::frame(&close).origin.x;
-        for (i, b) in [close, mini, zoom].iter().enumerate() {
-            // The bar is just tall enough, so `y` from the top is 0 from the bottom.
-            b.setFrameOrigin(objc2_foundation::NSPoint::new(x + i as f64 * gap, 0.0));
-        }
+        let bar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &NSString::from_str("cot"));
+        w.setToolbar(Some(&bar));
+        w.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        w.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
     });
 }
 
@@ -263,10 +249,6 @@ fn main() {
         .menu(menu)
         .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
         .on_window_event(|window, event| {
-            #[cfg(target_os = "macos")]
-            if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. }) {
-                place_lights(window.clone());
-            }
             // As usual on a Mac, closing the window keeps the app running, and
             // with it the notifications.
             if let (true, WindowEvent::CloseRequested { api, .. }) = (cfg!(target_os = "macos"), event) {
