@@ -276,6 +276,8 @@ Light is the default token set above. Dark replaces these values and changes not
 - **Composer:** text on top; below it attach, mode and one pill for the model and its options, then a round `ink` send button. Context usage appears once it is half full. Messages that wait for the agent are listed directly above it.
 - **Progress:** setup steps show while they happen and leave no trace in the thread. Only problems stay.
 - **Menus:** rare or destructive actions live behind a "⋯" or the user's name, not in the header.
+- **Credentials:** the connected ones in one list, broken first, each on one line: provider mark, name, status, then the account and when it last worked. One button per row; Disconnect is in the "⋯". The rest are chips under "Add". The provider's instructions are in the Connect dialog, not on the page.
+- **Provider marks:** monochrome in `ink` on a `fill` tile, from Simple Icons (CC0) and bundled in `BrandIcon.tsx`. Never brand colours. A provider without a mark gets its initials.
 - **Review comment:** a `raised` note inside the diff, under its line. All comments are sent together.
 - **Empty and error states:** say what happened and what to do next, with one action.
 

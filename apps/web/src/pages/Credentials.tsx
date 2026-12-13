@@ -1,64 +1,105 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, put, type AuthStatus } from "../lib/api";
+import { BrandIcon } from "../components/BrandIcon";
 import { Terminal } from "../components/Terminal";
-import { Badge, Button, Card, ConfirmModal, ErrorText, Inline, inputCls, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Panel, Popover, Spinner, timeAgo, useToast } from "../components/ui";
+
+type Conn = NonNullable<AuthStatus["connection"]>;
 
 const statusText: Record<string, string> = { ok: "Connected", unverified: "Not checked yet", expired: "Expired", error: "Rejected" };
 const tone = { ok: "success", unverified: "neutral", expired: "warning", error: "danger" } as const;
+const broken = (c: Conn) => c.status === "expired" || c.status === "error";
 
-// What is known about the credential, and since when.
-function history(h: AuthStatus, c: NonNullable<AuthStatus["connection"]>) {
-  const on = (ts?: string) => (ts ? timeAgo(ts) : "");
-  return [
-    c.account_label,
-    c.updated_at && `Added ${on(c.updated_at)}`,
-    c.status === "ok" && c.last_verified_at && `Last worked ${on(c.last_verified_at)}`,
-    c.status === "error" && "It did not work the last time it was used. Replace it.",
-    c.status === "unverified" && (h.id === "gh" ? "Cot checks it when you next pick a repository." : h.acp_command ? "Cot sees whether it works when the agent next uses it." : "Cot cannot check this one."),
-  ].filter(Boolean).map((t) => String(t).replace(/\.$/, "")).join(". ") + ".";
+// One line: whose it is and whether it works.
+function meta(h: AuthStatus, c: Conn) {
+  const fix = h.login_cmd ? "Sign in again" : "Replace it";
+  const parts = [c.account_label];
+  if (c.status === "expired") parts.push(`${fix} to keep using it`);
+  else if (c.status === "error") parts.push(`It was rejected the last time it was used. ${fix}`);
+  else if (c.status === "ok" && c.last_verified_at) parts.push(`worked ${timeAgo(c.last_verified_at)}`);
+  else {
+    if (c.updated_at) parts.push(`added ${timeAgo(c.updated_at)}`);
+    if (c.status === "unverified") parts.push(h.id === "gh" ? "checked when you next pick a repository" : h.acp_command ? "checked when the agent next uses it" : "Cot cannot check it");
+  }
+  const s = parts.filter(Boolean).join(" · ");
+  return c.account_label ? s : s.charAt(0).toUpperCase() + s.slice(1); // an account keeps its own case
 }
 
-function Row({ h, signIn }: { h: AuthStatus; signIn: () => void }) {
+function Dots() {
+  return (
+    <svg className="size-3.5" viewBox="0 0 14 14" fill="currentColor" aria-hidden>
+      <circle cx="2.5" cy="7" r="1.25" /><circle cx="7" cy="7" r="1.25" /><circle cx="11.5" cy="7" r="1.25" />
+    </svg>
+  );
+}
+
+// How to connect: the provider's own instructions, its sign-in, and a token field.
+function ConnectModal({ h, replace, signIn, onClose }: { h: AuthStatus; replace?: boolean; signIn: () => void; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [token, setToken] = useState("");
-  const [editing, setEditing] = useState(false);
   const save = useMutation({
     mutationFn: () => put(`/auth/${h.id}/token`, { token }),
-    onSuccess: () => { setToken(""); setEditing(false); qc.invalidateQueries({ queryKey: ["auth"] }); toast(`${h.display_name} connected`); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["auth"] }); toast(`${h.display_name} connected`); onClose(); },
   });
+  const tokenBased = h.strategy === "env_token";
+  return (
+    <Modal title={replace ? `Replace the ${h.display_name} token` : `Connect ${h.display_name}`} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex gap-3">
+          <BrandIcon id={h.id} name={h.display_name} size="lg" />
+          <p className="min-w-0 text-ink-soft"><Inline text={h.login_hint ?? ""} /></p>
+        </div>
+        {h.login_cmd && !replace && <Button variant="primary" className="w-full" data-autofocus onClick={signIn}>Sign in</Button>}
+        {tokenBased && (
+          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+            {h.login_cmd && !replace && <p className="text-caption text-ink-soft">Or paste a token</p>}
+            <input type="password" autoComplete="off" aria-label="Token" className={inputCls} placeholder={h.login_cmd ? "Paste token" : "Paste API key"} value={token} onChange={(e) => setToken(e.target.value)} />
+            <ErrorText error={save.error} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+              <Button type="submit" variant={h.login_cmd && !replace ? "secondary" : "primary"} busy={save.isPending} disabled={!token.trim()}>Save</Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => void; replace: () => void }) {
+  const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
   const tokenBased = h.strategy === "env_token";
   return (
-    <Card className="p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-title">{h.display_name}</h2>
-        {h.connection ? <Badge status={h.connection.status} tone={tone[h.connection.status as keyof typeof tone]}>{statusText[h.connection.status]}</Badge> : <Badge status="stopped">{h.optional ? "Optional" : "Not connected"}</Badge>}
-        <span className="text-caption text-ink-soft">{h.strategy === "env_token" ? "Token" : "Login kept in your vault"}</span>
-        <div className="ml-auto flex gap-2">
-          {h.login_cmd && <Button size="sm" variant={h.connection ? "secondary" : "primary"} onClick={signIn}>{h.connection ? "Sign in again" : "Sign in"}</Button>}
-          {tokenBased && !editing && <Button size="sm" onClick={() => setEditing(true)}>{h.login_cmd ? (h.connection ? "Replace token" : "Add token") : h.connection ? "Replace token" : "Connect"}</Button>}
-          {h.connection && <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>Disconnect</Button>}
+    <div className="flex items-center gap-3 px-3.5 py-2.75 not-first:shadow-[inset_0_1px_0_var(--color-line)]">
+      <BrandIcon id={h.id} name={h.display_name} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-title">{h.display_name}</h2>
+          <Badge status={c.status} tone={tone[c.status as keyof typeof tone]}>{statusText[c.status]}</Badge>
         </div>
+        <p className="truncate text-caption text-ink-soft">{meta(h, c)}</p>
       </div>
-      <p className="mt-1 text-ink-soft"><Inline text={h.login_hint ?? ""} /></p>
-      {h.connection && <p className="mt-1 text-caption text-ink-soft">{history(h, h.connection)}</p>}
-      {editing && (
-        <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <input type="password" autoComplete="off" className={inputCls} placeholder="Paste token" value={token} onChange={(e) => setToken(e.target.value)} autoFocus />
-          <Button type="submit" variant="primary" busy={save.isPending} disabled={!token.trim()}>Save</Button>
-          <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-        </form>
-      )}
-      {save.error && <div className="mt-2"><ErrorText error={save.error} /></div>}
+      {h.login_cmd
+        ? <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={signIn}>{broken(c) ? "Sign in" : "Sign in again"}</Button>
+        : <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={replace}>Replace</Button>}
+      <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
+        {(close) => (
+          <>
+            {tokenBased && h.login_cmd && <button className={menuItemCls} onClick={() => { close(); replace(); }}>Replace token</button>}
+            <button className={menuItemCls} onClick={() => { close(); setRemoving(true); }}>Disconnect</button>
+          </>
+        )}
+      </Popover>
       {removing && (
         <ConfirmModal title={`Disconnect ${h.display_name}?`} action="Disconnect" onClose={() => setRemoving(false)}
           run={() => del(`/auth/${h.id}`).then(() => qc.invalidateQueries({ queryKey: ["auth"] }))}>
           This deletes the credential from your vault. Sessions can no longer use it.
         </ConfirmModal>
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -86,14 +127,43 @@ function SignIn({ h, onClose }: { h: AuthStatus; onClose: () => void }) {
 export function CredentialsPage() {
   const q = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   const [signingIn, setSigningIn] = useState<AuthStatus | null>(null);
+  const [connecting, setConnecting] = useState<{ h: AuthStatus; replace?: boolean } | null>(null);
   if (signingIn) return <SignIn h={signingIn} onClose={() => setSigningIn(null)} />;
+  const all = q.data ?? [];
+  // What needs fixing comes first.
+  const connected = all.filter((h) => h.connection).sort((a, b) => Number(broken(b.connection!)) - Number(broken(a.connection!)));
+  const rest = all.filter((h) => !h.connection);
   return (
-    <Page title="Credentials" subtitle="Your agent logins and tokens. They are stored in your private vault and only reach your own sessions.">
-      <div className="space-y-2.5">
-        {q.isLoading && <Spinner />}
-        <ErrorText error={q.error} />
-        {q.data?.map((h) => <Row key={h.id} h={h} signIn={() => setSigningIn(h)} />)}
-      </div>
+    <Page title="Credentials" subtitle="Logins and keys for your agents. Only your own sessions use them.">
+      {q.isLoading && <Spinner />}
+      <ErrorText error={q.error} />
+      {connected.length > 0 && (
+        <div className="rounded-tile bg-raised shadow-hairline">
+          {connected.map((h) => (
+            <Row key={h.id} h={h} c={h.connection!} signIn={() => setSigningIn(h)} replace={() => setConnecting({ h, replace: true })} />
+          ))}
+        </div>
+      )}
+      {rest.length > 0 && (
+        <>
+          <h2 className="mt-6 mb-2 text-label text-ink-soft">{connected.length ? "Add" : "Connect an agent to start"}</h2>
+          <div className="flex flex-wrap gap-2">
+            {rest.map((h) => (
+              <button key={h.id} type="button" onClick={() => setConnecting({ h })}
+                className="inline-flex items-center gap-2.5 rounded-tile bg-raised py-1.5 pr-3 pl-1.5 text-label shadow-hairline transition-shadow duration-150 hover:shadow-float">
+                <BrandIcon id={h.id} name={h.display_name} size="sm" />
+                {h.display_name}
+                {h.optional && <span className="text-caption font-normal text-ink-soft">optional</span>}
+                <span aria-hidden className="text-ink-soft">+</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {connecting && (
+        <ConnectModal h={connecting.h} replace={connecting.replace} onClose={() => setConnecting(null)}
+          signIn={() => { setSigningIn(connecting.h); setConnecting(null); }} />
+      )}
     </Page>
   );
 }

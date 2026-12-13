@@ -137,17 +137,17 @@ var builtin = []Harness{
 		ACPCommand:   []string{"agy", "acp", "--process-per-session"},
 	},
 	{
-		ID: "gemini", DisplayName: "Gemini API key (Antigravity, other tools)", Strategy: EnvToken,
+		ID: "gemini", DisplayName: "Gemini API key", Strategy: EnvToken,
 		TokenEnv:  "GEMINI_API_KEY",
 		LoginHint: "Create an API key at aistudio.google.com and add it here. Antigravity uses it when you are not logged in with Google.",
 	},
 	{
-		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,
+		ID: "openai", DisplayName: "OpenAI API key", Strategy: EnvToken,
 		TokenEnv:  "OPENAI_API_KEY",
 		LoginHint: "Create an API key at platform.openai.com and add it here. Codex and other tools in your sessions use it.",
 	},
 	{
-		ID: "gh", DisplayName: "GitHub CLI / git over HTTPS", Strategy: EnvToken,
+		ID: "gh", DisplayName: "GitHub", Strategy: EnvToken,
 		TokenEnv:  "GH_TOKEN",
 		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Cot uses it to list and clone repositories, push, and open pull requests.",
 		StatusCmd: []string{"gh", "auth", "status"},
