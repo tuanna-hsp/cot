@@ -21,7 +21,7 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/tsnet"
 
-	"github.com/sugetek/cot/internal/auth"
+	"github.com/tuanna-hsp/cot/internal/auth"
 )
 
 // Config configures the device in the tailnet.

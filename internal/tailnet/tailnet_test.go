@@ -29,8 +29,8 @@ import (
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/logger"
 
-	"github.com/sugetek/cot/internal/auth"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/auth"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func person(login string) *apitype.WhoIsResponse {

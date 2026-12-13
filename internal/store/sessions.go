@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sugetek/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/proto"
 )
 
 // Session states.

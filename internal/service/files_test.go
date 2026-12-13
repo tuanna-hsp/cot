@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func TestEditFiles(t *testing.T) {

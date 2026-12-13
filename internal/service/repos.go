@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sugetek/cot/internal/github"
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/github"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 const (

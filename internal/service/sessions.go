@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/cot/internal/authz"
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/ident"
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // KindStatus is an ephemeral hub event carrying a session's new status.

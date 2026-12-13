@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // scrollback is how much output a session's terminal replays to a new viewer.

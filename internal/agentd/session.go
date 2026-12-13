@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sugetek/cot/internal/acp"
-	"github.com/sugetek/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/acp"
+	"github.com/tuanna-hsp/cot/internal/proto"
 )
 
 // Session states.

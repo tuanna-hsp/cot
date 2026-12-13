@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func TestEnvironmentsRunOnlyWhenUsed(t *testing.T) {

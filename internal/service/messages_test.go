@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 var png = []byte("\x89PNG\r\n\x1a\n and the rest")

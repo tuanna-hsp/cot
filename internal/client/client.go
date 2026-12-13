@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sugetek/cot/internal/api"
+	"github.com/tuanna-hsp/cot/internal/api"
 )
 
 // DefaultSocket is cotd's default socket path.

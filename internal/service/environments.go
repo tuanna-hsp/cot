@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // Users never start or stop an environment: whatever needs a running one calls

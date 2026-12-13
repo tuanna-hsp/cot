@@ -17,8 +17,8 @@ import (
 	"net"
 	"strings"
 
-	"github.com/sugetek/cot/internal/credscan"
-	"github.com/sugetek/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/credscan"
+	"github.com/tuanna-hsp/cot/internal/harness"
 )
 
 // Runner is implemented by compute drivers.

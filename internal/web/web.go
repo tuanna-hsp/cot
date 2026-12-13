@@ -20,7 +20,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/sugetek/cot/internal/auth"
+	"github.com/tuanna-hsp/cot/internal/auth"
 )
 
 //go:embed all:dist

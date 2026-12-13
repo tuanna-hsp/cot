@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sugetek/cot/internal/ident"
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // Messages from the user. An idle agent gets them at once; while it works they

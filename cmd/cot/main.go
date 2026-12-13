@@ -19,11 +19,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/sugetek/cot/internal/client"
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/service"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/client"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/service"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 const usage = `cot: drive isolated, replicated dev environments

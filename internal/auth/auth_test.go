@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // A request from the tailnet has the identity Tailscale gives it, whatever

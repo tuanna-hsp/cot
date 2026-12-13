@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/cot/internal/authz"
-	"github.com/sugetek/cot/internal/github"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/github"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // KindChanges is an ephemeral hub event: a session's change totals are new.

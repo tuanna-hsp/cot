@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sugetek/cot/internal/authz"
-	"github.com/sugetek/cot/internal/seal"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/seal"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func TestSecrets(t *testing.T) {

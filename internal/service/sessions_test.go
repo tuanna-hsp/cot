@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/cot/internal/acp/echo"
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/acp/echo"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // The test binary doubles as the echo harness for the fake runner's agent.

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sugetek/cot/internal/authz"
-	"github.com/sugetek/cot/internal/proto"
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func (g *gitEnvironment) notices(id string) string {

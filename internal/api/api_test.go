@@ -12,14 +12,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sugetek/cot/internal/api"
-	"github.com/sugetek/cot/internal/audit"
-	"github.com/sugetek/cot/internal/auth"
-	"github.com/sugetek/cot/internal/client"
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/runner/fake"
-	"github.com/sugetek/cot/internal/service"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/api"
+	"github.com/tuanna-hsp/cot/internal/audit"
+	"github.com/tuanna-hsp/cot/internal/auth"
+	"github.com/tuanna-hsp/cot/internal/client"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/runner/fake"
+	"github.com/tuanna-hsp/cot/internal/service"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 func serve(t *testing.T, bootstrapUID int) *client.Client {

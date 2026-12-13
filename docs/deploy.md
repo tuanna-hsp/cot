@@ -7,7 +7,7 @@ You need Ubuntu 24.04 or Debian 12 with root access, Git, Go 1.21 or later (it d
 ## 1. Install Cot on the box
 
 ```bash
-git clone https://github.com/sugetek/cot.git && cd cot
+git clone https://github.com/tuanna-hsp/cot.git && cd cot
 sudo scripts/host-setup/host-setup.sh 100GiB   # Incus, and a storage pool of this size
 make web build
 sudo make install

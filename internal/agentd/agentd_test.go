@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sugetek/cot/internal/acp"
-	"github.com/sugetek/cot/internal/acp/echo"
-	"github.com/sugetek/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/acp"
+	"github.com/tuanna-hsp/cot/internal/acp/echo"
+	"github.com/tuanna-hsp/cot/internal/proto"
 )
 
 // The test binary doubles as the echo harness.

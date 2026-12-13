@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // Log writes audit events.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // checkAgents returns the agents to install: want without duplicates, or all

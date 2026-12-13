@@ -18,14 +18,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sugetek/cot/internal/audit"
-	"github.com/sugetek/cot/internal/authz"
-	"github.com/sugetek/cot/internal/github"
-	"github.com/sugetek/cot/internal/harness"
-	"github.com/sugetek/cot/internal/ident"
-	"github.com/sugetek/cot/internal/runner"
-	"github.com/sugetek/cot/internal/seal"
-	"github.com/sugetek/cot/internal/store"
+	"github.com/tuanna-hsp/cot/internal/audit"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/github"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/seal"
+	"github.com/tuanna-hsp/cot/internal/store"
 )
 
 // ErrInvalid marks bad client input.
