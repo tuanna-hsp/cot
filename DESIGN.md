@@ -245,7 +245,7 @@ Light is the default token set above. Dark replaces these values and changes not
 
 - Scrollbars are thin and hidden until the pointer or the keyboard focus is in the area. They use `scroll`, or `machine-scroll` on machine panels.
 - The shell is the page on `canvas` with the sidebar floating over it: a rounded `ground` card with the float shadow, inset by `gutter`. The sidebar toggle and search stay in the top-left corner whether the sidebar is shown or not; in the Mac app they sit beside the window buttons and there is no title bar.
-- A session's header is part of the page, not a panel: the place, the title with the session menu next to it, the status, and the side panel's buttons. In the Mac app it is the title bar and moves the window.
+- A session's header is part of the page, not a panel: the title with the session menu next to it, the status, and the side panel's buttons. In the Mac app it is the title bar and moves the window.
 - A session has three places: the rail of sessions, the thread, and an optional side panel for changes, files or the terminal. The buttons in the header open and close it; there is no button for the thread, which is always there. The side panel is flat, on `canvas` like the thread, and a single `line` divides them. That line can be dragged, also with the arrow keys, and Cot remembers the width.
 - In the rail, put sessions that wait on the user where they cannot be missed, grouped apart from those that are working. Order follows the conversation: looking at a session never moves it.
 - Inside a panel, separate sections with space first, then a single `line` hairline.

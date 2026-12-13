@@ -200,8 +200,6 @@ export function SessionPage() {
       {/* Part of the page, not a panel: in the Mac app it is the title bar. */}
       <header data-tauri-drag-region="deep" className={barCls}>
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5">
-          <span className="hidden shrink-0 text-ink-soft sm:inline">{place(s)}</span>
-          <span aria-hidden className="hidden text-ink-soft sm:inline">/</span>
           <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
           <Popover label="Session menu" panelClass="top-full left-0 mt-1 w-64 p-1.5"
             buttonClass="grid size-6 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
