@@ -63,3 +63,17 @@ Run `scripts/dev-vm/dev-vm.sh sync` afterwards to restore the normal daemon.
 - A new flow is a file in `browser/flows` that exports
   `async function ({ page, url, shot, step, ... })`; call it with
   `browse <flow>` in `sessions.sh`.
+
+## Behind an HTTP proxy
+
+The environments need the internet for Debian packages and Docker images. On a
+host whose only way out is an HTTP proxy (some cloud VMs), forward a port on
+the environment bridge to it and set `E2E_PROXY`:
+
+```bash
+socat TCP-LISTEN:3128,bind=10.77.0.1,fork,reuseaddr TCP:127.0.0.1:<proxy-port> &
+sudo E2E_PROXY=http://10.77.0.1:3128 make e2e
+```
+
+The environment then uses the proxy for apt (switched to HTTPS) and Docker.
+Sandboxes cannot reach the host, so they never use it.

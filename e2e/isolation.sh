@@ -38,6 +38,7 @@ section "environment $ENV_NAME"
 {
   t0=$(date +%s)
   cot environment create "$ENV_NAME" --image debian/12 --agents none
+  environment_proxy "$ENV_NAME"
   echo "    created in $(( $(date +%s) - t0 ))s"
   cot environment shell "$ENV_NAME" -- bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
