@@ -35,7 +35,7 @@ export function SidePanel({ children }: { children: ReactNode }) {
         <span className="absolute inset-y-0 -inset-x-1 z-10" />
         <span className="absolute top-1/2 left-1/2 h-8 w-0.75 -translate-1/2 rounded-pill bg-ink-soft opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-active:opacity-100" />
       </div>
-      <Panel className="w-full xl:w-(--side) xl:max-w-[calc(100%-22rem)] xl:min-w-80 xl:shrink-0" style={{ "--side": `${width}%` } as React.CSSProperties}>
+      <Panel data-side-panel className="w-full xl:w-(--side) xl:max-w-[calc(100%-22rem)] xl:min-w-80 xl:shrink-0" style={{ "--side": `${width}%` } as React.CSSProperties}>
         {children}
       </Panel>
     </>

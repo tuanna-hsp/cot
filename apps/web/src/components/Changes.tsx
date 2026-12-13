@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { useShortcut } from "../lib/keys";
 import { Link, useNavigate } from "react-router";
 import { commentsMessage, isOn, lineOf, type Comment } from "../lib/comments";
 import { useDraft } from "../lib/draft";
@@ -58,7 +59,7 @@ function FileDiff({ f, repo, session, review }: { f: DiffFile; repo: string; ses
   return (
     <div className="on-machine overflow-hidden rounded-tile bg-machine text-machine-ink shadow-machine" data-testid="file-diff">
       <div className="flex items-center">
-      <button className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open} data-file-head>
         <Chevron open={open} className="text-machine-ink-soft" />
         <span className="min-w-0 flex-1 truncate font-mono text-code-small" title={f.path}>{f.from && `${f.from} → `}{f.path}</span>
         {f.status !== "modified" && <span className="text-caption text-machine-ink-soft">{f.status}</span>}
@@ -179,6 +180,18 @@ export function ChangesPanel({ s }: { s: Session }) {
   const toast = useToast();
   const nav = useNavigate();
   const [comments, setComments] = useDraft<Comment[]>(`review.${s.id}`, []);
+  // ] and [ move between the files, from the one with the focus.
+  const list = useRef<HTMLDivElement>(null);
+  const jump = (by: number) => {
+    const heads = [...(list.current?.querySelectorAll<HTMLElement>("[data-file-head]") ?? [])];
+    if (!heads.length) return;
+    const at = heads.findIndex((h) => h.closest("[data-testid=file-diff]")?.contains(document.activeElement));
+    const next = heads[at < 0 ? (by > 0 ? 0 : heads.length - 1) : Math.min(heads.length - 1, Math.max(0, at + by))];
+    next.focus();
+    next.scrollIntoView({ block: "start" });
+  };
+  useShortcut("nextFile", () => jump(1));
+  useShortcut("prevFile", () => jump(-1));
   const review: Review = {
     comments,
     add: (c) => setComments((l) => [...l, { ...c, id: `${Date.now()}-${l.length}` }]),
@@ -211,7 +224,7 @@ export function ChangesPanel({ s }: { s: Session }) {
           </IconButton>
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pt-1 pb-4">
+      <div ref={list} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pt-1 pb-4">
         {q.isLoading && <p className="flex items-center gap-2 text-ink-soft"><Spinner /> {s.workspace_status === "running" ? "Looking for changes…" : "Opening the environment…"}</p>}
         <ErrorText error={q.error} />
         {q.data && repos.length === 0 && <p className="py-2 text-ink-soft">This session has no Git repositories.</p>}

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
@@ -8,6 +8,7 @@ import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
 import { SidePanel } from "../components/SidePanel";
+import { ariaKeys, useCommands, useShortcut, withKeys, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
 
 export function useSessions() {
@@ -131,6 +132,7 @@ export function SessionPage() {
   const files = loc.pathname.endsWith("/files");
   const q = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`), refetchInterval: 5000 });
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
+  const nav = useNavigate();
 
   // Looking at a finished session makes it read.
   const qc = useQueryClient();
@@ -145,6 +147,28 @@ export function SessionPage() {
     }, () => {});
   }, [unread, id, qc]);
 
+  // Side panels: the same key opens and closes one.
+  const hasRepos = !!q.data?.changes?.repo_count || !!q.data?.changes?.files || changes;
+  const panels = [
+    { key: "changes", path: "/changes", label: "Changes", open: changes, there: hasRepos },
+    { key: "files", path: "/files", label: "Files", open: files, there: true },
+    { key: "terminal", path: "/terminal", label: "Terminal", open: terminal, there: true },
+  ] as const;
+  const flip = (p: (typeof panels)[number]) => {
+    // Closing the panel the focus is in returns it to the message box.
+    const back = p.open && !!document.activeElement?.closest("[data-side-panel]");
+    nav(`/sessions/${id}${p.open ? "" : p.path}`);
+    if (back) requestAnimationFrame(() => document.querySelector<HTMLElement>("textarea[aria-label=Message]")?.focus());
+  };
+  useShortcut("changes", () => flip(panels[0]), !!q.data && hasRepos);
+  useShortcut("files", () => flip(panels[1]), !!q.data);
+  useShortcut("terminal", () => flip(panels[2]), !!q.data);
+  useCommands(q.data ? [
+    ...panels.filter((p) => p.there).map((p) => ({ id: p.key, label: `${p.open ? "Close" : "Open"} ${p.label}`, group: "Session", keys: p.key as ShortcutId, run: () => flip(p) })),
+    { id: "rename", label: "Rename session…", group: "Session", run: () => setDialog("rename") },
+    { id: "delete", label: "Delete session…", group: "Session", run: () => setDialog("delete") },
+  ] : []);
+
   if (q.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
   if (!q.data)
     return (
@@ -153,11 +177,12 @@ export function SessionPage() {
       </Panel>
     );
   const s = q.data;
-  const hasRepos = !!s.changes?.repo_count || !!s.changes?.files || changes;
   // Opens its side panel, or closes it.
-  const toggle = (path: string, open: boolean) => ({
+  const toggle = (path: string, open: boolean, key: ShortcutId, label: string) => ({
     to: `/sessions/${id}${open ? "" : path}`,
     "aria-expanded": open,
+    "aria-keyshortcuts": ariaKeys(key),
+    title: withKeys(open ? `Close ${label}` : label, key),
     className: cx(
       "inline-flex h-7 items-center rounded-pill px-3 text-label transition-colors duration-150",
       open ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
@@ -172,12 +197,12 @@ export function SessionPage() {
         </div>
         <nav aria-label="Side panel" className="flex gap-0.5">
           {hasRepos && (
-            <Link {...toggle("/changes", changes)}>
+            <Link {...toggle("/changes", changes, "changes", "Changes")}>
               Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
             </Link>
           )}
-          <Link {...toggle("/files", files)}>Files</Link>
-          <Link {...toggle("/terminal", terminal)}>Terminal</Link>
+          <Link {...toggle("/files", files, "files", "Files")}>Files</Link>
+          <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}>Terminal</Link>
         </nav>
         <Popover label="Session menu" panelClass="top-full right-0 mt-1 w-64 p-1.5"
           buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
@@ -255,6 +280,9 @@ const groups: { name: string; has: (s: Session) => boolean }[] = [
   { name: "Recent", has: (s) => s.status === "idle" || s.status === "ended" },
 ];
 
+// In the order of the rail.
+export const ordered = (l: Session[]) => groups.flatMap((g) => l.filter(g.has));
+
 const SEARCH_FROM = 8; // sessions; fewer are seen at a glance
 
 export function SessionList() {
@@ -262,12 +290,15 @@ export function SessionList() {
   const [search, setSearch] = useState("");
   const all = q.data ?? [];
   const searchable = all.length >= SEARCH_FROM;
+  const box = useRef<HTMLInputElement>(null);
+  // Hidden in narrow windows; the palette searches there.
+  useShortcut("search", () => { if (!box.current?.offsetParent) return false; box.current.focus(); box.current.select(); }, searchable);
   const needle = searchable ? search.trim().toLowerCase() : "";
   const found = needle ? all.filter((s) => `${s.title || "New session"} ${place(s)} ${s.repos?.join(" ") ?? ""}`.toLowerCase().includes(needle)) : all;
   return (
     <>
       {searchable && (
-        <input type="search" aria-label="Search sessions" placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
+        <input ref={box} type="search" aria-label="Search sessions" aria-keyshortcuts={ariaKeys("search")} placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
           onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearch(""); } }} />
       )}
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">

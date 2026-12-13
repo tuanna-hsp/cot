@@ -3,6 +3,7 @@ import { post, type Session } from "../lib/api";
 import { gitActions, gitLabel, gitRequest, hasOpenPR, type GitAction } from "../lib/git";
 import { PRBadge } from "./Changes";
 import { Chevron, cx, floatCls, menuItemCls, Popover, useToast } from "./ui";
+import { useCommands } from "../lib/keys";
 
 // Above the message box when there is work: asks the agent to commit, push or
 // open a pull request.
@@ -17,6 +18,7 @@ export function GitActions({ s }: { s: Session }) {
   });
   const [first, ...others] = gitActions(repos);
   const prs = repos.filter(hasOpenPR);
+  useCommands([first, ...others].filter(Boolean).map((a) => ({ id: `git-${a}`, label: gitLabel(a, repos), group: "Git", run: () => ask.mutate(a) })));
   if (!first && !prs.length) return null;
   const part = "inline-flex h-8 items-center text-label font-normal transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
   return (
