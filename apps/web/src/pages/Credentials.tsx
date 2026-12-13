@@ -146,7 +146,7 @@ export function CredentialsPage() {
       )}
       {rest.length > 0 && (
         <>
-          <h2 className="mt-6 mb-2 text-label text-ink-soft">{connected.length ? "Add" : "Connect an agent to start"}</h2>
+          <h2 className="mt-6 mb-2 text-label text-ink-soft">{connected.length ? "Add" : "Connect agents and tools"}</h2>
           <div className="flex flex-wrap gap-2">
             {rest.map((h) => (
               <button key={h.id} type="button" onClick={() => setConnecting({ h })}
