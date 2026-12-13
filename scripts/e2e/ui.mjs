@@ -32,10 +32,21 @@ const options = () => page.getByRole("button", { name: /^Model and options/ });
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==", "base64");
 
 try {
-  if (phase === "create") {
+  if (phase === "empty") {
+    await page.goto(url);
+    await page.getByRole("heading", { name: "Create an environment first" }).waitFor();
+    await shot("00-no-environment");
+    await page.getByRole("link", { name: "New environment" }).click();
+    await page.getByRole("dialog", { name: "New environment" }).getByRole("button", { name: "Cancel" }).click();
+    await page.getByText("No environments yet.").waitFor();
+    step("a new server leads to the form for the first environment");
+  } else if (phase === "create") {
     await page.goto(url);
     await page.getByRole("heading", { name: "What should the agent work on?" }).waitFor();
     step("signed in as " + (await page.getByTestId("me").innerText()).split("\n").join(" "));
+    const codex = page.getByLabel("Agent").locator("option[value=codex]");
+    if (!(await codex.isDisabled()) || !(await codex.innerText()).includes("not in this environment")) throw new Error("an agent that is not installed is offered");
+    step("an agent that is not installed is not offered");
     await page.getByLabel("Agent").selectOption("claude");
     await page.getByText("is not connected").waitFor();
     if (await page.getByRole("button", { name: "Start session" }).isEnabled()) throw new Error("can start an agent that is not connected");
@@ -339,7 +350,17 @@ try {
     await shot("21-secrets");
     step("added a secret");
 
-    await page.goto(url + "/templates");
+    await page.goto(url + "/environments");
+    await page.getByRole("button", { name: "Snapshot", exact: true }).first().click();
+    const snap = page.getByRole("dialog", { name: /^Snapshot/ });
+    await snap.getByRole("button", { name: "Take snapshot" }).click();
+    await snap.getByText("/root/.netrc", { exact: true }).waitFor({ timeout: 60000 });
+    await shot("22-snapshot-refused");
+    await snap.getByRole("button", { name: "Cancel" }).click();
+    await page.reload();
+    await page.getByRole("button", { name: "Release lock" }).click();
+    await page.getByRole("button", { name: "Release lock" }).waitFor({ state: "detached" });
+    step("a refused snapshot names the file");
     await page.getByRole("button", { name: "Startup script" }).first().click();
     const edit = page.getByRole("dialog", { name: /^Startup script of/ });
     await edit.getByLabel("Script").fill('echo "$COT_FIRST_START ${E2E_TEAM%-*} ${E2E_MINE%-*}" >>~/startup.txt\necho "key is $E2E_MINE"\nexit 7');

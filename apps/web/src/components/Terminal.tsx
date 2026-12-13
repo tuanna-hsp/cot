@@ -7,7 +7,7 @@ import { Button } from "./ui";
 
 // A browser terminal over cotd's WebSocket PTY bridge. The shell of a session
 // keeps running when this closes; the next one continues it.
-export function Terminal({ kind, name, root }: { kind: "sessions" | "templates"; name: string; root?: boolean }) {
+export function Terminal({ kind, name, root }: { kind: "sessions" | "environments"; name: string; root?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
@@ -46,7 +46,7 @@ export function Terminal({ kind, name, root }: { kind: "sessions" | "templates";
     };
     // A session's terminal first sends its earlier output. Programs may have
     // asked the terminal something in it: do not answer again.
-    let live = kind === "templates";
+    let live = kind === "environments";
     ws.onmessage = (e) => term.write(e.data instanceof ArrayBuffer ? new Uint8Array(e.data) : e.data, () => { live = true; });
     ws.onclose = (e) => {
       if (gone) return;
@@ -89,7 +89,7 @@ export function Terminal({ kind, name, root }: { kind: "sessions" | "templates";
             <span>disconnected{reason ? ` (${reason})` : ""}</span>
           )}
           <span className="ml-3">
-            {root ? "root" : "dev"}{kind === "templates" && ` @ ${name}`}
+            {root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}
           </span>
         </span>
         {state === "closed" && <Button size="sm" onClick={() => setGen((g) => g + 1)}>{reason.startsWith("exit") ? "New terminal" : "Reconnect"}</Button>}

@@ -40,13 +40,13 @@ func main() {
 		socket      = flag.String("socket", client.DefaultSocket, "API Unix socket")
 		dataDir     = flag.String("data-dir", "/var/lib/cot", "state directory (database, vault)")
 		pool        = flag.String("pool", "default", "Incus storage pool (btrfs or zfs)")
-		tplNet      = flag.String("template-network", "incusbr0", "bridge for Templates")
+		envNet      = flag.String("environment-network", "incusbr0", "bridge for Environments")
 		sbxBridge   = flag.String("sandbox-bridge", "twbxbr0", "dedicated bridge for Sandboxes (created)")
 		sbxCIDR     = flag.String("sandbox-cidr", "10.78.0.1/24", "gateway address of the sandbox bridge")
-		agentBin    = flag.String("agent-binary", "/usr/lib/cot/cot-agent", "static cot-agent binary installed into Templates")
-		trust       = flag.String("trust-bundle", "", "PEM CA bundle installed into Templates (TLS-intercepting proxies)")
-		mirror      = flag.String("registry-mirror", "https://mirror.gcr.io", "Docker registry mirror configured in Templates (empty: none)")
-		imageServer = flag.String("image-server", "https://images.linuxcontainers.org", "simplestreams image server for Template base images")
+		agentBin    = flag.String("agent-binary", "/usr/lib/cot/cot-agent", "static cot-agent binary installed into Environments")
+		trust       = flag.String("trust-bundle", "", "PEM CA bundle installed into Environments (TLS-intercepting proxies)")
+		mirror      = flag.String("registry-mirror", "https://mirror.gcr.io", "Docker registry mirror configured in Environments (empty: none)")
+		imageServer = flag.String("image-server", "https://images.linuxcontainers.org", "simplestreams image server for Environment base images")
 		bootstrap   = flag.String("bootstrap-admin", "", "create this admin on first start, as <id>:<unix uid>")
 		maxRunning  = flag.Int("max-running", 4, "default running-sandbox cap per user")
 		cpu         = flag.String("default-cpu", "2", "default sandbox CPU limit")
@@ -54,7 +54,7 @@ func main() {
 		disk        = flag.String("default-disk", "20GiB", "default sandbox disk quota")
 		headroom    = flag.Float64("min-free", 0.15, "refuse clones when the pool's free fraction is below this")
 		denyExtra   = flag.String("deny-cidrs", "", "extra comma-separated CIDRs sandboxes may not reach")
-		idle        = flag.Duration("idle-timeout", 30*time.Minute, "pause a session's sandbox after this long without activity (0: never)")
+		idle        = flag.Duration("idle-timeout", 30*time.Minute, "pause sessions and stop environments after this long without activity (0: never)")
 		secretsKey  = flag.String("secrets-key", "/etc/cot/secrets.key", "file with the key that encrypts saved secrets (created on first start); back it up apart from the data directory")
 		webListen   = flag.String("web-listen", "127.0.0.1:7780", "loopback address for the web UI (empty: disabled); reach it remotely with ssh -L")
 		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
@@ -66,7 +66,7 @@ func main() {
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
 		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale,
 		driver: incus.Config{
-			Pool: *pool, TemplateNetwork: *tplNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
+			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), AgentBinary: *agentBin, TrustBundle: *trust,
 			RegistryMirror: *mirror, ImageServer: *imageServer, MinFreeFraction: *headroom,
 			ExtraDenyCIDRs: splitList(*denyExtra),
@@ -184,7 +184,7 @@ func run(log *slog.Logger, cfg config) error {
 		}
 	}()
 
-	// Pause idle sessions.
+	// Pause idle sessions and environments.
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()

@@ -57,12 +57,12 @@ Enter `cot` as the address. The app remembers it and connects by itself the next
 
 A browser works too, at `https://cot.<tailnet>.ts.net`.
 
-Then make a template and connect your credentials, as in the [README](../README.md#web-ui).
+Then make an environment and connect your credentials, as in the [README](../README.md#web-ui).
 
 ## Look after it
 
 - **Upgrade:** `git pull && make web build && sudo make install && sudo systemctl daemon-reload && sudo systemctl restart cotd`. This keeps `/etc/cot/cotd.env`.
-- **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and templates are in Incus and need a backup of their own.
+- **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
 - **Add a teammate:** `cot user add bob --tailscale-login bob@example.com`. A Unix account on the box is not needed.
 
 ## When it does not work

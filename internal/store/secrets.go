@@ -4,21 +4,21 @@ import "context"
 
 // Secret scopes. A later one wins over an earlier one with the same name.
 const (
-	SecretTeam     = "team"
-	SecretTemplate = "template"
-	SecretPersonal = "personal"
+	SecretTeam        = "team"
+	SecretEnvironment = "environment"
+	SecretPersonal    = "personal"
 )
 
 // Secret is an environment variable for sessions. Its value is sealed and
 // never leaves cotd except into a sandbox.
 type Secret struct {
-	Scope     string `json:"scope"`
-	ScopeID   string `json:"-"`
-	Template  string `json:"template,omitempty"` // name, for SecretTemplate
-	Name      string `json:"name"`
-	Sealed    []byte `json:"-"`
-	UpdatedBy string `json:"updated_by"`
-	UpdatedAt string `json:"updated_at"`
+	Scope       string `json:"scope"`
+	ScopeID     string `json:"-"`
+	Environment string `json:"environment,omitempty"` // name, for SecretEnvironment
+	Name        string `json:"name"`
+	Sealed      []byte `json:"-"`
+	UpdatedBy   string `json:"updated_by"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 // PutSecret adds or replaces a secret.
@@ -58,9 +58,9 @@ func (s *Store) CountSecrets(ctx context.Context) (n int, err error) {
 // which they apply.
 func (s *Store) ListSecrets(ctx context.Context, userID string) ([]*Secret, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT x.scope, x.scope_id, coalesce(t.name, ''), x.name, x.value, x.updated_by, x.updated_at
-		FROM secrets x LEFT JOIN templates t ON x.scope = 'template' AND t.id = x.scope_id
+		FROM secrets x LEFT JOIN environments t ON x.scope = 'environment' AND t.id = x.scope_id
 		WHERE x.scope <> 'personal' OR x.scope_id = ?
-		ORDER BY CASE x.scope WHEN 'team' THEN 0 WHEN 'template' THEN 1 ELSE 2 END, t.name, x.name`, userID)
+		ORDER BY CASE x.scope WHEN 'team' THEN 0 WHEN 'environment' THEN 1 ELSE 2 END, t.name, x.name`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *Store) ListSecrets(ctx context.Context, userID string) ([]*Secret, erro
 	out := []*Secret{}
 	for rows.Next() {
 		var x Secret
-		if err := rows.Scan(&x.Scope, &x.ScopeID, &x.Template, &x.Name, &x.Sealed, &x.UpdatedBy, &x.UpdatedAt); err != nil {
+		if err := rows.Scan(&x.Scope, &x.ScopeID, &x.Environment, &x.Name, &x.Sealed, &x.UpdatedBy, &x.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)

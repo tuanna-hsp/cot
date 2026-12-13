@@ -1,4 +1,4 @@
-// Command cot-agent runs inside every Template and Sandbox. It listens on
+// Command cot-agent runs inside every Environment and Sandbox. It listens on
 // loopback only (127.0.0.1:7701) so the sandbox exposes no network service;
 // the runner reaches it through an Incus proxy device that publishes it as a
 // Unix socket on the host.
@@ -65,7 +65,7 @@ func main() {
 	}
 	srv := &agentd.Server{Manager: mgr, Token: readTrim(proto.AgentTokenPath), Version: version}
 	if srv.Token == "" {
-		log.Printf("no agent token at %s: session API disabled (templates have none)", proto.AgentTokenPath)
+		log.Printf("no agent token at %s: session API disabled (environments have none)", proto.AgentTokenPath)
 	}
 
 	mux := http.NewServeMux()

@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -67,6 +68,16 @@ func TestUnmappedUIDRejected(t *testing.T) {
 	}
 }
 
+func TestEmptyListIsNotNull(t *testing.T) {
+	c := serve(t, os.Getuid())
+	for _, path := range []string{"environments", "snapshots", "sessions"} {
+		var out json.RawMessage
+		if err := c.Do(context.Background(), "GET", "/api/v1/"+path, nil, &out); err != nil || string(out) != "[]" {
+			t.Errorf("%s: got %s %v, want []", path, out, err)
+		}
+	}
+}
+
 func TestErrorMapping(t *testing.T) {
 	c := serve(t, os.Getuid())
 	ctx := context.Background()
@@ -76,8 +87,8 @@ func TestErrorMapping(t *testing.T) {
 		status       int
 	}{
 		{"GET", "/api/v1/sandboxes/nope", nil, http.StatusNotFound},
-		{"POST", "/api/v1/templates", map[string]string{"name": "Bad Name"}, http.StatusBadRequest},
-		{"POST", "/api/v1/templates", map[string]string{"bogus": "x"}, http.StatusBadRequest},
+		{"POST", "/api/v1/environments", map[string]string{"name": "Bad Name"}, http.StatusBadRequest},
+		{"POST", "/api/v1/environments", map[string]string{"bogus": "x"}, http.StatusBadRequest},
 		{"POST", "/api/v1/sandboxes/x/shell", nil, http.StatusNotFound},
 	}
 	for _, tc := range cases {

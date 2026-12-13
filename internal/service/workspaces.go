@@ -69,10 +69,10 @@ func (s *Service) hasTerminal(sandboxID string) bool {
 
 // StartSessionReq starts a session in its own new sandbox.
 type StartSessionReq struct {
-	Template string `json:"template"`
-	Label    string `json:"label,omitempty"` // default: latest snapshot
-	Harness  string `json:"harness"`
-	Title    string `json:"title,omitempty"`
+	Environment string `json:"environment"`
+	Label       string `json:"label,omitempty"` // default: latest snapshot
+	Harness     string `json:"harness"`
+	Title       string `json:"title,omitempty"`
 	// Repos are the repositories to work on. The first one is the working
 	// directory unless Cwd is set.
 	Repos []RepoPick `json:"repos,omitempty"`
@@ -100,6 +100,9 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if err := s.checkConnected(ctx, actor, h); err != nil {
 		return nil, err
 	}
+	if err := s.checkInstalled(ctx, req.Environment, req.Label, h); err != nil {
+		return nil, err
+	}
 	if req.Prompt, err = checkMessage(req.Prompt, req.Images); err != nil {
 		return nil, err
 	}
@@ -124,7 +127,7 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 		if err := s.freeSlot(ctx, actor, ""); err != nil {
 			return nil, err
 		}
-		x, err = s.CreateSandbox(ctx, actor, CloneReq{Template: req.Template, Label: req.Label, managed: true})
+		x, err = s.CreateSandbox(ctx, actor, CloneReq{Environment: req.Environment, Label: req.Label, managed: true})
 		// Another start may have taken the slot.
 		if errors.Is(err, store.ErrQuota) && try < 3 {
 			continue
@@ -222,7 +225,7 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 		if e.Cwd, dirs, err = s.setupRepos(ctx, owner, x, e); err != nil {
 			return err
 		}
-		if _, bad := s.secretEnv(ctx, owner.ID, x.TemplateID); len(bad) > 0 {
+		if _, bad := s.secretEnv(ctx, owner.ID, x.EnvironmentID); len(bad) > 0 {
 			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
 				Text: "Some secrets could not be read and are not set: " + strings.Join(bad, ", ") + ". Save them again on the Secrets page, or ask an admin to."})
 		}
@@ -254,7 +257,7 @@ func (s *Service) cancelSetup(sessionID string) {
 // checkConnected refuses a harness whose token the user has not saved yet.
 // Directory logins (Codex) are made in the session's terminal instead.
 func (s *Service) checkConnected(ctx context.Context, actor *store.User, h harness.Harness) error {
-	if h.Strategy != harness.EnvToken {
+	if h.Strategy != harness.EnvToken || h.Optional {
 		return nil
 	}
 	conns, err := s.Store.ListAuthConnections(ctx, actor.ID)
@@ -434,7 +437,8 @@ func (s *Service) freeSlot(ctx context.Context, owner *store.User, exceptID stri
 	}
 }
 
-// PauseIdle pauses sessions without activity for Defaults.IdleTimeout.
+// PauseIdle pauses sessions without activity for Defaults.IdleTimeout, and stops
+// environments that nobody has used for as long.
 func (s *Service) PauseIdle(ctx context.Context) {
 	if s.Defaults.IdleTimeout <= 0 {
 		return
@@ -445,6 +449,7 @@ func (s *Service) PauseIdle(ctx context.Context) {
 		return
 	}
 	since := time.Now().Add(-s.Defaults.IdleTimeout)
+	s.stopIdleEnvironments(ctx, since)
 	for _, x := range xs {
 		if ok, last := s.pausable(ctx, x); !ok || last.After(since) {
 			continue

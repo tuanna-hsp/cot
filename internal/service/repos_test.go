@@ -38,7 +38,7 @@ func newGitEnv(t *testing.T) *gitEnvironment {
 	}
 	g := &gitEnvironment{env: setup(t), t: t, home: t.TempDir(), hub: t.TempDir()}
 	g.echoHarness(t)
-	g.template(t, g.alice, "myapp")
+	g.environment(t, g.alice, "myapp")
 	t.Cleanup(g.svc.Shutdown)
 	_ = os.WriteFile(filepath.Join(g.home, ".gitconfig"), []byte("[url \""+g.hub+"/\"]\n\tinsteadOf = https://github.com/\n[protocol \"file\"]\n\tallow = always\n"), 0o600)
 	g.sh(`mkdir -p acme other seed
@@ -136,7 +136,7 @@ func (g *gitEnvironment) github(w http.ResponseWriter, r *http.Request) {
 
 func (g *gitEnvironment) start(req StartSessionReq) *store.Session {
 	g.t.Helper()
-	req.Template, req.Harness = "myapp", "echo"
+	req.Environment, req.Harness = "myapp", "echo"
 	s, err := g.svc.StartSession(context.Background(), g.alice, req)
 	if err != nil {
 		g.t.Fatal(err)
@@ -243,7 +243,7 @@ func TestEnvironmentReposAreReused(t *testing.T) {
 	// The environment has acme/app with an ssh remote and a local commit, and a
 	// repository without a remote.
 	g.sh(`git clone -q ` + g.hub + `/acme/app.git work; cd work; git remote set-url origin https://github.com/acme/app.git; git remote set-head origin main
-echo old >old; git add .; git commit -qm "in the template"
+echo old >old; git add .; git commit -qm "in the environment"
 cd ..; git init -q -b main notes; cd notes; echo n >n; git add .; git commit -qm n`)
 	s := g.start(StartSessionReq{Repos: []RepoPick{{Repo: "acme/app"}}})
 	s = waitStatus(t, g.env, s.ID, store.SessionIdle)
@@ -297,7 +297,7 @@ func TestStopDuringSetup(t *testing.T) {
 		}
 		return hook(ref, req)
 	}
-	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b"}}})
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestChoicesSurviveRestart(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Template: "myapp", Harness: "echo", ModeID: "yolo",
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo",
 		Config: map[string]string{"model": "large", "gone": "x"}})
 	if err != nil {
 		t.Fatal(err)

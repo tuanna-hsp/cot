@@ -1,6 +1,6 @@
 // Package runner defines the seam between the control plane and compute.
 //
-// cotd never talks to Incus directly: every Template, Snapshot and
+// cotd never talks to Incus directly: every Environment, Snapshot and
 // Sandbox operation goes through Runner. Milestone 1 ships one implementation,
 // the embedded local Incus driver (internal/driver/incus). Remote runners
 // (Milestone 5) implement the same interface over a tunnel.
@@ -35,16 +35,16 @@ type Runner interface {
 	// store with reality.
 	ListInstances(ctx context.Context) ([]InstanceState, error)
 
-	CreateTemplate(ctx context.Context, req CreateTemplateReq) error
+	CreateEnvironment(ctx context.Context, req CreateEnvironmentReq) error
 	Start(ctx context.Context, ref string) error
 	Stop(ctx context.Context, ref string) error
 	Delete(ctx context.Context, ref string) error
 
-	// Snapshot freezes the template, snapshots it, unfreezes it and scans
+	// Snapshot freezes the environment, snapshots it, unfreezes it and scans
 	// the snapshot on the host. A dirty snapshot is deleted and a *ScanError
 	// returned.
 	Snapshot(ctx context.Context, req SnapshotReq) (SnapshotResult, error)
-	DeleteSnapshot(ctx context.Context, templateRef, label string) error
+	DeleteSnapshot(ctx context.Context, environmentRef, label string) error
 
 	// Clone creates, generalizes and starts a Sandbox and waits for its agent.
 	Clone(ctx context.Context, req CloneReq) (CloneResult, error)
@@ -101,7 +101,7 @@ type Info struct {
 // InstanceState is one instance as the driver sees it.
 type InstanceState struct {
 	Ref    string `json:"ref"`
-	Kind   string `json:"kind"` // template | sandbox
+	Kind   string `json:"kind"` // environment | sandbox
 	Status string `json:"status"`
 	Owner  string `json:"owner,omitempty"`
 }
@@ -113,24 +113,24 @@ type Limits struct {
 	DiskSize string `json:"disk_size,omitempty"` // e.g. "20GiB"
 }
 
-// CreateTemplateReq creates a Template instance from a base image.
-type CreateTemplateReq struct {
+// CreateEnvironmentReq creates an Environment instance from a base image.
+type CreateEnvironmentReq struct {
 	Ref   string
 	Image string // e.g. "debian/12" on images.linuxcontainers.org
 	VM    bool
 }
 
-// SnapshotReq snapshots a Template.
+// SnapshotReq snapshots an Environment.
 type SnapshotReq struct {
-	TemplateRef string
-	Label       string
+	EnvironmentRef string
+	Label          string
 	// AllowPaths are findings an admin chose to override.
 	AllowPaths []string
 }
 
 // SnapshotResult reports a successful snapshot.
 type SnapshotResult struct {
-	Ref        string             `json:"ref"` // "<template ref>/<label>"
+	Ref        string             `json:"ref"` // "<environment ref>/<label>"
 	Overridden []credscan.Finding `json:"overridden,omitempty"`
 	FreezeMS   int64              `json:"freeze_ms"`
 	ScanMS     int64              `json:"scan_ms"`
@@ -151,7 +151,7 @@ func (e *ScanError) Error() string {
 // CloneReq never carries filesystem paths: only the owner and harnesses.
 type CloneReq struct {
 	Ref         string // new instance name
-	SnapshotRef string // "<template ref>/<label>"
+	SnapshotRef string // "<environment ref>/<label>"
 	Owner       string
 	Creds       []harness.Harness
 	Limits      Limits

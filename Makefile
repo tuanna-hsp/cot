@@ -1,5 +1,5 @@
 # Cot build. Binaries are static (CGO_ENABLED=0) so cot-agent runs in
-# any Template distro.
+# any Environment distro.
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO ?= go

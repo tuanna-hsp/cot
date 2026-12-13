@@ -4,9 +4,9 @@
 // policy is deliberately small and table-tested (authz_test.go enumerates
 // every role × relationship × action cell):
 //
-//   - Shared with all active users: runners, templates, snapshots (list, read,
+//   - Shared with all active users: runners, environments, snapshots (list, read,
 //     clone), the harness catalog.
-//   - Template maintainers and admins: shell, lock, start/stop, snapshot,
+//   - Environment maintainers and admins: shell, lock, start/stop, snapshot,
 //     delete, manage maintainers.
 //   - Strictly the owner: sandboxes (read, shell, start/stop, delete) and
 //     their own credentials. No admin break-glass: an admin entering someone
@@ -28,12 +28,12 @@ type Action string
 
 const (
 	// Shared reads.
-	ReadShared Action = "shared.read" // runners, templates, snapshots, harness catalog
+	ReadShared Action = "shared.read" // runners, environments, snapshots, harness catalog
 
-	TemplateCreate Action = "template.create"
-	TemplateEdit   Action = "template.edit" // shell, lock, start/stop, snapshot, delete, maintainers
-	TemplateBreak  Action = "template.break_lock"
-	ScanOverride   Action = "snapshot.scan_override"
+	EnvironmentCreate Action = "environment.create"
+	EnvironmentEdit   Action = "environment.edit" // shell, lock, start/stop, snapshot, delete, maintainers
+	EnvironmentBreak  Action = "environment.break_lock"
+	ScanOverride      Action = "snapshot.scan_override"
 
 	SnapshotClone Action = "snapshot.clone"
 
@@ -54,7 +54,7 @@ type Resource struct {
 	// Owner is the owning user of a sandbox, or the subject of a credentials
 	// action.
 	Owner string
-	// Maintainers of a template.
+	// Maintainers of an environment.
 	Maintainers []string
 }
 
@@ -75,20 +75,20 @@ func Can(u *store.User, a Action, r Resource) error {
 	}
 	admin := u.Role == store.RoleAdmin
 	switch a {
-	case ReadShared, SelfRead, TemplateCreate, SnapshotClone, SandboxCreate:
+	case ReadShared, SelfRead, EnvironmentCreate, SnapshotClone, SandboxCreate:
 		return nil
-	case TemplateEdit:
+	case EnvironmentEdit:
 		if admin || slices.Contains(r.Maintainers, u.ID) {
 			return nil
 		}
-		return deny("only the template's maintainers or an admin may do this")
+		return deny("only the environment's maintainers or an admin may do this")
 	case SandboxControl, CredentialsManage:
 		// No admin override.
 		if r.Owner != "" && r.Owner == u.ID {
 			return nil
 		}
 		return deny("only the owner may do this")
-	case TemplateBreak, ScanOverride, SecretsShared, UserManage, AuditRead:
+	case EnvironmentBreak, ScanOverride, SecretsShared, UserManage, AuditRead:
 		if admin {
 			return nil
 		}

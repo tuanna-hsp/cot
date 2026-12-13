@@ -13,11 +13,11 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 ## 2. Core Principles
 
-- **Interactive setup, not YAML-first:** You should be able to open a terminal into a Template box, install whatever you want the way you normally work, verify your app runs, and hit *Snapshot*. Declarative scripts are optional helpers, never a prerequisite.
+- **Interactive setup, not YAML-first:** You should be able to open a terminal into an Environment, install whatever you want the way you normally work, verify your app runs, and hit *Snapshot*. Declarative scripts are optional helpers, never a prerequisite.
 - **Zero instance conflicts:** Every coding session gets its own isolated copy of the environment—its own filesystem, loopback ports, local databases, and background processes.
 - **Sessions, not sandboxes:** Users start sessions. Cot creates, pauses, resumes and deletes the Sandbox behind each one; nobody has to manage Sandboxes.
 - **Harness-agnostic, subscription-friendly:** Work seamlessly with any coding agent CLI (Claude Code, Codex, OpenCode, Cursor CLI, Gemini CLI, etc.) using each user's own paid subscriptions or API keys.
-- **Shared environments, private credentials:** Templates and Snapshots are shared by the team; AI subscriptions, Git tokens, Sandboxes, and terminals belong strictly to one user.
+- **Shared environments, private credentials:** Environments and Snapshots are shared by the team; AI subscriptions, Git tokens, Sandboxes, and terminals belong strictly to one user.
 - **Thread-first remote UX, terminal when needed:** Drive agents through a clean, reflowable, Zed-style multi-harness thread UI (powered by **ACP**) from desktop or phone, while always keeping an interactive terminal one click away.
 - **Self-hosted & private by default:** Code, transcripts, and agent logins live on your dev box. Remote access runs over your private **Tailscale** tailnet with zero third-party SaaS dependencies.
 - **Honest security model:** Document what an autonomous agent *can* reach (see [Architecture §8 Threat Model](architecture.md#8-security--threat-model)) rather than claiming absolute isolation.
@@ -40,32 +40,32 @@ Everything works on a **single box**, used on it or from another computer throug
 | Concept | Definition |
 | --- | --- |
 | **Control Plane (`cotd`)** | The single lightweight server owning Tailscale identity (`tsnet`), users, authorization, SQLite event logs, shared/personal secrets, scheduling, and client APIs. Ships with an **embedded local Runner** by default for single-box simplicity. |
-| **Runner (`cot-runner`)** | A compute node (Linux VPS, homelab GPU box, spare Mac mini) that joins the control plane outbound over Tailscale, advertises capability labels (`linux`, `amd64`, `gpu`, `macos`), and runs local Templates/Snapshots/Sandboxes via a pluggable driver (Incus in v1; Tart/cloud later). |
+| **Runner (`cot-runner`)** | A compute node (Linux VPS, homelab GPU box, spare Mac mini) that joins the control plane outbound over Tailscale, advertises capability labels (`linux`, `amd64`, `gpu`, `macos`), and runs local Environments/Snapshots/Sandboxes via a pluggable driver (Incus in v1; Tart/cloud later). |
 | **User** | A teammate identified by Tailscale identity (`tsnet` WhoIs → login) and present on the host allowlist with a role (`admin` or `member`). Owns their own auth vault, Git identity, personal secret overrides, and Sandboxes/Sessions. |
-| **Template** | A **team-shared**, persistent, mutable sandbox configured via terminal on an origin Runner (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials). Edited only by its **maintainers** (or admins), one editor at a time via an **edit lock**. |
-| **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a stopped/paused Template (e.g., `myapp@v3`), taken only after a credential scan passes. Optionally replicated lazily to other compatible Runners. |
+| **Environment** | A **team-shared**, persistent, mutable sandbox configured via terminal on an origin Runner (repos, runtimes, DBs, Docker images, agent CLIs—no personal credentials). Edited only by its **maintainers** (or admins), one editor at a time via an **edit lock**. |
+| **Snapshot** | A **team-shared**, immutable, versioned copy-on-write capture of a stopped/paused Environment (e.g., `myapp@v3`), taken only after a credential scan passes. Optionally replicated lazily to other compatible Runners. |
 | **Sandbox** | The private environment behind **one Session**, managed by Cot and not shown in the UI. A **user-owned**, live, isolated environment cloned from a Snapshot on a chosen Runner, given *only* its owner's credentials, network-isolated from sibling Sandboxes and the tailnet. Affinity-bound to that Runner until destroyed. |
 | **Session (Thread)** | What users work with: a persistent, event-sourced conversation with an agent harness, in its own Sandbox that lives and dies with it. Owned by the Sandbox's user (with optional, explicit read-only transcript sharing); history remains readable in `cotd` even if the Runner goes offline. |
 | **Harness** | An AI coding agent CLI (e.g., `claude`, `codex`, `opencode`, `cursor`) driven via ACP (preferred) or raw PTY fallback, described in the Harness Registry together with its **Credential Adapter**. |
 | **Credential Adapter** | Per-harness spec describing how a user's credentials are obtained (login command), delivered into a Sandbox (`env_token`, `dir_mount_rw`, or `copy_in_writeback`), where the CLI is pointed (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …), and how health is checked (status command). |
 | **Auth Connection** | The record that a given user has connected a given harness: strategy, account label, health status (`ok`/`expired`/`error`), and last verification time. |
-| **Profile / Customization** *(v2)* | Portable bundle of rules, skills, hooks, MCP servers, and env templates applied across Templates and Sandboxes. |
+| **Profile / Customization** *(v2)* | Portable bundle of rules, skills, hooks, MCP servers, and env templates applied across Environments and Sandboxes. |
 | **Automation** *(v2)* | A trigger (cron, webhook, GitHub event, manual) that clones a Sandbox from a Snapshot, executes a prompt/workflow headlessly, and reports/opens a PR. |
 
 ---
 
 ## 4. Core User Journeys
 
-### Journey A: Create & Snapshot a Template ("Setup once")
-1. A maintainer (or admin) creates a new Template (choosing a base Linux image + container or KVM VM mode).
-2. They acquire the Template's **edit lock** and open a terminal into it (from Web/Desktop UI or `cot template shell <template>`).
+### Journey A: Create & Snapshot an Environment ("Setup once")
+1. A maintainer (or admin) creates a new Environment (choosing a base Linux image + container or KVM VM mode).
+2. They acquire the Environment's **edit lock** and open a terminal into it (from Web/Desktop UI or `cot environment shell <environment>`).
 3. They install toolchains (`mise`, Node, Go, Python, Postgres, Docker, etc.), clone repos over HTTPS, install agent CLIs, and verify the app builds and runs. They do **not** log in to any agent CLI or `gh` here—credentials come from each user's vault.
-4. They run `cot snapshot <template> --label ready` (or click **Take Snapshot** in UI).
-5. Cot pauses/stops the Template, runs a **credential scan** (refusing the snapshot and listing offending paths if, e.g., `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.config/gh/hosts.yml`, `~/.ssh/id_*`, `~/.docker/config.json`, `.git-credentials`, or shell history are found), then captures a versioned CoW snapshot and releases the edit lock. The Template can keep evolving into new snapshots (`v2`, `v3`) without affecting existing Sandboxes.
+4. They run `cot snapshot <environment> --label ready` (or click **Take Snapshot** in UI).
+5. Cot pauses/stops the Environment, runs a **credential scan** (refusing the snapshot and listing offending paths if, e.g., `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.config/gh/hosts.yml`, `~/.ssh/id_*`, `~/.docker/config.json`, `.git-credentials`, or shell history are found), then captures a versioned CoW snapshot and releases the edit lock. The Environment can keep evolving into new snapshots (`v2`, `v3`) without affecting existing Sandboxes.
 
 ### Journey B: Spin Up an Isolated Coding Session ("Replicate on demand")
 1. From Web/Desktop (or mobile browser PWA), user clicks **New Session**, selects:
-   - Template Snapshot (defaults to latest)
+   - Environment Snapshot (defaults to latest)
    - Repo / base branch (optional startup hook runs `git fetch && git checkout -b <branch>`)
    - Harness + model (only harnesses with a healthy Auth Connection for this user are enabled; expired ones show **Reconnect**)
    - Execution mode (Ask-before-tool vs. Autonomous/YOLO inside sandbox)
@@ -87,84 +87,84 @@ Everything works on a **single box**, used on it or from another computer throug
 1. An admin adds a teammate's Tailscale login (e.g., `teammate@company.com`) to the allowlist with role `member`.
 2. Teammate opens the Cot Web/Desktop URL over Tailscale—automatically identified via `tsnet` WhoIs—and sets their Git name/email.
 3. Teammate clicks **Connect Harnesses** (Claude Code, Codex, OpenCode, Cursor, GitHub). For each, Cot starts a short-lived, network-restricted **Auth Helper** and runs the CLI's login flow (device-code where available) in a browser terminal; on exit, it verifies the login with the harness's status command and records a healthy Auth Connection—no host SSH needed.
-4. Teammate immediately sees all shared Templates and Snapshots (`myapp@v3`) and clicks **New Session**. Their Sandbox boots with the shared dev environment + shared project secrets, bound exclusively to *their* AI subscriptions and Git identity.
+4. Teammate immediately sees all shared Environments and Snapshots (`myapp@v3`) and clicks **New Session**. Their Sandbox boots with the shared dev environment + shared project secrets, bound exclusively to *their* AI subscriptions and Git identity.
 
 ### Journey F: Offboard a Teammate
 1. An admin removes a user from the allowlist.
-2. Cot immediately revokes their access, stops their Sandboxes (destroying them after a grace period), wipes their auth vault and Auth Connections, and prompts the admin to reassign Template maintainership.
+2. Cot immediately revokes their access, stops their Sandboxes (destroying them after a grace period), wipes their auth vault and Auth Connections, and prompts the admin to reassign Environment maintainership.
 3. Their session transcripts remain read-only for admins; every step is recorded in the audit log.
 
 ### Journey G: Scale Out With a Multi-Device Runner Pool *(v1.5 / v2)*
 1. Team outgrows one dev box—or wants GPU tasks on a homelab PC and iOS builds on a Mac mini.
 2. Admin issues a runner join token; the owner runs `cot-runner join --server https://cot.<tailnet>.ts.net --token … --labels linux,amd64,gpu` on the new box. The runner (a tagged Tailscale node) connects outbound (no inbound ports needed) and appears in the pool with its available CPU/RAM/disk and the set of users allowed to schedule onto it.
-3. When starting a Session or Automation, Cot schedules the Sandbox onto an online Runner matching the Template's labels and the user's runner allowance (preferring warm snapshot replicas and free capacity), or lets the user pick a specific Runner explicitly.
+3. When starting a Session or Automation, Cot schedules the Sandbox onto an online Runner matching the Environment's labels and the user's runner allowance (preferring warm snapshot replicas and free capacity), or lets the user pick a specific Runner explicitly.
 4. If a spare device sleeps or disconnects, its Sandboxes show as `unreachable` while all past session history stays readable in the UI; once it reconnects, the Sandboxes resume cleanly.
 
 ---
 
 ## 5. Functional Requirements
 
-### 5.1 Template & Snapshot Management (v1)
-- **FR-1.1:** Create, list, start, stop, shell into, and delete Templates backed by Incus. Default mode: unprivileged system container with **nested Docker & `docker compose` enabled out of the box** (`security.nesting=true` on a `btrfs` CoW pool) so every cloned sandbox runs its own isolated Docker daemon, compose stacks, networks, and ports. Optional mode: Incus KVM VM (`--vm`) on KVM-capable Linux hosts for full kernel isolation.
-- **FR-1.2:** Create named/versioned immutable Snapshots of a Template via CoW storage (`btrfs` primary, `zfs` supported), capturing toolchains, local services, and pre-pulled Docker images so clones start warm. Snapshots are always taken with the Template **stopped or paused** so databases and Docker state are consistent.
-- **FR-1.3:** Support an optional per-Template **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, `docker compose up -d`). The hook runs as the sandbox's dev user after credentials and secrets are delivered, has a configurable timeout (default 5 min), keeps its output in a log file in the Sandbox, and a failure shows the end of the output in the thread rather than destroying the Sandbox. It runs again when a paused Sandbox starts, because services do not survive a pause; `COT_FIRST_START` tells the two apart.
-- **FR-1.4 — Credential-Free Snapshots:** Credentials are never delivered into Templates, and every snapshot is preceded by a **credential scan** of well-known credential paths (agent CLI auth files, `gh` hosts, SSH private keys, Docker auth, `.git-credentials`, shell history). A failing scan blocks the snapshot and lists the offending paths; admins may override per-path with an audited justification.
-- **FR-1.5 — Template Governance:** Each Template has a list of **maintainers**. Only maintainers and admins may shell into, modify, snapshot, or delete it. Editing requires an exclusive **edit lock** (with holder, acquired-at, and admin break-lock); only the lock holder may snapshot.
+### 5.1 Environment & Snapshot Management (v1)
+- **FR-1.1:** Create, list, start, stop, shell into, and delete Environments backed by Incus. Default mode: unprivileged system container with **nested Docker & `docker compose` enabled out of the box** (`security.nesting=true` on a `btrfs` CoW pool) so every cloned sandbox runs its own isolated Docker daemon, compose stacks, networks, and ports. Optional mode: Incus KVM VM (`--vm`) on KVM-capable Linux hosts for full kernel isolation.
+- **FR-1.2:** Create named/versioned immutable Snapshots of an Environment via CoW storage (`btrfs` primary, `zfs` supported), capturing toolchains, local services, and pre-pulled Docker images so clones start warm. Snapshots are always taken with the Environment **stopped or paused** so databases and Docker state are consistent.
+- **FR-1.3:** Support an optional per-Environment **startup hook** script run when a new Sandbox boots from a Snapshot (e.g., `git pull`, create feature branch, `docker compose up -d`). The hook runs as the sandbox's dev user after credentials and secrets are delivered, has a configurable timeout (default 5 min), keeps its output in a log file in the Sandbox, and a failure shows the end of the output in the thread rather than destroying the Sandbox. It runs again when a paused Sandbox starts, because services do not survive a pause; `COT_FIRST_START` tells the two apart.
+- **FR-1.4 — Credential-Free Snapshots:** Credentials are never delivered into Environments, and every snapshot is preceded by a **credential scan** of well-known credential paths (agent CLI auth files, `gh` hosts, SSH private keys, Docker auth, `.git-credentials`, shell history). A failing scan blocks the snapshot and lists the offending paths; admins may override per-path with an audited justification.
+- **FR-1.5 — Environment Governance:** Each Environment has a list of **maintainers**. Only maintainers and admins may shell into, modify, snapshot, or delete it. Editing requires an exclusive **edit lock** (with holder, acquired-at, and admin break-lock); only the lock holder may snapshot.
 - **FR-1.6 — Clone Generalization:** Before first boot of every Sandbox, regenerate `/etc/machine-id`, SSH host keys, Docker engine ID, and `cot-agent` identity/token so clones never share identity.
-- **FR-1.7 — Trust Bundle & Registry Mirror:** Admins can configure a CA trust bundle (for TLS-intercepting proxies) and a container registry mirror. Both are applied to Templates and Sandboxes automatically, so many sandboxes behind one public IP don't hit anonymous registry rate limits.
+- **FR-1.7 — Trust Bundle & Registry Mirror:** Admins can configure a CA trust bundle (for TLS-intercepting proxies) and a container registry mirror. Both are applied to Environments and Sandboxes automatically, so many sandboxes behind one public IP don't hit anonymous registry rate limits.
 
 ### 5.2 Sandbox Lifecycle (v1)
-- **FR-2.0 — One Sandbox per Session:** Starting a session takes an environment (Template), an agent and an optional first message. Cot clones a Sandbox from the latest Snapshot for that session alone; sessions never share files, ports or processes. The UI has no Sandbox management.
+- **FR-2.0 — One Sandbox per Session:** Starting a session takes an environment, an agent and an optional first message. Cot clones a Sandbox from the latest Snapshot for that session alone; sessions never share files, ports or processes. The UI has no Sandbox management.
 - **FR-2.1:** Clone a Sandbox from any Snapshot in seconds (CoW clone).
 - **FR-2.2:** Support Sandbox states: `provisioning`, `running`, `stopping`, `stopped` (disk preserved), `unreachable` (runner offline), `error`, `destroyed`.
 - **FR-2.3 — Automatic pause and resume:** A session without activity for the idle timeout (default 30 min, `--idle-timeout`) is paused: its Sandbox stops and keeps its disk. The next message, or opening its terminal, resumes it. A session is never paused while a turn runs, while it waits for an approval, or while a terminal is open. The shell of a closed terminal keeps running until the session pauses. Background processes do not survive a pause.
 - **FR-2.4:** Guard against accidental work loss: deleting a session with uncommitted files, unpushed commits or stashes in a Git repository under the home directory needs explicit confirmation that lists them. If the check is not possible, say so and ask. The state is recorded at pause, so paused sessions are covered too.
-- **FR-2.5 — Resource Limits & Quotas:** Every Sandbox gets default CPU, memory, and disk limits (overridable per Template within admin-set bounds). Each user has a cap on concurrently running Sandboxes; at the cap, the longest-inactive session is paused to make room, and only if all are busy is a new one refused. The host reserves headroom on the storage pool and refuses new clones (with a clear error) before the pool fills.
+- **FR-2.5 — Resource Limits & Quotas:** Every Sandbox gets default CPU, memory, and disk limits (overridable per Environment within admin-set bounds). Each user has a cap on concurrently running Sandboxes; at the cap, the longest-inactive session is paused to make room, and only if all are busy is a new one refused. The host reserves headroom on the storage pool and refuses new clones (with a clear error) before the pool fills.
 - **FR-2.6 — Network Isolation (mandatory):** Sandboxes cannot reach each other, the host's own addresses (including its Tailscale IP), or any tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Sandboxes have no network path to the host at all: the runner reaches `cot-agent` through a host-side Unix socket (containers) or vsock (VMs). General internet egress is allowed unless an egress profile (FR-4.5) restricts it.
 
 ### 5.3 Multi-Harness Agent Runtime & ACP (v1)
-- **FR-3.1:** Unified **Harness Registry** supporting ACP-native harnesses and ACP-bridged harnesses (initial targets: **Claude Code**, **Codex**, **OpenCode**, **Cursor CLI**, plus user-registered custom ACP commands). Each entry includes its Credential Adapter (FR-4.1) and whether it supports ACP session resume (`session/load`).
+- **FR-3.1:** Unified **Harness Registry** supporting ACP-native harnesses and ACP-bridged harnesses (initial targets: **Claude Code**, **Codex**, **OpenCode**, **Cursor CLI**, **Antigravity**, plus user-registered custom ACP commands). Each entry includes its Credential Adapter (FR-4.1) and whether it supports ACP session resume (`session/load`).
 - **FR-3.2:** Structured **ACP session streaming**: message chunks, reasoning/plans, tool calls & outputs, file edits/diffs, mode/model selection, and interactive permission prompts (`allow once`, `allow session`, `deny`).
 - **FR-3.3:** **Event-sourced session history** stored on the host daemon—survives client disconnects, browser reloads, daemon restarts, and runner/tunnel interruptions. `cot-agent` keeps a **durable, sequence-numbered outbox** and only drops events once `cotd` acknowledges them; clients use cursor-based catch-up replay.
 - **FR-3.4:** *(Removed 2026-12-12: it conflicts with FR-2.0.)* Starting a second harness inside an existing Sandbox is not supported. To have another agent review work, push a branch and start a new session.
-- **FR-3.5:** **Interactive PTY Terminal** inside any Template (maintainers only) or Sandbox (owner only) (xterm.js in Web/Desktop + CLI attach), usable both for Template setup and as a fallback for non-ACP CLIs.
+- **FR-3.5:** **Interactive PTY Terminal** inside any Environment (maintainers only) or Sandbox (owner only) (xterm.js in Web/Desktop + CLI attach), usable both for Environment setup and as a fallback for non-ACP CLIs.
 - **FR-3.6 — Session Resume After Stop:** When a stopped Sandbox restarts, sessions on harnesses that support `session/load` resume their conversation; others start a new provider session in the same thread with a visible `system.notice`.
 
 ### 5.4 Identity, Authorization & Per-User Credentials (v1 → v2)
 - **FR-4.1 (v1) — Per-User Auth Vault & Credential Adapters:** Maintain a separate host vault per user (`/var/lib/cot/auth/<user_id>/<harness>`, owned by that user's isolated uid range, `0700`). Each harness declares a Credential Adapter that picks one delivery strategy:
   - `env_token` *(preferred)*: long-lived token (e.g., `GH_TOKEN`, a CLI-issued long-lived OAuth token, or an API key) injected into the harness's environment in memory—no mounts, no refresh races.
-  - `dir_mount_rw`: the user's vault directory is mounted at a neutral path (`/opt/cot/auth/<harness>`) and the CLI is pointed at it via its config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …) so the Template's own `$HOME` dotfiles are never shadowed and OAuth refreshes stay shared across the user's clones.
+  - `dir_mount_rw`: the user's vault directory is mounted at a neutral path (`/opt/cot/auth/<harness>`) and the CLI is pointed at it via its config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`, …) so the Environment's own `$HOME` dotfiles are never shadowed and OAuth refreshes stay shared across the user's clones.
   - `copy_in_writeback`: credentials are copied in at boot and written back to the vault (newest-wins) on stop—for CLIs that misbehave with concurrently shared files.
 
   The supported strategy per harness is validated in the Milestone 1 spike, not assumed. Invariants:
   - A Sandbox only ever receives credentials of its `owner_user_id`; the **runner derives the vault path itself** and never accepts a path from the caller.
-  - Templates and Auth Helpers never receive any vault other than (for the helper) the one being logged in.
-- **FR-4.2 (v1) — Self-Service Harness Login:** Users connect their own harness and `gh` credentials from Web/Desktop/CLI via an ephemeral **Auth Helper**: a minimal dedicated image (not a Template), mounting only `vault/<user>/<harness>`, egress restricted to that provider's login domains, with a 10-minute TTL, destroyed on exit. Device-code flows are preferred. After exit, Cot runs the adapter's status command and records an **Auth Connection** (`ok`/`expired`/`error`, account label, `last_verified_at`). Connections are re-verified periodically and before session start; the UI surfaces **Reconnect** on expiry.
-- **FR-4.3 (v1) — Layered Secrets (Shared + Personal):** Support **shared** encrypted environment variable sets (scoped to the team or to specific Templates; admin-managed) merged with optional **per-user** overrides and per-user Git author/committer identity. Secrets are delivered to `cot-agent` in memory at boot and never written into Templates or Snapshots.
+  - Environments and Auth Helpers never receive any vault other than (for the helper) the one being logged in.
+- **FR-4.2 (v1) — Self-Service Harness Login:** Users connect their own harness and `gh` credentials from Web/Desktop/CLI via an ephemeral **Auth Helper**: a minimal dedicated image (not an Environment), mounting only `vault/<user>/<harness>`, egress restricted to that provider's login domains, with a 10-minute TTL, destroyed on exit. Device-code flows are preferred. After exit, Cot runs the adapter's status command and records an **Auth Connection** (`ok`/`expired`/`error`, account label, `last_verified_at`). Connections are re-verified periodically and before session start; the UI surfaces **Reconnect** on expiry.
+- **FR-4.3 (v1) — Layered Secrets (Shared + Personal):** Support **shared** encrypted environment variable sets (scoped to the team or to specific Environments; admin-managed) merged with optional **per-user** overrides and per-user Git author/committer identity. Secrets are delivered to `cot-agent` in memory at boot and never written into Environments or Snapshots.
 - **FR-4.4 (v1) — Identity & Authorization:**
   - Every request is identified via embedded **`tsnet` WhoIs** on its source address, mapped to an allowlisted user. Tagged (non-user) Tailscale nodes are rejected on user APIs; Runners authenticate separately (join token + tag). A loopback-only `--dev-user` mode exists only in dev builds.
   - All access decisions go through one policy function (`authz.Can(user, action, resource)`) applied to every REST handler, WebSocket subscription, and PTY attach, per this matrix:
 
     | Resource / Action | member | admin |
     | --- | --- | --- |
-    | Templates & Snapshots: list, read, clone | ✅ | ✅ |
-    | Template: shell, edit, snapshot, delete | maintainers only | ✅ |
+    | Environments & Snapshots: list, read, clone | ✅ | ✅ |
+    | Environment: shell, edit, snapshot, delete | maintainers only | ✅ |
     | Own Sandbox: lifecycle, PTY, session control | ✅ | ✅ |
     | Another user's Sandbox / PTY / session control | ❌ | ❌ (no break-glass in v1) |
     | Session transcript (read-only) | owner, or explicitly shared | owner, explicitly shared, or offboarded user's |
     | Shared secret sets: write | ❌ | ✅ |
     | Users, roles, runners, quotas | ❌ | ✅ |
   - The authorization matrix is covered by table-driven tests.
-- **FR-4.5 (v1) — Network Egress Profiles:** Optional outbound allowlist profile per Template (via Incus network ACLs) so autonomous/YOLO runs can be restricted to, e.g., package registries, Git hosts, and model providers. (Isolation from siblings/tailnet is always on—see FR-2.6.)
-- **FR-4.6 (v1) — Per-User Git Access:** Templates ship a generic credential helper (`git config --system credential.helper '!gh auth git-credential'`) that resolves to the sandbox owner's `gh` credentials; author/committer identity comes from injected env. Git over HTTPS only in v1 (no SSH keys in Sandboxes).
-- **FR-4.7 (v1) — Offboarding:** Removing a user revokes access immediately (credential devices are hot-detached from their running Sandboxes), stops their Sandboxes (destroyed after a configurable grace period), wipes their vault and Auth Connections, and requires reassignment of Templates they solely maintain.
-- **FR-4.8 (v1) — Audit Log:** Record security-relevant events (logins, user/role changes, Template edit locks and snapshots, credential-scan overrides, auth connections, offboarding, runner joins) in an append-only audit log visible to admins.
+- **FR-4.5 (v1) — Network Egress Profiles:** Optional outbound allowlist profile per Environment (via Incus network ACLs) so autonomous/YOLO runs can be restricted to, e.g., package registries, Git hosts, and model providers. (Isolation from siblings/tailnet is always on—see FR-2.6.)
+- **FR-4.6 (v1) — Per-User Git Access:** Environments ship a generic credential helper (`git config --system credential.helper '!gh auth git-credential'`) that resolves to the sandbox owner's `gh` credentials; author/committer identity comes from injected env. Git over HTTPS only in v1 (no SSH keys in Sandboxes).
+- **FR-4.7 (v1) — Offboarding:** Removing a user revokes access immediately (credential devices are hot-detached from their running Sandboxes), stops their Sandboxes (destroyed after a configurable grace period), wipes their vault and Auth Connections, and requires reassignment of Environments they solely maintain.
+- **FR-4.8 (v1) — Audit Log:** Record security-relevant events (logins, user/role changes, Environment edit locks and snapshots, credential-scan overrides, auth connections, offboarding, runner joins) in an append-only audit log visible to admins.
 - **FR-4.9 (v2) — Host-Side Credential Injection Proxy:** (Inspired by Paradev) Inject placeholder tokens inside Sandboxes and swap each user's real API keys / GitHub tokens on outbound HTTPS requests so raw secrets never exist in sandbox memory or disk.
 
 ### 5.5 Remote Clients, Local Mac Testing & Networking (v1 → v2)
 - **FR-5.1 (v1):** Responsive **Web App (PWA)** served by `cotd`, installable on mobile (iOS/Android Safari/Chrome) and desktop browsers, optimized for both widescreen review and one-thumb mobile approvals.
 - **FR-5.2 (v1):** **Desktop App (Tauri v2)** wrapping the Web UI with native window chrome, OS notifications and fast multi-host switching. Deep links, and opening the session from a notification, are still open.
-- **FR-5.3 (v1):** **CLI (`cot`)** for power users & scripting (`cot template`, `cot snapshot`, `cot new`, `cot shell`, `cot auth`, `cot logs`, `--json` output).
+- **FR-5.3 (v1):** **CLI (`cot`)** for power users & scripting (`cot environment`, `cot snapshot`, `cot new`, `cot shell`, `cot auth`, `cot logs`, `--json` output).
 - **FR-5.4 (v1):** Remote access via embedded **Tailscale `tsnet`** with WhoIs identity verification—zero open public ports, `cotd` not reachable from Sandboxes.
 - **FR-5.5 (v1):** **First-class macOS local dev & test harness:** A one-command **Lima** Linux VM bootstrap (`scripts/dev-vm/`) running the exact same Linux `cotd` + Incus + btrfs + nested Docker stack locally on Apple Silicon Macs, so the entire system (including multi-user isolation via `--dev-user`) can be developed and tested end-to-end on macOS. (OrbStack is unverified for nested Incus and is not a supported path until proven.)
 - **FR-5.6 (v2):** Dedicated native mobile app (Expo / React Native) with push notifications (APNs/FCM) + optional self-hosted E2E encrypted relay for non-Tailscale access.
@@ -178,7 +178,7 @@ The architecture must keep clean extension seams from v1 for:
   - **Snapshot Replication & Pluggable Drivers (v2):** Lazy incremental snapshot sync between compatible Incus runners (over Tailscale or object storage), plus additional drivers such as **Tart** (APFS CoW macOS VMs) or cloud-burst sandboxes.
   - **Cross-Runner Auth & Offline Resilience (v2):** Sync encrypted per-user auth bundles from `cotd` only to runners the user is allowed on (with user-runner affinity to avoid OAuth refresh races, graduating to the Credential Injection Proxy); keep session transcripts readable when a runner goes offline.
 - **Customize (Cursor-inspired):**
-  - **Rules & Instructions:** Global and per-Template instruction bundles synced/projected into the right harness conventions (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, etc.).
+  - **Rules & Instructions:** Global and per-Environment instruction bundles synced/projected into the right harness conventions (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, etc.).
   - **Skills:** Reusable task playbooks mounted into every Sandbox.
   - **MCP Registry:** Manage MCP servers centrally—either running *inside* the Sandbox or running *on the Host* and forwarded into Sandboxes with per-sandbox scoped tokens.
   - **Hooks:** Lifecycle hooks (`on_sandbox_boot`, `pre_tool_use`, `post_turn`, `pre_push`) to enforce formatting, tests, or safety checks across *all* harnesses uniformly.
@@ -206,10 +206,10 @@ The architecture must keep clean extension seams from v1 for:
 
 To keep v1 focused, shippable, and fun to learn from:
 - **Port preview / reverse-proxied dev-server URLs.** Users inspect running apps from a Sandbox shell (e.g., `curl`, test runners). A safe preview design (separate origin per preview) may return later.
-- Multi-tenant public SaaS billing, external OAuth/SSO providers (beyond Tailscale identity), or complex enterprise RBAC—v1 targets a **trusted small team sharing dev box(es) on a Tailscale tailnet** with the `admin`/`member` + Template-maintainer model above.
+- Multi-tenant public SaaS billing, external OAuth/SSO providers (beyond Tailscale identity), or complex enterprise RBAC—v1 targets a **trusted small team sharing dev box(es) on a Tailscale tailnet** with the `admin`/`member` + Environment-maintainer model above.
 - Admin break-glass access into other users' Sandboxes.
 - SSH-key-based Git access inside Sandboxes (HTTPS + `gh` credentials only).
-- Promoting a Sandbox into a Template (would bypass credential-free Template guarantees).
+- Promoting a Sandbox into an Environment (would bypass credential-free Environment guarantees).
 - Multi-node remote runner networking, cross-host snapshot replication, and non-Linux runner drivers (e.g., macOS Tart) in Milestones 1–4—**however**, the `Runner` interface and runner-aware SQLite schema are built in from Day 1 (with an embedded local Incus runner as default) so adding a multi-device Runner Pool later requires no re-architecture.
 - Live migration of running sandboxes between hosts (a Sandbox stays affinity-bound to the Runner where it was created).
 - Building a custom LLM agent loop from scratch (Cot orchestrates existing harnesses via ACP).

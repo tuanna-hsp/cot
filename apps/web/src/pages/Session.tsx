@@ -35,7 +35,7 @@ function DeleteSessionModal({ s, onClose }: { s: Session; onClose: () => void })
         <p>
           {work.data?.shared
             ? "This permanently deletes the conversation. Its files are kept, because another session uses them too."
-            : "This permanently deletes the conversation and every file in this session's environment."}
+            : "This permanently deletes the conversation and every file in this session."}
         </p>
         {work.isFetching ? (
           <p className="flex items-center gap-2 text-ink-soft"><Spinner className="size-3.5" /> Checking for unsaved work…</p>
@@ -187,7 +187,7 @@ export function SessionPage() {
               <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
               <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
               <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
-                <p>{s.harness} in {s.environment.split("@")[0] || "a deleted template"}</p>
+                <p>{s.harness} in {s.environment.split("@")[0] || "a deleted environment"}</p>
                 {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
                 {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
                 <p className="font-mono break-all">{s.cwd}</p>
@@ -197,7 +197,7 @@ export function SessionPage() {
         </Popover>
       </Panel>
       {s.workspace_status === "error" && (
-        <ErrorText error="This session's environment is broken. You can still read the conversation." />
+        <ErrorText error="This session's copy of the environment is broken. You can still read the conversation." />
       )}
       <div className="min-h-0 flex-1">
         <div className="flex h-full">

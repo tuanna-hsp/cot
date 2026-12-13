@@ -6,11 +6,11 @@ Cot is a self-hosted sandbox wrapper and remote control plane for AI coding agen
 
 Instead of fighting cloud-environment drift or juggling local Git worktrees, port collisions, and shared databases, Cot lets you:
 
-1. **Configure a Template box interactively** over a normal terminal—install any toolchains, local databases/services, and coding agent CLIs (Claude Code, Codex, OpenCode, Cursor CLI, etc.). No credentials go into the Template: each user's subscriptions and API keys are delivered per Sandbox.
+1. **Configure an Environment interactively** over a normal terminal—install any toolchains, local databases/services, and coding agent CLIs (Claude Code, Codex, OpenCode, Cursor CLI, etc.). No credentials go into the Environment: each user's subscriptions and API keys are delivered per Sandbox.
 2. **Snapshot it** into an immutable golden image using copy-on-write storage (Incus + btrfs, ZFS optional), after an automatic credential scan.
 3. **Just start a session.** Cot clones an exact, isolated sandbox for it in under 3 seconds, pauses it when idle, resumes it on your next message and deletes it with the session—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (rules/skills/hooks/MCP), and **Automations** designed in from day one.
-5. **Share one dev box with teammates on the same tailnet:** Templates, snapshots, and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
+5. **Share one dev box with teammates on the same tailnet:** Environments, snapshots, and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
 6. **Scale out to a multi-device Runner Pool:** The control plane (`cotd`) is cleanly abstracted from compute (`cot-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
 
 ## Documentation
@@ -38,9 +38,9 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 **Milestone 1 — in progress.** The proof of concept in [`poc/`](poc/README.md) validated the core assumptions ([findings](poc/FINDINGS.md)). The Milestone 1 core engine is implemented as a CLI-first MVP:
 
 - `cotd` is the control plane, with an embedded local Incus runner. It provides a SQLite store, `authz.Can` with a full matrix test, an append-only audit log, and preflight checks. Local users are identified by their Unix uid over the API socket.
-- Templates support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
+- Environments support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
 - Sandboxes are owned by one user and run in isolated idmaps on a dedicated bridge. That bridge's ACL rejects the host and the tailnet, and NIC port isolation plus an nftables guard block other traffic. Each Sandbox has resource limits and a per-user quota, and is generalized before first boot.
-- Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `gh`, `openai`) or a mounted config dir (`codex`).
+- Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `cursor`, `opencode`, `gemini`, `openai`, `gh`) or a mounted config dir (`codex`, `antigravity`).
 - Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
 
 Still to come in Milestone 1:
@@ -51,10 +51,10 @@ Still to come in Milestone 1:
 
 - `cot-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `cotd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
 - `cotd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
-- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Templates. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers templates, snapshots, credentials, users and the audit log.
-- Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`) and a built-in `echo` agent that needs no account, for trying things out.
+- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Environments. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers environments, snapshots, credentials, users and the audit log.
+- Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`), `cursor` (`cursor-agent acp`), `opencode` (`opencode acp`), `antigravity` (`agy acp`) and a built-in `echo` agent that needs no account, for trying things out.
 
-Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Deleting warns about uncommitted or unpushed Git work.
+Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Environments work the same way: they start when you use them and stop when idle. Deleting warns about uncommitted or unpushed Git work.
 
 In a session you can:
 
@@ -67,10 +67,10 @@ In a session you can:
 - **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.
 
-Templates and secrets set up what every session needs:
+Environments and secrets set up what every session needs:
 
-- **Startup script.** Maintainers give a template a Bash script (Templates page). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
-- **Secrets** are environment variables for sessions (Secrets page): your own, or shared by an admin with everyone or with one template. Yours win over a template's, and a template's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
+- **Startup script.** Maintainers give an environment a Bash script (Environments page). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
+- **Secrets** are environment variables for sessions (Secrets page): your own, or shared by an admin with everyone or with one environment. Yours win over an environment's, and an environment's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
 
 Cot runs on one box. People reach it there, with `ssh -L`, or [through Tailscale](docs/deploy.md), in a browser or the [desktop app](#desktop-app). Phone use, more CLI commands and offboarding extras are deferred.
 
@@ -81,9 +81,9 @@ sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs po
 make web build && sudo make install          # you become the first admin; options are in /etc/cot/cotd.env
 sudo systemctl enable --now cotd
 cot whoami
-cot template create myapp --image debian/12
-cot template shell myapp                 # install toolchains, Docker, repos... (no logins!)
-cot snapshot create myapp                # credential scan → snapshot → releases the edit lock
+cot environment create myapp --image debian/12   # with its first snapshot: sessions can start
+cot environment shell myapp                 # install toolchains, Docker, repos... (no logins!)
+cot snapshot create myapp                # after changes: credential scan → snapshot → releases the edit lock
 cot auth set-token claude < token.txt    # your own credentials, kept in your vault
 open http://localhost:7780                   # start a session
 ```
@@ -110,14 +110,27 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 `cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, use [Tailscale](docs/deploy.md), or tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
 
-Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent. For real agents, install the adapters in your template, and snapshot it. New sessions use the latest snapshot:
+Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent.
+
+A new environment comes with Claude Code, Codex, Cursor, OpenCode and Antigravity (about 2 GB, for Debian and Ubuntu images). Choose fewer in the dialog, or with `--agents claude,codex` or `--agents none`. They do not update themselves. To install current versions or to add an agent later, use **Agents** on the Environments page or:
 
 ```bash
-cot template shell myapp -- bash -c "$(cat scripts/template/install-agents.sh)"   # Node 22, Claude and Codex adapters
-cot snapshot create myapp
+cot environment agents myapp                     # update those that are installed
+cot environment agents myapp --agents cursor     # add or update one
+cot snapshot create myapp      # new sessions use the latest snapshot
 ```
 
-Then connect your credentials on the Credentials page. For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
+Then connect your credentials on the Credentials page:
+
+| Agent | How to connect |
+| --- | --- |
+| Claude Code | A token from `claude setup-token` |
+| Codex | `codex login --device-auth` in a session's terminal, or an OpenAI API key |
+| Cursor | An API key from the Cursor dashboard |
+| OpenCode | Nothing for its free models; an OpenCode API key, or another provider's key on the Secrets page |
+| Antigravity | `agy login --no-browser` in a session's terminal, or a Gemini API key |
+
+For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
 
 To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
 

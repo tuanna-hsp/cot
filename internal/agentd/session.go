@@ -308,7 +308,7 @@ func (s *Session) start(req proto.StartSessionReq) error {
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("%s is not installed in this sandbox: install it here, or in the template and create a new sandbox from a new snapshot", req.Command[0])
+			return fmt.Errorf("%s is not installed here. Add the agent on the Environments page, take a new snapshot, and start a new session", req.Command[0])
 		}
 		return fmt.Errorf("start %s: %w", req.Command[0], err)
 	}
@@ -349,7 +349,9 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		msg := fmt.Sprintf("%s failed: %v", stage, err)
 		var ae *acp.Error
 		if errors.As(err, &ae) && ae.Code == acp.CodeAuthRequired {
-			msg = fmt.Sprintf("%s needs credentials: connect it in Settings → Credentials (%v)", req.Harness, err)
+			msg = fmt.Sprintf("%s needs credentials: see the Credentials page (%v)", req.Harness, err)
+		} else if stage == "session/new" {
+			msg += "\nIf you connected a key for this agent, check on the Credentials page that it is still valid."
 		}
 		if tail := strings.TrimSpace(s.stderr.String()); tail != "" {
 			msg += "\n" + tail
@@ -397,6 +399,18 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		}
 		return p
 	}
+	// A saved login goes first: the key is only used if the harness has none.
+	open := func(method string, p map[string]any) error {
+		err := s.conn.Call(ctx, method, p, &sess)
+		var ae *acp.Error
+		if req.AuthMethod == "" || !errors.As(err, &ae) || ae.Code != acp.CodeAuthRequired {
+			return err
+		}
+		if err := s.conn.Call(ctx, "authenticate", map[string]any{"methodId": req.AuthMethod}, nil); err != nil {
+			return err
+		}
+		return s.conn.Call(ctx, method, p, &sess)
+	}
 	resumed := false
 	if req.ProviderSessionID != "" && init.AgentCapabilities.LoadSession {
 		s.mu.Lock()
@@ -404,7 +418,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		s.mu.Unlock()
 		p := params()
 		p["sessionId"] = req.ProviderSessionID
-		err = s.conn.Call(ctx, "session/load", p, &sess)
+		err = open("session/load", p)
 		s.mu.Lock()
 		s.loading = false
 		s.mu.Unlock()
@@ -417,7 +431,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: req.Harness + " cannot resume conversations; starting a new one in this thread", Level: "warn"}, true)
 	}
 	if !resumed {
-		if err := s.conn.Call(ctx, "session/new", params(), &sess); err != nil {
+		if err := open("session/new", params()); err != nil {
 			fail("session/new", err)
 			return
 		}

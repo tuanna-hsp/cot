@@ -64,19 +64,19 @@ var TailnetCIDRs = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 
 // Config configures the driver.
 type Config struct {
-	Name            string  // runner name, "local"
-	Pool            string  // storage pool, e.g. "default"
-	PoolPath        string  // where the pool is mounted on the host; default /var/lib/incus/storage-pools/<pool>
-	TemplateNetwork string  // bridge for Templates, e.g. "incusbr0"
-	SandboxBridge   string  // dedicated sandbox bridge, e.g. "twbxbr0"
-	SandboxCIDR     string  // gateway address/prefix of SandboxBridge, e.g. "10.78.0.1/24"
-	AgentSockDir    string  // host directory for agent sockets
-	VaultRoot       string  // e.g. /var/lib/cot/auth
-	AgentBinary     string  // host path of the static cot-agent binary
-	TrustBundle     string  // optional PEM bundle installed in Templates
-	RegistryMirror  string  // optional Docker registry mirror URL
-	ImageServer     string  // simplestreams server for base images
-	MinFreeFraction float64 // refuse clones below this pool headroom
+	Name               string  // runner name, "local"
+	Pool               string  // storage pool, e.g. "default"
+	PoolPath           string  // where the pool is mounted on the host; default /var/lib/incus/storage-pools/<pool>
+	EnvironmentNetwork string  // bridge for Environments, e.g. "incusbr0"
+	SandboxBridge      string  // dedicated sandbox bridge, e.g. "twbxbr0"
+	SandboxCIDR        string  // gateway address/prefix of SandboxBridge, e.g. "10.78.0.1/24"
+	AgentSockDir       string  // host directory for agent sockets
+	VaultRoot          string  // e.g. /var/lib/cot/auth
+	AgentBinary        string  // host path of the static cot-agent binary
+	TrustBundle        string  // optional PEM bundle installed in Environments
+	RegistryMirror     string  // optional Docker registry mirror URL
+	ImageServer        string  // simplestreams server for base images
+	MinFreeFraction    float64 // refuse clones below this pool headroom
 	// ExtraDenyCIDRs are added to the sandbox egress deny list.
 	ExtraDenyCIDRs []string
 }
@@ -91,8 +91,8 @@ func (c *Config) defaults() {
 	if c.PoolPath == "" {
 		c.PoolPath = filepath.Join("/var/lib/incus/storage-pools", c.Pool)
 	}
-	if c.TemplateNetwork == "" {
-		c.TemplateNetwork = "incusbr0"
+	if c.EnvironmentNetwork == "" {
+		c.EnvironmentNetwork = "incusbr0"
 	}
 	if c.SandboxBridge == "" {
 		c.SandboxBridge = "twbxbr0"
@@ -209,7 +209,7 @@ func (d *Driver) Preflight(ctx context.Context) (runner.PreflightReport, error) 
 		rep.Warnings = append(rep.Warnings, "idmapped mounts unavailable ("+msg+"): dir_mount_rw credentials fall back to copy_in_writeback")
 	}
 	if _, err := os.Stat(d.cfg.AgentBinary); err != nil {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("agent binary %q not found: template create will fail", d.cfg.AgentBinary))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("agent binary %q not found: environment create will fail", d.cfg.AgentBinary))
 	}
 	d.preflight = rep
 	return rep, nil
@@ -401,8 +401,25 @@ func (d *Driver) status(ref string) (string, error) {
 	return strings.ToLower(st.Status), nil
 }
 
-// Start starts an instance (no-op if running).
+// Start starts an instance (no-op if running) and gives it time to boot.
 func (d *Driver) Start(ctx context.Context, ref string) error {
+	s, err := d.status(ref)
+	if err != nil {
+		return err
+	}
+	if err := d.start(ref); err != nil {
+		return err
+	}
+	if s == "stopped" {
+		// A service that hangs must not keep people from repairing it in a shell.
+		if err := d.waitBooted(ctx, ref, 15*time.Second); err != nil && ctx.Err() != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Driver) start(ref string) error {
 	s, err := d.status(ref)
 	if err != nil {
 		return err
@@ -445,7 +462,7 @@ func (d *Driver) Delete(ctx context.Context, ref string) error {
 }
 
 // ---------------------------------------------------------------------------
-// Templates
+// Environments
 
 const agentUnit = `[Unit]
 Description=Cot in-sandbox agent
@@ -491,12 +508,12 @@ systemctl daemon-reload
 systemctl start cot-agent || true
 `
 
-// CreateTemplate launches a Template from a base image and installs the
+// CreateEnvironment launches an Environment from a base image and installs the
 // Cot defaults: agent, first-boot generalization, trust bundle, registry
 // mirror, git credential helper and the "dev" user (uid 1000).
-func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateReq) error {
+func (d *Driver) CreateEnvironment(ctx context.Context, req runner.CreateEnvironmentReq) error {
 	if req.VM {
-		return errors.New("VM templates are not supported yet (Milestone 4); use a container template")
+		return errors.New("VM environments are not supported yet (Milestone 4); use a container environment")
 	}
 	agent, err := os.ReadFile(d.cfg.AgentBinary)
 	if err != nil {
@@ -513,11 +530,11 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 				"security.nesting":                     "true",
 				"security.syscalls.intercept.mknod":    "true",
 				"security.syscalls.intercept.setxattr": "true",
-				cfgKind:                                "template",
+				cfgKind:                                "environment",
 			},
 			Devices: map[string]map[string]string{
 				"root": {"type": "disk", "path": "/", "pool": d.cfg.Pool},
-				"eth0": {"type": "nic", "network": d.cfg.TemplateNetwork, "name": "eth0"},
+				"eth0": {"type": "nic", "network": d.cfg.EnvironmentNetwork, "name": "eth0"},
 			},
 			Profiles: []string{},
 		},
@@ -526,7 +543,7 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 		err = op.WaitContext(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("create template instance: %w", err)
+		return fmt.Errorf("create environment instance: %w", err)
 	}
 
 	// Install files before first boot through the file API.
@@ -566,7 +583,7 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 		return err
 	}
 	if err := d.state(req.Ref, "start"); err != nil {
-		return fmt.Errorf("start template: %w", err)
+		return fmt.Errorf("start environment: %w", err)
 	}
 	// Wait for systemd to finish booting: early in boot it still mounts a
 	// fresh tmpfs on /tmp, which breaks tools writing temp files.
@@ -575,10 +592,10 @@ func (d *Driver) CreateTemplate(ctx context.Context, req runner.CreateTemplateRe
 	}
 	res, err := d.Exec(ctx, req.Ref, runner.ExecReq{Command: []string{"sh", "-c", bootstrapScript}})
 	if err != nil {
-		return fmt.Errorf("bootstrap template: %w", err)
+		return fmt.Errorf("bootstrap environment: %w", err)
 	}
 	if res.Exit != 0 {
-		return fmt.Errorf("bootstrap template exited %d: %s", res.Exit, strings.TrimSpace(res.Stderr))
+		return fmt.Errorf("bootstrap environment exited %d: %s", res.Exit, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }
@@ -623,33 +640,33 @@ func (d *Driver) waitBooted(ctx context.Context, ref string, timeout time.Durati
 // ---------------------------------------------------------------------------
 // Snapshots
 
-// SnapshotRef joins a template ref and label.
-func SnapshotRef(templateRef, label string) string { return templateRef + "/" + label }
+// SnapshotRef joins an environment ref and label.
+func SnapshotRef(environmentRef, label string) string { return environmentRef + "/" + label }
 
-// Snapshot freezes the Template (if running), snapshots it, unfreezes it and
+// Snapshot freezes the Environment (if running), snapshots it, unfreezes it and
 // scans the immutable snapshot rootfs on the host. Incus refuses exec into a
 // frozen instance, and scanning the snapshot itself removes the race between
 // scan and snapshot.
 func (d *Driver) Snapshot(ctx context.Context, req runner.SnapshotReq) (runner.SnapshotResult, error) {
 	var res runner.SnapshotResult
-	st, err := d.status(req.TemplateRef)
+	st, err := d.status(req.EnvironmentRef)
 	if err != nil {
 		return res, err
 	}
 	start := time.Now()
 	frozen := false
 	if st == "running" {
-		if err := d.state(req.TemplateRef, "freeze"); err != nil {
+		if err := d.state(req.EnvironmentRef, "freeze"); err != nil {
 			return res, fmt.Errorf("freeze: %w", err)
 		}
 		frozen = true
 	}
-	op, err := d.c.CreateInstanceSnapshot(req.TemplateRef, api.InstanceSnapshotsPost{Name: req.Label})
+	op, err := d.c.CreateInstanceSnapshot(req.EnvironmentRef, api.InstanceSnapshotsPost{Name: req.Label})
 	if err == nil {
 		err = op.WaitContext(ctx)
 	}
 	if frozen {
-		if uerr := d.state(req.TemplateRef, "unfreeze"); uerr != nil && err == nil {
+		if uerr := d.state(req.EnvironmentRef, "unfreeze"); uerr != nil && err == nil {
 			err = fmt.Errorf("unfreeze: %w", uerr)
 		}
 	}
@@ -659,7 +676,7 @@ func (d *Driver) Snapshot(ctx context.Context, req runner.SnapshotReq) (runner.S
 	}
 
 	mark := time.Now()
-	rootfs := filepath.Join(d.cfg.PoolPath, "containers-snapshots", req.TemplateRef, req.Label, "rootfs")
+	rootfs := filepath.Join(d.cfg.PoolPath, "containers-snapshots", req.EnvironmentRef, req.Label, "rootfs")
 	var findings []credscan.Finding
 	if _, err = os.Stat(rootfs); err == nil {
 		findings, err = credscan.Scan(rootfs, credscan.DefaultRules)
@@ -674,19 +691,19 @@ func (d *Driver) Snapshot(ctx context.Context, req runner.SnapshotReq) (runner.S
 		}
 	}
 	if err != nil || len(blocking) > 0 {
-		_ = d.DeleteSnapshot(ctx, req.TemplateRef, req.Label)
+		_ = d.DeleteSnapshot(ctx, req.EnvironmentRef, req.Label)
 		if err != nil {
 			return res, fmt.Errorf("credential scan (snapshot discarded): %w", err)
 		}
 		return res, &runner.ScanError{Findings: blocking}
 	}
-	res.Ref = SnapshotRef(req.TemplateRef, req.Label)
+	res.Ref = SnapshotRef(req.EnvironmentRef, req.Label)
 	return res, nil
 }
 
 // DeleteSnapshot deletes one snapshot; a missing one is not an error.
-func (d *Driver) DeleteSnapshot(ctx context.Context, templateRef, label string) error {
-	op, err := d.c.DeleteInstanceSnapshot(templateRef, label)
+func (d *Driver) DeleteSnapshot(ctx context.Context, environmentRef, label string) error {
+	op, err := d.c.DeleteInstanceSnapshot(environmentRef, label)
 	if err != nil {
 		if api.StatusErrorCheck(err, http.StatusNotFound) {
 			return nil
@@ -856,7 +873,7 @@ func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 			return err
 		}
 	}
-	if err := d.Start(ctx, ref); err != nil {
+	if err := d.start(ref); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
 	if err := d.WaitAgent(ctx, ref, 60*time.Second); err != nil {

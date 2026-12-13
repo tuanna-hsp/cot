@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { del, get, put, type Secret, type Template } from "../lib/api";
+import { del, get, put, type Secret, type Environment } from "../lib/api";
 import { useMe } from "../lib/hooks";
 import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
-type Where = { scope: Secret["scope"]; template?: string };
+type Where = { scope: Secret["scope"]; environment?: string };
 
-const query = (s: Where & { name: string }) => new URLSearchParams({ scope: s.scope, template: s.template ?? "", name: s.name }).toString();
+const query = (s: Where & { name: string }) => new URLSearchParams({ scope: s.scope, environment: s.environment ?? "", name: s.name }).toString();
 
 function SecretModal({ at, replace, onClose }: { at: Where; replace?: string; onClose: () => void }) {
   const qc = useQueryClient();
@@ -75,20 +75,20 @@ function Group({ title, hint, at, secrets, editable }: { title: string; hint: st
 export function SecretsPage() {
   const me = useMe();
   const q = useQuery({ queryKey: ["secrets"], queryFn: () => get<Secret[]>("/secrets") });
-  const tpls = useQuery({ queryKey: ["templates"], queryFn: () => get<Template[]>("/templates") });
+  const envs = useQuery({ queryKey: ["environments"], queryFn: () => get<Environment[]>("/environments") });
   const admin = me.data?.role === "admin";
-  const of = (scope: Secret["scope"], template = "") => q.data!.filter((s) => s.scope === scope && (s.template ?? "") === template);
+  const of = (scope: Secret["scope"], environment = "") => q.data!.filter((s) => s.scope === scope && (s.environment ?? "") === environment);
   return (
     <Page title="Secrets" subtitle="Environment variables for sessions, such as API keys and database passwords. A change reaches a running session when its agent next starts.">
       <div className="space-y-2.5">
         {q.isLoading && <Spinner />}
-        <ErrorText error={q.error ?? tpls.error} />
+        <ErrorText error={q.error ?? envs.error} />
         {q.data && (
           <>
             <Group title="Yours" hint="Only in your sessions. They win over shared ones with the same name." at={{ scope: "personal" }} secrets={of("personal")} editable />
             {(admin || of("team").length > 0) && <Group title="Everyone" hint="In every session of every user." at={{ scope: "team" }} secrets={of("team")} editable={admin} />}
-            {tpls.data?.filter((t) => admin || of("template", t.name).length > 0).map((t) => (
-              <Group key={t.id} title={`Template ${t.name}`} hint="In every session that starts from this template." at={{ scope: "template", template: t.name }} secrets={of("template", t.name)} editable={admin} />
+            {envs.data?.filter((t) => admin || of("environment", t.name).length > 0).map((t) => (
+              <Group key={t.id} title={`Environment ${t.name}`} hint="In every session that starts from this environment." at={{ scope: "environment", environment: t.name }} secrets={of("environment", t.name)} editable={admin} />
             ))}
             {!admin && <p className="px-1 text-caption text-ink-soft">Admins manage the shared secrets.</p>}
           </>

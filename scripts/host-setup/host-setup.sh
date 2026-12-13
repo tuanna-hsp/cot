@@ -2,7 +2,7 @@
 # Prepares an Ubuntu 24.04 / Debian 12 host (or Lima VM) for Cot:
 #   - Incus LTS 6.0.x from the Zabbly repository (Ubuntu's own 6.0.0 package
 #     fails idmapped-mount detection on recent kernels - see poc/FINDINGS.md)
-#   - btrfs loop-backed storage pool, Template bridge (incusbr0)
+#   - btrfs loop-backed storage pool, Environment bridge (incusbr0)
 #   - starts incusd via systemd when available, otherwise in the background
 # cotd creates the sandbox bridge (twbxbr0), its ACL and the nftables guard
 # at startup. Afterwards: `make install` and

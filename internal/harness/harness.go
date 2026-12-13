@@ -7,6 +7,7 @@
 package harness
 
 import (
+	_ "embed" // the install script
 	"fmt"
 	"sort"
 )
@@ -32,6 +33,12 @@ const (
 // not be under /run or /tmp: systemd mounts a tmpfs there at boot.
 const AuthMountRoot = "/opt/cot/auth"
 
+// InstallScript installs or updates the agents whose IDs are its arguments. It is
+// run as root with bash, and knows every Installable harness.
+//
+//go:embed install-agents.sh
+var InstallScript string
+
 // TokenFile is the vault file holding an env_token credential.
 const TokenFile = "token"
 
@@ -44,6 +51,12 @@ type Harness struct {
 	TokenEnv string `json:"token_env,omitempty"`
 	// TokenPrefix is how every valid token starts, when the format is fixed.
 	TokenPrefix string `json:"token_prefix,omitempty"`
+	// Optional says that the harness also works without the credential.
+	Optional bool `json:"optional,omitempty"`
+	// KeyEnv and KeyMethod are for agents that take an API key from the variable
+	// KeyEnv only after the ACP call authenticate with the method KeyMethod.
+	KeyEnv    string `json:"-"`
+	KeyMethod string `json:"-"`
 	// ConfigDirEnv is the variable pointing the CLI at its config dir for
 	// DirMountRW / CopyInWriteback.
 	ConfigDirEnv string `json:"config_dir_env,omitempty"`
@@ -56,12 +69,14 @@ type Harness struct {
 	// ACPCommand starts the harness's Agent Client Protocol adapter inside a
 	// sandbox. Harnesses without one are credentials only (e.g. gh).
 	ACPCommand []string `json:"acp_command,omitempty"`
-	// InstallHint tells a template maintainer how to install the adapter.
-	InstallHint string `json:"install_hint,omitempty"`
 }
 
 // Agent reports whether the harness can run sessions.
 func (h Harness) Agent() bool { return len(h.ACPCommand) > 0 }
+
+// Installable reports whether the harness is an agent that environments can have
+// or lack; the echo agent is part of Cot.
+func (h Harness) Installable() bool { return h.Agent() && h.Strategy != None }
 
 // Credentialed reports whether the harness stores user credentials.
 func (h Harness) Credentialed() bool { return h.Strategy != None }
@@ -81,7 +96,6 @@ var builtin = []Harness{
 		LoginHint:   "Run `claude setup-token` in a terminal and finish the login in the browser. Then add the token it prints at the end (it starts with `sk-ant-oat`), not the code from the browser page.",
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
-		InstallHint: "npm install -g @agentclientprotocol/claude-agent-acp",
 	},
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
@@ -90,7 +104,36 @@ var builtin = []Harness{
 		LoginHint:    "Run `codex login --device-auth` in the terminal of any session. The login is kept in your vault for all your sessions.",
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
-		InstallHint:  "npm install -g @agentclientprotocol/codex-acp",
+	},
+	{
+		ID: "cursor", DisplayName: "Cursor", Strategy: EnvToken,
+		TokenEnv:   "CURSOR_API_KEY",
+		LoginHint:  "Create a user API key in the Cursor dashboard (cursor.com/dashboard) and add it here. It uses your Cursor plan.",
+		StatusCmd:  []string{"cursor-agent", "status"},
+		ACPCommand: []string{"cursor-agent", "acp"},
+	},
+	{
+		ID: "opencode", DisplayName: "OpenCode", Strategy: EnvToken, Optional: true,
+		TokenEnv:   "OPENCODE_API_KEY",
+		LoginHint:  "OpenCode works without this, with its free models. Add an API key from opencode.ai for its paid ones. To use another provider, connect OpenAI or Gemini on this page, or add a key such as `ANTHROPIC_API_KEY` on the Secrets page.",
+		ACPCommand: []string{"opencode", "acp"},
+	},
+	{
+		// agy has no variable for its directory: the wrapper made by
+		// install-agents.sh links it to this one.
+		ID: "antigravity", DisplayName: "Antigravity", Strategy: DirMountRW,
+		ConfigDirEnv: "COT_ANTIGRAVITY_DIR",
+		LoginFile:    "antigravity-oauth-token",
+		KeyEnv:       "GEMINI_API_KEY",
+		KeyMethod:    "gemini-api-key",
+		LoginHint:    "Run `agy login --no-browser` in the terminal of any session, open the link it prints and paste the code back. The login is kept in your vault for all your sessions. Or connect a Gemini API key instead.",
+		StatusCmd:    []string{"agy", "login", "--status"},
+		ACPCommand:   []string{"agy", "acp", "--process-per-session"},
+	},
+	{
+		ID: "gemini", DisplayName: "Gemini API key (Antigravity, other tools)", Strategy: EnvToken,
+		TokenEnv:  "GEMINI_API_KEY",
+		LoginHint: "Create an API key at aistudio.google.com and add it here. Antigravity uses it when you are not logged in with Google.",
 	},
 	{
 		ID: "openai", DisplayName: "OpenAI API key (Codex, other tools)", Strategy: EnvToken,

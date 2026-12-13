@@ -1,6 +1,7 @@
 package credscan
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,10 @@ func TestScan(t *testing.T) {
 	want := []string{"/home/dev/.npmrc", "/home/dev/.ssh/id_ed25519", "/root/.codex/auth.json"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want paths %v", got, want)
+	}
+	// The UI and the CLI read these names.
+	if b, _ := json.Marshal(got[0]); string(b) != `{"path":"/home/dev/.npmrc","why":"npm token"}` {
+		t.Errorf("finding as JSON: %s", b)
 	}
 	for i := range want {
 		if got[i].Path != want[i] {
