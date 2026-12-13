@@ -39,27 +39,21 @@ typography:
   display:
     fontFamily: Inter
     fontSize: 34px
-    lineHeight: 40px
-    fontWeight: 600
-    letterSpacing: -0.022em
-  heading:
-    fontFamily: Inter
-    fontSize: 22px
-    lineHeight: 28px
-    fontWeight: 600
-    letterSpacing: -0.018em
+    lineHeight: 36px
+    fontWeight: 400
+    letterSpacing: -0.035em
   lead:
     fontFamily: Inter
     fontSize: 21px
-    lineHeight: 28px
+    lineHeight: 27px
     fontWeight: 400
     letterSpacing: -0.01em
   title:
     fontFamily: Inter
-    fontSize: 15px
-    lineHeight: 20px
-    fontWeight: 600
-    letterSpacing: -0.014em
+    fontSize: 14px
+    lineHeight: 18px
+    fontWeight: 500
+    letterSpacing: -0.012em
   prose:
     fontFamily: Inter
     fontSize: 15px
@@ -230,16 +224,13 @@ Light is the default token set above. Dark replaces these values and changes not
 
 ## Typography
 
-- Three weights, each with one job: 400 for text, 500 for things you act on or pick out (buttons, tabs, labels, session names), 600 for headings (`display`, `heading`, `title`, and bold in messages). Never go above 600. Colour stays quiet, so headings carry the structure of a screen.
-- A heading is set in a heading role, not by adding weight to body text. Setting labels and form labels are `label`, not `title`.
-- `display` is for the new-session page and sign-in. `heading` opens every other page. `title` names a session, a card, a dialog or a section inside a page.
-- `lead` is the large 400 sentence of a two-tone statement, never a heading. **Two-tone lead-in:** where a short statement is followed by its explanation, set the first sentence in `ink` and the rest in `ink-soft`. Use it for page intros, empty states and setup help. Do not apply it to agent messages, which are plain `ink`.
+- Use weight 400 everywhere and 500 for primary buttons, titles and session names. Never go above 500 in the sans. Build hierarchy from size and ink instead.
+- **Two-tone lead-in:** where a short statement is followed by its explanation, set the first sentence in `ink` and the rest in `ink-soft`. Use it for page intros, empty states and setup help. Do not apply it to agent messages, which are plain `ink`.
 - `prose` is for the conversation: what the user and the agent write. The rest of the app uses `body` and smaller. Paragraphs and lists in agent messages stop at 72 characters; code blocks, diffs and tables use the full width.
-- Inter loads with its optical-size axis, so `display` and `heading` get Inter's display cut, which is tighter and sharper. Keep `font-optical-sizing: auto`.
-- Headings balance their lines (`text-wrap: balance`); agent messages avoid single-word last lines (`text-wrap: pretty`).
+- `display` is for the new-session page and sign-in. Other pages open with `title` or `lead`.
 - Write headings and labels in sentence case, with no uppercase tracking.
 - Use mono for anything a machine reads or prints: commands, paths, branches, diffs, tokens. Use tabular numerals for times and counts.
-- Bundle Inter (with its weight and optical-size axes) and JetBrains Mono with the UI. The content security policy blocks font CDNs, and Cot must work offline.
+- Bundle Inter and JetBrains Mono with the UI. The content security policy blocks font CDNs, and Cot must work offline.
 
 ## Layout
 
