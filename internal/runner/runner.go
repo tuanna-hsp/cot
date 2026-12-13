@@ -72,6 +72,9 @@ type Runner interface {
 	// Attach runs an interactive command on a PTY wired to stream.
 	Attach(ctx context.Context, ref string, req AttachReq, stream io.ReadWriter) (int, error)
 
+	// Usage reads what a running instance uses now.
+	Usage(ctx context.Context, ref string) (Usage, error)
+
 	// DialAgent connects to the cot-agent HTTP API of a running Sandbox.
 	DialAgent(ctx context.Context, ref string) (net.Conn, error)
 }
@@ -104,6 +107,16 @@ type InstanceState struct {
 	Kind   string `json:"kind"` // environment | sandbox
 	Status string `json:"status"`
 	Owner  string `json:"owner,omitempty"`
+}
+
+// Usage is what an instance uses. A total of 0 means unknown or unlimited.
+type Usage struct {
+	CPUNanos     int64 `json:"cpu_ns"`        // CPU time since start
+	CPUAllocated int64 `json:"cpu_allocated"` // CPU time it may use per second, in ns
+	Memory       int64 `json:"memory"`        // bytes
+	MemoryTotal  int64 `json:"memory_total"`
+	Disk         int64 `json:"disk"` // bytes on the root disk
+	DiskTotal    int64 `json:"disk_total"`
 }
 
 // Limits are per-instance resource limits.

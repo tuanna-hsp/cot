@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useParams } from "react-router";
 import { notifications } from "../lib/alerts";
-import { devUser } from "../lib/api";
+import { devUser, get } from "../lib/api";
 import { useMe, useUIConfig } from "../lib/hooks";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
 import { Card, cx, inputCls, Page, pillSelectCls } from "../components/ui";
@@ -156,6 +156,17 @@ export function DevSwitcher() {
   );
 }
 
+function RunningRow() {
+  const q = useQuery({ queryKey: ["quota"], queryFn: () => get<{ running: number; max_running: number }>("/quota") });
+  if (!q.data) return null;
+  const { running, max_running: max } = q.data;
+  return (
+    <Row label="Running sessions" hint={max ? "When you start another, Cot pauses your longest-idle one. An admin sets the limit." : "No limit."}>
+      <span className="text-ink-soft">{max ? `${running} of ${max}` : running}</span>
+    </Row>
+  );
+}
+
 export function GeneralSettings() {
   const u = useMe().data;
   const dev = useUIConfig().data?.dev;
@@ -176,6 +187,7 @@ export function GeneralSettings() {
               <Row label="Git identity" hint={u.git_name || u.git_email ? "Commits in your sessions use it." : "Commits in your sessions use it. Cot takes it from your GitHub account once you connect GitHub."}>
                 <span className="text-ink-soft">{u.git_name || u.git_email ? `${u.git_name ?? ""} ${u.git_email ? `<${u.git_email}>` : ""}`.trim() : "Not set"}</span>
               </Row>
+              <RunningRow />
               {dev && <div className="px-4 py-3.5"><DevSwitcher /></div>}
             </Card>
           </section>

@@ -60,6 +60,30 @@ function TailscaleModal({ user, onClose }: { user: User; onClose: () => void }) 
   );
 }
 
+function CapModal({ user, onClose }: { user: User; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [n, setN] = useState(String(user.max_running_sandboxes || ""));
+  const save = useMutation({
+    mutationFn: () => put(`/users/${user.id}/max-running`, { max_running_sandboxes: Number(n) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["quota"] }); toast("Limit saved"); onClose(); },
+  });
+  return (
+    <Modal title={`Running sessions of ${user.id}`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Field label="At most" hint="When they start another, Cot pauses their longest-idle session. Lowering it pauses nothing now.">
+          <input className={inputCls} type="number" min={1} max={64} value={n} onChange={(e) => setN(e.target.value)} />
+        </Field>
+        <ErrorText error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={save.isPending} disabled={!(Number(n) >= 1)}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export function UsersPage() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -72,6 +96,7 @@ export function UsersPage() {
     onError: (e) => toast((e as Error).message, "error"),
   });
   const [tailscale, setTailscale] = useState<User | null>(null);
+  const [cap, setCap] = useState<User | null>(null);
   const [leaving, setLeaving] = useState<string | null>(null);
   const offboard = (id: string) => del<{ sandboxes_destroyed: string[]; errors?: string[] }>(`/users/${id}`)
     .then((r) => { qc.invalidateQueries({ queryKey: ["users"] }); toast(`Offboarded. Sessions destroyed: ${r.sandboxes_destroyed.length}`); });
@@ -83,7 +108,7 @@ export function UsersPage() {
           <table className="w-full">
             <thead className="text-left text-caption text-ink-soft">
               <tr className="border-b border-line">
-                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Unix uid</th><th className="px-4 py-2 font-medium">Tailscale</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Status</th><th />
+                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Unix uid</th><th className="px-4 py-2 font-medium">Tailscale</th><th className="px-4 py-2 font-medium">Running at once</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Status</th><th />
               </tr>
             </thead>
             <tbody>
@@ -94,6 +119,10 @@ export function UsersPage() {
                   <td className="px-4 py-2 text-ink-medium">
                     {u.tailscale_login}
                     {u.status === "active" && <Button size="sm" variant="ghost" aria-label={`Set the Tailscale login of ${u.id}`} onClick={() => setTailscale(u)}>{u.tailscale_login ? "Edit" : "Set"}</Button>}
+                  </td>
+                  <td className="px-4 py-2 text-ink-medium">
+                    {u.max_running_sandboxes || "No limit"}
+                    {u.status === "active" && <Button size="sm" variant="ghost" aria-label={`Set how many sessions ${u.id} may run`} onClick={() => setCap(u)}>Edit</Button>}
                   </td>
                   <td className="px-4 py-2"><Badge status={u.role} /></td>
                   <td className="px-4 py-2 text-ink-soft">{u.status}</td>
@@ -114,6 +143,7 @@ export function UsersPage() {
             </tbody>
           </table>
         </Card>
+      {cap && <CapModal user={cap} onClose={() => setCap(null)} />}
       {leaving && (
         <ConfirmModal title={`Offboard ${leaving}?`} action="Offboard" onClose={() => setLeaving(null)} run={() => offboard(leaving)}>
           This permanently deletes their sessions and credentials.

@@ -135,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET "+v+"/whoami", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return u, nil
 	}))
+	m.HandleFunc("GET "+v+"/quota", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetQuota(r.Context(), u)
+	}))
 	m.HandleFunc("GET "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListRunners(r.Context(), u)
 	}))
@@ -168,6 +171,15 @@ func (s *Server) Handler() http.Handler {
 			return nil, err
 		}
 		return svc.SetRole(r.Context(), u, r.PathValue("id"), req.Role)
+	}))
+	m.HandleFunc("PUT "+v+"/users/{id}/max-running", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			MaxRunning int `json:"max_running_sandboxes"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetMaxRunning(r.Context(), u, r.PathValue("id"), req.MaxRunning)
 	}))
 	m.HandleFunc("PUT "+v+"/users/{id}/tailscale", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req struct {
