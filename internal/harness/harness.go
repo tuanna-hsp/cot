@@ -121,7 +121,7 @@ var builtin = []Harness{
 		LoginHint:  "Create a user API key in the Cursor dashboard (cursor.com/dashboard) and add it here. It uses your Cursor plan.",
 		StatusCmd:  []string{"cursor-agent", "status"},
 		ACPCommand: []string{"cursor-agent", "acp"},
-		SkillsDir:  "/home/dev/.cursor/skills",
+		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which cursor-agent reads too
 	},
 	{
 		ID: "opencode", DisplayName: "OpenCode", Strategy: EnvToken, Optional: true,
