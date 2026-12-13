@@ -97,12 +97,16 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cx("rounded-tile bg-raised shadow-hairline", className)}>{children}</div>;
 }
 
-// A page other than a session: one scrolling panel.
+// The row at the top of the main pane: a session's header, a shell's. It moves
+// the Mac app's window, and leaves room for the corner's buttons.
+export const barCls = "flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-3 pl-4 md:railless:pl-[92px] md:edge:pl-[160px]";
+
+// A page other than a session: it scrolls on the canvas.
 export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <Panel className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl px-5 py-7 sm:px-7">
-        <div data-tauri-drag-region="deep" className="mb-6 flex flex-wrap items-start justify-between gap-4 md:edge:pt-5">
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-5 py-7 sm:px-7 md:railless:pt-14">
+        <div data-tauri-drag-region="deep" className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl min-w-0 flex-1 basis-72">
             <h1 className="text-heading">{title}</h1>
             {subtitle && <p className="mt-1 text-ink-soft">{subtitle}</p>}
@@ -111,7 +115,7 @@ export function Page({ title, subtitle, actions, children }: { title: string; su
         </div>
         {children}
       </div>
-    </Panel>
+    </div>
   );
 }
 

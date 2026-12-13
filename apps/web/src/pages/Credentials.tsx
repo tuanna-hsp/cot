@@ -4,7 +4,7 @@ import { del, get, post, put, type AuthStatus } from "../lib/api";
 import { BrandIcon } from "../components/BrandIcon";
 import { PlanMeters } from "../components/PlanLimits";
 import { Terminal } from "../components/Terminal";
-import { Badge, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Panel, Popover, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, barCls, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 
 type Conn = NonNullable<AuthStatus["connection"]>;
 
@@ -117,8 +117,8 @@ function SignIn({ h, onClose }: { h: AuthStatus; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   return (
-    <Panel className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-3 px-4 pt-3 pb-1">
+    <div className="flex h-full flex-col">
+      <div data-tauri-drag-region="deep" className={barCls}>
         <h1 className="text-title">Sign in to {h.display_name}</h1>
         <span className="text-ink-soft">Open the link, sign in, and paste the code back here if it asks for one.</span>
         <div className="ml-auto"><Button size="sm" variant="ghost" onClick={onClose}>Close</Button></div>
@@ -129,7 +129,7 @@ function SignIn({ h, onClose }: { h: AuthStatus; onClose: () => void }) {
           if (code === 0) { toast(`Signed in to ${h.display_name}`); onClose(); }
         }} />
       </div>
-    </Panel>
+    </div>
   );
 }
 

@@ -128,9 +128,11 @@
   --color-danger-tint: #e86c522e;
 }
 
-/* In the Mac app the page runs under the title bar (main.rs). `titlebar:` styles
-   the top-left corner beside the window buttons; `edge:` the main pane's, when
-   the sidebar is hidden and the pane reaches that corner. */
+/* The sidebar toggle and search stay in the top-left corner. `railless:` makes
+   room for them when the sidebar is hidden. In the Mac app the page also runs
+   under the title bar (main.rs): `titlebar:` makes room for the window buttons,
+   and `edge:` for both when the sidebar is hidden. */
+@custom-variant railless (&:where([data-rail="hidden"] *));
 @custom-variant titlebar (&:where([data-titlebar="overlay"] *));
 @custom-variant edge (&:where([data-titlebar="overlay"] [data-rail="hidden"] *));
 

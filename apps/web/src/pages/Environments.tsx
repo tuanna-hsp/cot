@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, Inline, inputCls, Modal, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, Inline, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
 
 // Which agents to install. Cot does not remove agents, so installed ones stay
@@ -295,8 +295,8 @@ export function EnvironmentsPage() {
   const [snap, setSnap] = useState<Environment | null>(null);
   if (shell) {
     return (
-      <Panel className="flex h-full flex-col">
-        <div className="flex flex-wrap items-center gap-3 px-4 pt-3 pb-1">
+      <div className="flex h-full flex-col">
+        <div data-tauri-drag-region="deep" className={barCls}>
           <h1 className="text-title">Environment {shell}</h1>
           <span className="text-ink-soft">You hold the edit lock while this shell is open. Snapshot when you're done.</span>
           <div className="ml-auto flex gap-2">
@@ -306,7 +306,7 @@ export function EnvironmentsPage() {
         </div>
         <div className="min-h-0 flex-1"><Terminal kind="environments" name={shell} root /></div>
         {snap && <SnapshotModal t={snap} onClose={() => { setSnap(null); setShell(null); }} />}
-      </Panel>
+      </div>
     );
   }
   return (

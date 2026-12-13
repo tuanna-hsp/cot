@@ -64,7 +64,7 @@ export function SettingsNav() {
   return (
     <div data-tauri-drag-region className="flex min-h-0 flex-1 flex-col">
       <Link to={sessionStorage.getItem(returnKey) ?? "/"}
-        className="flex items-center titlebar:md:ml-[62px] gap-2.5 rounded-code px-2.5 py-1.5 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
+        className="flex items-center gap-2.5 rounded-code px-2.5 py-1.5 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
         <BackIcon />Back
       </Link>
       <h1 className="mt-4 mb-2 px-2.5 text-title">Settings</h1>

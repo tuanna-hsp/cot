@@ -140,12 +140,12 @@ fn open_outside(app: &AppHandle, url: &Url) {
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let (nav, new) = (app.clone(), app.clone());
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-    // Centred on the UI's headers, which start 6px down and are 48px tall.
+    // Centred on the UI's 52px header row, beside its sidebar and search buttons.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(20.0, 23.0));
+        .traffic_light_position(tauri::LogicalPosition::new(20.0, 19.0));
     builder
         .title("Cot")
         .inner_size(1280.0, 840.0)

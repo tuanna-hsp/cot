@@ -18,6 +18,34 @@ function GearIcon() {
   );
 }
 
+function SidebarIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M6 2.5v11" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+      <path d="M8 3v10M3 8h10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const iconButtonCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink";
+
 function Logo() {
   return (
     <div className="flex items-center gap-2">
@@ -89,23 +117,34 @@ export function App() {
   }
   const u = me.data!;
   return (
-    // The gaps between the panels move the window in the Mac app.
-    <div data-tauri-drag-region data-rail={shown ? "shown" : "hidden"} className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row">
+    // Empty space moves the window in the Mac app.
+    <div data-tauri-drag-region data-rail={shown ? "shown" : "hidden"} className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row md:gap-0 md:p-0">
       <Alerts />
       <Keyboard />
+      {/* Stays in the corner whether the sidebar is shown or not; in the Mac
+          app, beside the window buttons. */}
+      <div data-tauri-drag-region className="fixed top-3 left-3.5 z-20 hidden gap-0.5 md:flex titlebar:left-[84px]">
+        <button type="button" className={iconButtonCls} aria-label={hidden ? "Show the sidebar" : "Hide the sidebar"} aria-expanded={!hidden}
+          aria-keyshortcuts={ariaKeys("sidebar")} title={withKeys(hidden ? "Show the sidebar" : "Hide the sidebar", "sidebar")} onClick={() => setHidden(!hidden)}>
+          <SidebarIcon />
+        </button>
+        <button type="button" className={iconButtonCls} aria-label="Search" aria-keyshortcuts={ariaKeys("palette")} title={withKeys("Search", "palette")}
+          onClick={() => window.dispatchEvent(new CustomEvent("cot:command", { detail: "palette" }))}>
+          <SearchIcon />
+        </button>
+      </div>
       <Panel data-tauri-drag-region="deep" className="flex items-center justify-between px-3 py-2 titlebar:pl-[78px] md:hidden">
         <Logo />
         <Button size="sm" aria-expanded={rail} aria-keyshortcuts={ariaKeys("sidebar")} title={withKeys(rail ? "Close" : "Open", "sidebar")} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
       </Panel>
-      <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:w-64 md:flex-none", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
+      {/* Floats over the page; its top leaves room for the corner's buttons. */}
+      <aside data-tauri-drag-region className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:m-2 md:mr-0 md:w-64 md:flex-none md:pt-11 md:shadow-float", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
         {inSettings ? <SettingsNav /> : (
           <>
-            <div data-tauri-drag-region="deep" className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2 titlebar:pl-[66px]">
-              <Logo />
-              <Link to="/" title={withKeys("New session", "newSession")} aria-keyshortcuts={ariaKeys("newSession")} className="inline-flex h-7 shrink-0 items-center rounded-pill bg-ink px-3 text-label whitespace-nowrap text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
-                New session
-              </Link>
-            </div>
+            <Link to="/" title={withKeys("New session", "newSession")} aria-keyshortcuts={ariaKeys("newSession")}
+              className={cx("mb-2 flex items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill", loc.pathname === "/" && "bg-fill")}>
+              <PlusIcon />New session
+            </Link>
             <SessionList />
           </>
         )}
@@ -115,7 +154,7 @@ export function App() {
           <GearIcon />
         </Link>
       </aside>
-      <main className={cx("min-h-0 min-w-0 flex-1 md:block", rail && "hidden")}>
+      <main className={cx("min-h-0 min-w-0 flex-1 md:block md:pl-2", rail && "hidden", hidden && "md:pl-0")}>
         <Routes>
           <Route path="/" element={<NewSessionPage />} />
           <Route path="/sessions/:id" element={<SessionPage />} />
