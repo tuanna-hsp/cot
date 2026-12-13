@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -34,6 +35,8 @@ type SecretReq struct {
 	Environment string `json:"environment,omitempty"`
 	Name        string `json:"name"`
 	Value       string `json:"value"`
+	// Hosts make it a network secret (see store.Secret.Hosts).
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // ListSecrets lists the shared secrets and the actor's own, without values.
@@ -56,14 +59,13 @@ func (s *Service) secretScope(ctx context.Context, actor *store.User, req Secret
 	case store.SecretTeam:
 		return "", authz.Can(actor, authz.SecretsShared, authz.Resource{})
 	case store.SecretEnvironment:
-		if err := authz.Can(actor, authz.SecretsShared, authz.Resource{}); err != nil {
-			return "", err
-		}
+		// Its maintainers manage them, as they do its startup script, which
+		// runs in the same sessions.
 		t, err := s.Store.GetEnvironmentByName(ctx, req.Environment)
 		if err != nil {
 			return "", err
 		}
-		return t.ID, nil
+		return t.ID, authz.Can(actor, authz.EnvironmentEdit, s.environmentRes(t))
 	}
 	return "", invalid("a secret is for %s, %s or %s", store.SecretTeam, store.SecretEnvironment, store.SecretPersonal)
 }
@@ -92,6 +94,10 @@ func (s *Service) SetSecret(ctx context.Context, actor *store.User, req SecretRe
 	if req.Value == "" || len(req.Value) > maxSecret || strings.ContainsRune(req.Value, 0) || !utf8.ValidString(req.Value) {
 		return nil, invalid("the value must be text of 1 character to %d KB", maxSecret>>10)
 	}
+	hosts, err := egress.Normalize(req.Hosts)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
 	all, err := s.Store.ListSecrets(ctx, actor.ID)
 	if err != nil {
 		return nil, err
@@ -105,7 +111,7 @@ func (s *Service) SetSecret(ctx context.Context, actor *store.User, req SecretRe
 	if n >= maxSecrets {
 		return nil, invalid("there are already %d secrets here; delete one first", maxSecrets)
 	}
-	x := &store.Secret{Scope: req.Scope, ScopeID: id, Name: req.Name, UpdatedBy: actor.ID}
+	x := &store.Secret{Scope: req.Scope, ScopeID: id, Name: req.Name, UpdatedBy: actor.ID, Hosts: hosts}
 	if req.Scope == store.SecretEnvironment {
 		x.Environment = req.Environment
 	}
@@ -138,7 +144,7 @@ func (s *Service) DeleteSecret(ctx context.Context, actor *store.User, req Secre
 // secretChanged records the change and restarts idle agents that should see
 // it. Busy ones get it when they next start.
 func (s *Service) secretChanged(ctx context.Context, actor *store.User, action string, x *store.Secret) {
-	s.Audit.Record(ctx, actor.ID, action, "secret", x.Name, map[string]any{"scope": x.Scope, "environment": x.Environment})
+	s.Audit.Record(ctx, actor.ID, action, "secret", x.Name, map[string]any{"scope": x.Scope, "environment": x.Environment, "hosts": x.Hosts})
 	owners := []*store.User{actor}
 	if x.Scope != store.SecretPersonal {
 		us, err := s.Store.ListUsers(ctx)
@@ -160,11 +166,18 @@ func sealLabel(x *store.Secret) string { return x.Scope + "\x00" + x.ScopeID + "
 // secretEnv returns the secrets for an owner's sandbox, and the names of those
 // that could not be read.
 func (s *Service) secretEnv(ctx context.Context, ownerID, environmentID string) (map[string]string, []string) {
+	env, _, bad := s.secretVars(ctx, ownerID, environmentID)
+	return env, bad
+}
+
+// secretVars is secretEnv, with the hosts of the network secrets among them.
+func (s *Service) secretVars(ctx context.Context, ownerID, environmentID string) (map[string]string, map[string][]string, []string) {
 	env := map[string]string{}
+	hosts := map[string][]string{}
 	all, err := s.Store.ListSecrets(ctx, ownerID)
 	if err != nil {
 		s.Log.Warn("list secrets", "user", ownerID, "err", err)
-		return env, []string{"all"}
+		return env, hosts, []string{"all"}
 	}
 	var bad []string
 	for _, x := range all {
@@ -177,9 +190,14 @@ func (s *Service) secretEnv(ctx context.Context, ownerID, environmentID string) 
 			bad = append(bad, x.Name)
 			continue
 		}
+		// Later ones win: personal over environment over team.
 		env[x.Name] = v
+		delete(hosts, x.Name)
+		if len(x.Hosts) > 0 {
+			hosts[x.Name] = x.Hosts
+		}
 	}
-	return env, bad
+	return env, hosts, bad
 }
 
 // redact removes the secret values of env from a program's output.

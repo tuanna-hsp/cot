@@ -1013,9 +1013,19 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 // sandboxEnv builds the owner's in-memory environment for a sandbox: secrets,
 // then (they win) env_token credentials, config-dir pointers and Git identity.
 func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sandbox) map[string]string {
-	env, _ := s.secretEnv(ctx, owner.ID, x.EnvironmentID)
+	env, netHosts, _ := s.secretVars(ctx, owner.ID, x.EnvironmentID)
 	var secrets []egress.Secret
 	phKey, phErr := s.Secrets.Derive("placeholders")
+	// Network secrets: the sandbox gets a stand-in, as for agent tokens.
+	for name, hosts := range netHosts {
+		if phErr != nil {
+			delete(env, name) // no stand-in, so not the value either
+			continue
+		}
+		ph := egress.Placeholder(phKey, x.ID+"/secret/"+name, env[name])
+		secrets = append(secrets, egress.Secret{Placeholder: ph, Value: env[name], Hosts: hosts})
+		env[name] = ph
+	}
 	for _, h := range s.Harnesses.List() {
 		switch {
 		case h.Strategy == harness.EnvToken && h.TokenEnv != "":

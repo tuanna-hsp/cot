@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment, type Runner } from "../lib/api";
 import { useMe } from "../lib/hooks";
 import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, Inline, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
@@ -259,6 +259,7 @@ function useRunners() {
 }
 
 function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: () => void; onSnapshot: () => void }) {
+  const navigate = useNavigate();
   const runners = useRunners();
   // Only another machine is worth naming.
   const runner = runners.data?.find((r) => r.id === t.origin_runner_id && r.mode === "remote");
@@ -310,6 +311,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
             <Button size="sm" onClick={onSnapshot} disabled={!!t.lock_holder && !lockedByMe}>Snapshot</Button>
             <Button size="sm" onClick={() => setStartup(true)}>Startup script</Button>
             <Button size="sm" onClick={() => setNetwork(true)}>Network</Button>
+            <Button size="sm" onClick={() => navigate(`/settings/secrets#environment-${t.name}`)}>Secrets</Button>
             <Button size="sm" onClick={() => setAgents(true)} disabled={!!t.lock_holder && !lockedByMe}>Agents</Button>
             {lockedByMe && <Button size="sm" variant="ghost" onClick={() => unlock.mutate()}>Release lock</Button>}
             {t.lock_holder && !lockedByMe && me.data?.role === "admin" && (

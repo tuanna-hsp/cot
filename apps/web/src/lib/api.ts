@@ -50,6 +50,7 @@ export type Secret = {
   scope: "team" | "environment" | "personal";
   environment?: string;
   name: string;
+  hosts?: string[]; // a network secret: sessions hold a stand-in, sent as the value to these hosts only
   updated_by: string;
   updated_at: string;
 };

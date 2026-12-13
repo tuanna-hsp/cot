@@ -7,7 +7,7 @@ export default async function ({ page, url, shot, step, errors, writeState }) {
   await page.getByRole("button", { name: "Add a secret: Yours" }).click();
   const add = page.getByRole("dialog", { name: "Add a secret" });
   await add.getByLabel("Name").fill("PATH");
-  await add.getByLabel("Value").fill("mine-hunter2");
+  await add.getByRole("textbox", { name: /^Value/ }).fill("mine-hunter2");
   await add.getByRole("button", { name: "Save" }).click();
   await add.getByText("choose another name").waitFor();
   await shot("20-secret-error");
