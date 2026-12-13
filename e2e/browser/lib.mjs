@@ -3,7 +3,7 @@
 // The user's name at the bottom of the sidebar opens Settings, a dialog.
 export async function openSettings(page) {
   await page.getByTestId("me").click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("heading", { name: "General" }).waitFor();
+  await page.getByRole("heading", { name: "General" }).waitFor();
 }
 
 export async function sessionMenu(page, item) {
@@ -15,8 +15,8 @@ export async function sessionMenu(page, item) {
 export async function setTheme(page, value) {
   await openSettings(page);
   await page.getByLabel("Theme").selectOption(value);
-  await page.keyboard.press("Escape");
-  await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached" });
+  await page.getByRole("link", { name: "Back" }).click();
+  await page.getByRole("heading", { name: "General" }).waitFor({ state: "detached" });
 }
 
 export const options = (page) => page.getByRole("button", { name: /^Model and options/ });
