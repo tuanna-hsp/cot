@@ -318,6 +318,9 @@ func (s *Service) ensureRunning(ctx context.Context, owner *store.User, x *store
 		return err
 	}
 	_ = s.Store.SetSandboxWork(ctx, x.ID, "")
+	if err := s.applyEgress(ctx, x); err != nil {
+		return err
+	}
 	if err := s.Runner.StartSandbox(ctx, x.DriverRef, owner.ID, s.dirHarnesses()); err != nil {
 		return fmt.Errorf("resume the session's sandbox: %w", err)
 	}

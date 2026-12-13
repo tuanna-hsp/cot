@@ -827,10 +827,14 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "sandbox.create", "sandbox", actor.ID+"/"+x.Name, map[string]any{"snapshot": t.Name + "@" + sn.Label, "ref": x.DriverRef})
-	_, err = s.Runner.Clone(ctx, runner.CloneReq{Ref: x.DriverRef, SnapshotRef: sn.DriverSnapshotRef, Owner: actor.ID, Creds: s.dirHarnesses(), Limits: lim, AgentToken: token})
+	pol := s.egressOf(t)
+	_, err = s.Runner.Clone(ctx, runner.CloneReq{Ref: x.DriverRef, SnapshotRef: sn.DriverSnapshotRef, Owner: actor.ID, Creds: s.dirHarnesses(), Limits: lim, Egress: pol, AgentToken: token})
 	if err != nil {
 		_ = s.Store.SetSandboxStatus(context.WithoutCancel(ctx), x.ID, store.SandboxError, err.Error())
 		return nil, fmt.Errorf("clone: %w", err)
+	}
+	if err := s.recordEgress(ctx, x, pol); err != nil {
+		return nil, err
 	}
 	_ = s.Store.SetSandboxStatus(ctx, x.ID, store.SandboxRunning, "")
 	return s.Store.GetSandbox(ctx, actor.ID, x.Name)
@@ -882,6 +886,11 @@ func (s *Service) SetSandboxRunning(ctx context.Context, actor *store.User, name
 			}
 		}
 		_ = s.Store.SetSandboxWork(ctx, x.ID, "")
+		if x.Status == store.SandboxStopped {
+			if err := s.applyEgress(ctx, x); err != nil {
+				return nil, err
+			}
+		}
 		err = s.Runner.StartSandbox(ctx, x.DriverRef, actor.ID, s.dirHarnesses())
 	} else {
 		s.rememberWork(ctx, x)
@@ -969,6 +978,9 @@ func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sa
 		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = owner.GitEmail, owner.GitEmail
 	}
 	gitEnv(env)
+	for k, v := range policyOf(x).Env() {
+		env[k] = v
+	}
 	return env
 }
 

@@ -32,6 +32,7 @@ Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
   environment  create <name> [--image debian/12] [--agents claude,codex|none] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
+               egress <name> open | allowlist [host ...]
             agents <name> [--agents claude,codex|all] | lock <name> | unlock <name> [--force] | rm <name>
             maintainer add|rm <name> <user>
   snapshot  create <environment> [--label v3] [--notes ..] [--allow-path P --reason ..] | ls [environment]
@@ -317,6 +318,11 @@ func (a *cli) environment(sub string, args []string) error {
 			return err
 		}
 		return a.do("DELETE", base+"/"+pos[0], nil, nil)
+	case "egress":
+		if len(pos) < 2 || (pos[1] != store.EgressOpen && pos[1] != store.EgressAllowlist) {
+			return errors.New("usage: cot environment egress <environment> open | allowlist [host ...]")
+		}
+		return one(a.do("PUT", base+"/"+pos[0]+"/egress", service.EgressReq{Mode: pos[1], Allow: append([]string{}, pos[2:]...)}, &t))
 	case "maintainer", "maintainers":
 		if len(pos) != 3 || (pos[0] != "add" && pos[0] != "rm") {
 			return errors.New("usage: cot environment maintainer add|rm <environment> <user>")

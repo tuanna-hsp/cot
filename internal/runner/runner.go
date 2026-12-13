@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/tuanna-hsp/cot/internal/credscan"
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/harness"
 )
 
@@ -51,6 +52,10 @@ type Runner interface {
 	// StartSandbox starts a stopped Sandbox, waits for its agent and copies in
 	// copy_in_writeback credentials.
 	StartSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error
+	// SetEgress changes where a Sandbox may connect. A restricted Sandbox has
+	// no network card and reaches allowed hosts through the runner's egress
+	// proxy; processes find it through egress.Policy.Env.
+	SetEgress(ctx context.Context, ref string, p egress.Policy) error
 	// StopSandbox writes copy_in_writeback credentials back and stops.
 	StopSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error
 
@@ -155,6 +160,7 @@ type CloneReq struct {
 	Owner       string
 	Creds       []harness.Harness
 	Limits      Limits
+	Egress      egress.Policy
 	// AgentToken is written to proto.AgentTokenPath (root-only) before the
 	// first boot. It must never be placed in instance config, which the
 	// guest can read through /dev/incus.

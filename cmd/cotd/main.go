@@ -147,6 +147,7 @@ func run(log *slog.Logger, cfg config) error {
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
+	drv.OnEgressDenied = svc.EgressDenied
 	if svc.Secrets, err = openSecrets(ctx, st, cfg.secretsKey); err != nil {
 		// Sessions still work, without the saved secrets.
 		log.Error("secrets are not available", "err", err)

@@ -138,10 +138,10 @@ func TestSessionLifecycle(t *testing.T) {
 		}
 	}
 	next := userIdx + 1
-	if all[next].Kind == proto.KindCommandsUpdated { // comes at any time
+	for next < len(all) && (all[next].Kind == proto.KindCommandsUpdated || all[next].Kind == proto.KindQuota) { // come at any time
 		next++
 	}
-	if userIdx < 0 || all[next].Kind != proto.KindTurnStarted {
+	if userIdx < 0 || next >= len(all) || all[next].Kind != proto.KindTurnStarted {
 		t.Fatalf("history order: user message at %d", userIdx)
 	}
 	time.Sleep(100 * time.Millisecond)

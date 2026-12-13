@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,7 @@ import (
 	"github.com/lxc/incus/v6/shared/api"
 
 	"github.com/tuanna-hsp/cot/internal/credscan"
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/proto"
 	"github.com/tuanna-hsp/cot/internal/runner"
@@ -71,6 +73,7 @@ type Config struct {
 	SandboxBridge      string  // dedicated sandbox bridge, e.g. "twbxbr0"
 	SandboxCIDR        string  // gateway address/prefix of SandboxBridge, e.g. "10.78.0.1/24"
 	AgentSockDir       string  // host directory for agent sockets
+	EgressSockDir      string  // host directory for egress proxy sockets
 	VaultRoot          string  // e.g. /var/lib/cot/auth
 	AgentBinary        string  // host path of the static cot-agent binary
 	TrustBundle        string  // optional PEM bundle installed in Environments
@@ -103,6 +106,9 @@ func (c *Config) defaults() {
 	if c.AgentSockDir == "" {
 		c.AgentSockDir = "/run/cot/agents"
 	}
+	if c.EgressSockDir == "" {
+		c.EgressSockDir = "/run/cot/egress"
+	}
 	if c.VaultRoot == "" {
 		c.VaultRoot = "/var/lib/cot/auth"
 	}
@@ -122,6 +128,10 @@ type Driver struct {
 	// idmapMounts is set by Preflight from a real mount probe.
 	idmapMounts bool
 	preflight   runner.PreflightReport
+	egress      *egress.Proxy
+	// OnEgressDenied, if set, is told when a restricted Sandbox asks for a
+	// host outside its allowlist.
+	OnEgressDenied func(ref, host string)
 }
 
 var _ runner.Runner = (*Driver)(nil)
@@ -133,7 +143,13 @@ func New(cfg Config) (*Driver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to incus: %w", err)
 	}
-	return &Driver{cfg: cfg, c: c, vault: vault.Vault{Root: cfg.VaultRoot}}, nil
+	d := &Driver{cfg: cfg, c: c, vault: vault.Vault{Root: cfg.VaultRoot}}
+	d.egress = &egress.Proxy{Deny: d.egressDeny, Denied: func(ref, host string) {
+		if d.OnEgressDenied != nil {
+			d.OnEgressDenied(ref, host)
+		}
+	}}
+	return d, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -288,6 +304,21 @@ func (d *Driver) denyList() []string {
 	return slices.Compact(deny)
 }
 
+// egressDeny is what the egress proxy never connects to: the tailnet and every
+// network this host is on, its LAN and the sandbox bridges included. A
+// restricted sandbox reaches the internet's allowed hosts and nothing near.
+func (d *Driver) egressDeny() []netip.Prefix {
+	deny := egress.ParsePrefixes(append(append([]string{}, TailnetCIDRs...), d.cfg.ExtraDenyCIDRs...))
+	deny = append(deny, egress.ParsePrefixes([]string{d.cfg.SandboxCIDR})...)
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			deny = append(deny, p.Masked())
+		}
+	}
+	return deny
+}
+
 // EnsureNetworkPolicy creates or refreshes the sandbox ACL, bridge and host
 // input guard. Call it at startup and whenever host addresses change.
 func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
@@ -330,7 +361,11 @@ func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("sandbox bridge: %w", err)
 	}
-	return d.ensureInputGuard()
+	if err := d.ensureInputGuard(); err != nil {
+		return err
+	}
+	// Idempotent; the proxies of running Sandboxes did not survive a restart.
+	return d.serveRunningEgress()
 }
 
 // ensureInputGuard installs a static nftables rule dropping everything from
@@ -436,6 +471,7 @@ func (d *Driver) start(ref string) error {
 
 // Stop stops an instance (no-op if stopped).
 func (d *Driver) Stop(ctx context.Context, ref string) error {
+	d.egress.Stop(ref)
 	s, err := d.status(ref)
 	if err != nil {
 		return err
@@ -762,10 +798,6 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 		return runner.CloneResult{}, err
 	}
 	devices := map[string]map[string]string{
-		"eth0": {
-			"type": "nic", "network": d.cfg.SandboxBridge, "name": "eth0",
-			"security.port_isolation": "true",
-		},
 		"root": {"type": "disk", "path": "/", "pool": d.cfg.Pool},
 		"agent": {
 			"type": "proxy", "bind": "host", "mode": "0600",
@@ -791,6 +823,9 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 		cfgKind:                   "sandbox",
 		cfgOwner:                  req.Owner,
 		cfgSnapshot:               req.SnapshotRef,
+	}
+	if err := d.egressConfig(req.Ref, req.Egress, config, devices); err != nil {
+		return runner.CloneResult{}, err
 	}
 	if req.Limits.CPU != "" {
 		config["limits.cpu"] = req.Limits.CPU
@@ -874,6 +909,9 @@ func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 			return err
 		}
 	}
+	if err := d.serveEgress(ref); err != nil {
+		return err
+	}
 	if err := d.start(ref); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
@@ -881,6 +919,124 @@ func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 		return err
 	}
 	return d.copyIn(ref, owner, creds)
+}
+
+// ---------------------------------------------------------------------------
+// Egress
+
+// cfgEgress holds a Sandbox's egress.Policy as JSON. The guest can read it;
+// it is no secret.
+const cfgEgress = "user.cot.egress"
+
+func (d *Driver) egressSocket(ref string) string {
+	return filepath.Join(d.cfg.EgressSockDir, ref+".sock")
+}
+
+// egressConfig sets the instance config and devices for policy p.
+func (d *Driver) egressConfig(ref string, p egress.Policy, config map[string]string, devices map[string]map[string]string) error {
+	if !p.Restricted {
+		delete(config, cfgEgress)
+		devices["eth0"] = map[string]string{
+			"type": "nic", "network": d.cfg.SandboxBridge, "name": "eth0",
+			"security.port_isolation": "true",
+		}
+		delete(devices, "egress")
+		return nil
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	config[cfgEgress] = string(b)
+	// "none" also hides a network card that the snapshot brought along.
+	devices["eth0"] = map[string]string{"type": "none"}
+	devices["egress"] = map[string]string{
+		"type": "proxy", "bind": "instance",
+		"listen":  "tcp:127.0.0.1:" + strconv.Itoa(egress.Port),
+		"connect": "unix:" + d.egressSocket(ref),
+	}
+	return nil
+}
+
+// SetEgress changes a Sandbox's egress policy. A running Sandbox gets the
+// new network card or proxy at once; its processes keep the environment
+// variables they started with.
+func (d *Driver) SetEgress(ctx context.Context, ref string, p egress.Policy) error {
+	inst, etag, err := d.c.GetInstance(ref)
+	if err != nil {
+		return d.wrapNotFound(err)
+	}
+	put := inst.Writable()
+	if put.Config == nil {
+		put.Config = map[string]string{}
+	}
+	if put.Devices == nil {
+		put.Devices = map[string]map[string]string{}
+	}
+	if err := d.egressConfig(ref, p, put.Config, put.Devices); err != nil {
+		return err
+	}
+	if strings.EqualFold(inst.Status, "running") {
+		if err := d.servePolicy(ref, p); err != nil {
+			return err
+		}
+	}
+	op, err := d.c.UpdateInstance(ref, put, etag)
+	if err == nil {
+		err = op.Wait()
+	}
+	if err != nil {
+		return fmt.Errorf("egress: %w", err)
+	}
+	return nil
+}
+
+func (d *Driver) servePolicy(ref string, p egress.Policy) error {
+	if !p.Restricted {
+		d.egress.Stop(ref)
+		return nil
+	}
+	if err := os.MkdirAll(d.cfg.EgressSockDir, 0o700); err != nil {
+		return err
+	}
+	return d.egress.Serve(ref, d.egressSocket(ref), p)
+}
+
+// serveEgress serves the egress proxy of a Sandbox from its stored policy.
+func (d *Driver) serveEgress(ref string) error {
+	inst, _, err := d.c.GetInstance(ref)
+	if err != nil {
+		return d.wrapNotFound(err)
+	}
+	return d.servePolicy(ref, policyOf(inst.Config))
+}
+
+func policyOf(config map[string]string) egress.Policy {
+	var p egress.Policy
+	if v := config[cfgEgress]; v != "" {
+		if err := json.Unmarshal([]byte(v), &p); err != nil {
+			// A policy that cannot be read allows nothing.
+			return egress.Policy{Restricted: true}
+		}
+	}
+	return p
+}
+
+// serveRunningEgress serves the proxies of Sandboxes that run while cotd
+// starts.
+func (d *Driver) serveRunningEgress() error {
+	insts, err := d.c.GetInstances(api.InstanceTypeAny)
+	if err != nil {
+		return err
+	}
+	for _, i := range insts {
+		if i.Config[cfgKind] == "sandbox" && strings.EqualFold(i.Status, "running") {
+			if err := d.servePolicy(i.Name, policyOf(i.Config)); err != nil {
+				return fmt.Errorf("%s: %w", i.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 // StopSandbox writes credentials back and stops the Sandbox.

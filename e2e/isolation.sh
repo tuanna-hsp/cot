@@ -119,6 +119,18 @@ refuse "alice cannot reach the tailnet (100.100.100.100)" sx alice curl -fsS -m 
 refuse "bob cannot exec in alice's sandbox by instance name" as bob sandbox exec "$(as alice --json sandbox show work | sed -n 's/.*"driver_ref": "\(.*\)".*/\1/p')" -- id
 check "DNS works" sx alice getent hosts deb.debian.org
 
+section "egress allowlist"
+cot environment egress "$ENV_NAME" allowlist deb.debian.org >/dev/null
+as alice sandbox clone "$ENV_NAME" --name fenced >/dev/null
+fx() { as alice sandbox exec fenced -- "$@"; }
+[ "$(fx ls /sys/class/net)" = lo ] && ok "a fenced sandbox has no network card" || bad "a fenced sandbox has no network card"
+check "an allowed host answers through the proxy" fx curl -fsS -m 20 -o /dev/null http://deb.debian.org/debian/
+refuse "other hosts are refused" fx curl -fsS -m 10 -o /dev/null https://example.com/
+[ -n "$host_ip" ] && refuse "the proxy does not reach the host ($host_ip)" fx curl -fsS -m 5 "http://$host_ip:22/"
+refuse "without the proxy nothing connects" fx env -u http_proxy -u HTTP_PROXY curl -fsS -m 5 -o /dev/null http://deb.debian.org/
+as alice sandbox rm fenced >/dev/null
+cot environment egress "$ENV_NAME" open >/dev/null
+
 section "offboarding alice"
 alice_ref=$(as alice --json sandbox show work | sed -n 's/.*"driver_ref": "\(.*\)".*/\1/p')
 cot user rm alice

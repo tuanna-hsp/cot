@@ -330,18 +330,32 @@ type Environment struct {
 	// StartupScript runs in every session before its agent ("" = none).
 	StartupScript  string `json:"startup_script"`
 	StartupTimeout int    `json:"startup_timeout"` // seconds
+	// EgressMode is "open" or "allowlist"; EgressAllow is the allowlist.
+	EgressMode  string   `json:"egress_mode"`
+	EgressAllow []string `json:"egress_allow"`
 }
 
+// Egress modes.
+const (
+	EgressOpen      = "open"
+	EgressAllowlist = "allowlist"
+)
+
 const envCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
-	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, ''), t.startup_script, t.startup_timeout`
+	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, ''), t.startup_script, t.startup_timeout, t.egress_mode, t.egress_allow`
 
 func (s *Store) scanEnvironments(ctx context.Context, rows *sql.Rows) ([]*Environment, error) {
 	defer rows.Close()
 	var out []*Environment
 	for rows.Next() {
 		var t Environment
-		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt, &t.StartupScript, &t.StartupTimeout); err != nil {
+		var allow string
+		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt, &t.StartupScript, &t.StartupTimeout, &t.EgressMode, &allow); err != nil {
 			return nil, err
+		}
+		t.EgressAllow = []string{}
+		if allow != "" {
+			t.EgressAllow = strings.Split(allow, "\n")
 		}
 		out = append(out, &t)
 	}
@@ -426,6 +440,12 @@ func (s *Store) SetEnvironmentStatus(ctx context.Context, id, status string) err
 // SetEnvironmentStartup updates an environment's startup script.
 func (s *Store) SetEnvironmentStartup(ctx context.Context, id, script string, timeout int) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE environments SET startup_script=?, startup_timeout=? WHERE id=?`, script, timeout, id)
+	return err
+}
+
+// SetEnvironmentEgress updates an environment's egress mode and allowlist.
+func (s *Store) SetEnvironmentEgress(ctx context.Context, id, mode string, allow []string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE environments SET egress_mode=?, egress_allow=? WHERE id=?`, mode, strings.Join(allow, "\n"), id)
 	return err
 }
 
@@ -640,9 +660,11 @@ type Sandbox struct {
 	Managed bool `json:"managed"`
 	// WorkJSON is the git work found at the last stop ("" = not known).
 	WorkJSON string `json:"-"`
+	// Egress is the egress.Policy it last started with, as JSON ("" = open).
+	Egress string `json:"-"`
 }
 
-const sbxCols = `x.id, coalesce(x.environment_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
+const sbxCols = `x.id, coalesce(x.environment_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json, x.egress`
 const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN environments t ON t.id = s.environment_id`
 
 func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
@@ -650,7 +672,7 @@ func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
 	var out []*Sandbox
 	for rows.Next() {
 		var x Sandbox
-		if err := rows.Scan(&x.ID, &x.EnvironmentID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
+		if err := rows.Scan(&x.ID, &x.EnvironmentID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON, &x.Egress); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)
@@ -735,6 +757,28 @@ func (s *Store) SetSandboxStatus(ctx context.Context, id, status, errText string
 func (s *Store) SetSandboxWork(ctx context.Context, id, workJSON string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET work_json=? WHERE id=?`, workJSON, id)
 	return err
+}
+
+// SetSandboxEgress records the egress policy a sandbox started with.
+func (s *Store) SetSandboxEgress(ctx context.Context, id, policyJSON string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET egress=? WHERE id=?`, policyJSON, id)
+	return err
+}
+
+// SandboxByRef finds a sandbox by its driver reference.
+func (s *Store) SandboxByRef(ctx context.Context, ref string) (*Sandbox, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sbxCols+sbxFrom+` WHERE x.driver_ref=?`, ref)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanSandboxes(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return out[0], nil
 }
 
 // DeleteSandbox deletes a sandbox row.

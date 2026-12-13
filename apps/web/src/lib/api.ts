@@ -25,6 +25,8 @@ export type Environment = {
   lock_acquired_at?: string;
   startup_script: string;
   startup_timeout: number; // seconds
+  egress_mode: "open" | "allowlist";
+  egress_allow: string[];
   created_at: string;
 };
 
@@ -170,6 +172,7 @@ export type Harness = {
   acp_command?: string[];
   optional?: boolean; // also works without the credential
   skills_dir?: string; // the agent loads skills
+  egress?: string[]; // hosts it needs, which every allowlist includes
 };
 
 // Agents that an environment can have or lack. The echo agent is part of Cot.

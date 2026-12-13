@@ -17,6 +17,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/proto"
 
 	"github.com/tuanna-hsp/cot/internal/credscan"
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/runner"
 )
@@ -29,6 +30,7 @@ type Instance struct {
 	Mounts map[string]string // harness -> owner
 	Files  map[string]bool   // files present in an environment (credential scan)
 	Token  string            // agent token pushed at clone time
+	Egress egress.Policy
 
 	agent *fakeAgent
 }
@@ -229,7 +231,7 @@ func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResu
 	if _, err := r.get(env); err != nil {
 		return runner.CloneResult{}, err
 	}
-	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}, Token: req.AgentToken}
+	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}, Token: req.AgentToken, Egress: req.Egress}
 	for _, h := range req.Creds {
 		if h.Strategy == harness.DirMountRW {
 			// Like the real driver: the path derives from req.Owner only.
@@ -243,6 +245,17 @@ func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResu
 func (r *Runner) StartSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
 	return r.Start(ctx, ref)
 }
+func (r *Runner) SetEgress(_ context.Context, ref string, p egress.Policy) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(ref)
+	if err != nil {
+		return err
+	}
+	i.Egress = p
+	return nil
+}
+
 func (r *Runner) StopSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error {
 	return r.Stop(ctx, ref)
 

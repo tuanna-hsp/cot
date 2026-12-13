@@ -75,6 +75,9 @@ type Harness struct {
 	// SkillsDir is where the agent looks for skills (<name>/SKILL.md) in a
 	// sandbox; empty if it has no skills. Cot writes the user's skills there.
 	SkillsDir string `json:"skills_dir,omitempty"`
+	// Egress lists the hosts the CLI needs, sign-in included. Sandboxes of
+	// environments with an egress allowlist may always reach them.
+	Egress []string `json:"egress,omitempty"`
 }
 
 // Agent reports whether the harness can run sessions.
@@ -104,6 +107,7 @@ var builtin = []Harness{
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
 		SkillsDir:   "/home/dev/.claude/skills",
+		Egress:      []string{"anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"},
 	},
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
@@ -114,6 +118,7 @@ var builtin = []Harness{
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
 		SkillsDir:    AuthMountRoot + "/codex/skills", // in CODEX_HOME, the vault
+		Egress:       []string{"openai.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com"},
 	},
 	{
 		ID: "cursor", DisplayName: "Cursor", Strategy: EnvToken,
@@ -122,6 +127,7 @@ var builtin = []Harness{
 		StatusCmd:  []string{"cursor-agent", "status"},
 		ACPCommand: []string{"cursor-agent", "acp"},
 		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which cursor-agent reads too
+		Egress:     []string{"cursor.com", "*.cursor.com", "cursor.sh", "*.cursor.sh"},
 	},
 	{
 		ID: "opencode", DisplayName: "OpenCode", Strategy: EnvToken, Optional: true,
@@ -129,6 +135,7 @@ var builtin = []Harness{
 		LoginHint:  "OpenCode works without this, with its free models. Add an API key from opencode.ai for its paid ones. To use another provider, connect OpenAI or Gemini on this page, or add a key such as `ANTHROPIC_API_KEY` in Settings → Secrets.",
 		ACPCommand: []string{"opencode", "acp"},
 		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which OpenCode reads too
+		Egress:     []string{"opencode.ai", "*.opencode.ai", "models.dev"},
 	},
 	{
 		// agy has no variable for its directory: the wrapper made by
@@ -142,22 +149,26 @@ var builtin = []Harness{
 		LoginCmd:     []string{"agy", "login", "--no-browser"},
 		StatusCmd:    []string{"agy", "login", "--status"},
 		ACPCommand:   []string{"agy", "acp", "--process-per-session"},
+		Egress:       []string{"accounts.google.com", "*.googleapis.com", "antigravity.google", "*.antigravity.google"},
 	},
 	{
 		ID: "gemini", DisplayName: "Gemini API key", Strategy: EnvToken,
 		TokenEnv:  "GEMINI_API_KEY",
 		LoginHint: "Create an API key at aistudio.google.com and add it here. Antigravity uses it when you are not logged in with Google.",
+		Egress:    []string{"generativelanguage.googleapis.com"},
 	},
 	{
 		ID: "openai", DisplayName: "OpenAI API key", Strategy: EnvToken,
 		TokenEnv:  "OPENAI_API_KEY",
 		LoginHint: "Create an API key at platform.openai.com and add it here. Codex and other tools in your sessions use it.",
+		Egress:    []string{"api.openai.com"},
 	},
 	{
 		ID: "gh", DisplayName: "GitHub", Strategy: EnvToken,
 		TokenEnv:  "GH_TOKEN",
 		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Cot uses it to list and clone repositories, push, and open pull requests.",
 		StatusCmd: []string{"gh", "auth", "status"},
+		Egress:    []string{"github.com", "*.github.com", "*.githubusercontent.com"},
 	},
 	{
 		ID: "echo", DisplayName: "Echo (test agent, no AI)", Strategy: None,

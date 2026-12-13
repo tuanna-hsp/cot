@@ -191,6 +191,55 @@ function StartupModal({ t, onClose }: { t: Environment; onClose: () => void }) {
   );
 }
 
+function NetworkModal({ t, onClose }: { t: Environment; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
+  const [mode, setMode] = useState(t.egress_mode);
+  const [allow, setAllow] = useState(t.egress_allow.join("\n"));
+  const always = [...new Set((harnesses.data ?? []).flatMap((h) => h.egress ?? []))].sort();
+  const save = useMutation({
+    mutationFn: () => put(`/environments/${t.name}/egress`, { mode, allow: allow.split(/[\s,]+/).filter(Boolean) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["environments"] }); toast("Network access saved"); onClose(); },
+  });
+  return (
+    <Modal title={`Network access of ${t.name}`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <p className="text-ink-soft">Applies to new sessions, and to paused sessions when they resume. Sessions never reach this machine, the tailnet or each other.</p>
+        <fieldset className="space-y-2">
+          <legend className="sr-only">Where sessions may connect</legend>
+          <label className="flex items-start gap-2">
+            <input type="radio" name="egress" className="mt-1" checked={mode === "open"} onChange={() => setMode("open")} />
+            <span><span className="text-ink">Anywhere on the internet</span><br /><span className="text-caption text-ink-soft">The default.</span></span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input type="radio" name="egress" className="mt-1" checked={mode === "allowlist"} onChange={() => setMode("allowlist")} />
+            <span><span className="text-ink">Only the hosts listed here</span><br /><span className="text-caption text-ink-soft">For agents that work without asking. Programs connect through a proxy, so tools that ignore <span className="font-mono">https_proxy</span>, and Docker containers inside the session, cannot connect.</span></span>
+          </label>
+        </fieldset>
+        {mode === "allowlist" && (
+          <>
+            <Field label="Allowed hosts" hint={<>One per line. <span className="font-mono">*.example.com</span> allows every host under example.com, not example.com itself.</>}>
+              <textarea className={cx(inputCls, "block min-h-32 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"registry.npmjs.org\npypi.org\nfiles.pythonhosted.org"} value={allow} onChange={(e) => setAllow(e.target.value)} />
+            </Field>
+            {always.length > 0 && (
+              <details className="text-caption text-ink-soft">
+                <summary className="cursor-pointer">Always allowed: the hosts the agents and GitHub need ({always.length})</summary>
+                <p className="mt-1.5 font-mono break-words">{always.join("  ")}</p>
+              </details>
+            )}
+          </>
+        )}
+        <ErrorText error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={save.isPending}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: () => void; onSnapshot: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -199,6 +248,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
   const [addM, setAddM] = useState("");
   const [breaking, setBreaking] = useState(false);
   const [startup, setStartup] = useState(false);
+  const [network, setNetwork] = useState(false);
   const [agents, setAgents] = useState(false);
   const isMaint = !!me.data && (t.maintainers.includes(me.data.id) || me.data.role === "admin");
   const unlock = useMutation({
@@ -216,6 +266,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
     <Card className="p-4">
       {agents && <AgentsModal t={t} onClose={() => setAgents(false)} />}
       {startup && <StartupModal t={t} onClose={() => setStartup(false)} />}
+      {network && <NetworkModal t={t} onClose={() => setNetwork(false)} />}
       {breaking && (
         <ConfirmModal title={`Break ${t.lock_holder}'s edit lock?`} action="Break lock" onClose={() => setBreaking(false)}
           run={() => post(`/environments/${t.name}/unlock?force=true`).then(() => qc.invalidateQueries({ queryKey: ["environments"] }))}>
@@ -227,6 +278,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
         {t.status === "creating" && <Badge status="creating" />}
         {t.status === "error" && <Badge status="error">Does not work</Badge>}
         <span className="font-mono text-code-small text-ink-soft">{t.image}</span>
+        {t.egress_mode === "allowlist" && <Badge status="allowlist" tone="neutral">Allowlisted network</Badge>}
         {t.lock_holder && (
           <Badge status="locked">Edited by {t.lock_holder}</Badge>
         )}
@@ -235,6 +287,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
             <Button size="sm" onClick={onShell} disabled={!!t.lock_holder && !lockedByMe}>Open shell</Button>
             <Button size="sm" onClick={onSnapshot} disabled={!!t.lock_holder && !lockedByMe}>Snapshot</Button>
             <Button size="sm" onClick={() => setStartup(true)}>Startup script</Button>
+            <Button size="sm" onClick={() => setNetwork(true)}>Network</Button>
             <Button size="sm" onClick={() => setAgents(true)} disabled={!!t.lock_holder && !lockedByMe}>Agents</Button>
             {lockedByMe && <Button size="sm" variant="ghost" onClick={() => unlock.mutate()}>Release lock</Button>}
             {t.lock_holder && !lockedByMe && me.data?.role === "admin" && (

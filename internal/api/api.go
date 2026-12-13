@@ -243,6 +243,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.SetStartup(r.Context(), u, r.PathValue("name"), req)
 	}))
+	m.HandleFunc("PUT "+v+"/environments/{name}/egress", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.EgressReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetEgress(r.Context(), u, r.PathValue("name"), req)
+	}))
 	m.HandleFunc("PUT "+v+"/environments/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), true)
 	}))

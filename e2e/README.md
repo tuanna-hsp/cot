@@ -7,7 +7,7 @@ or on a test box, never on someone's machine.
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| `isolation.sh` | Environments, the credential scan, two users' sandboxes running `docker compose` on the same ports without reaching each other, the host or the tailnet, credentials and offboarding, through the CLI | `sudo make e2e-isolation` |
+| `isolation.sh` | Environments, the credential scan, two users' sandboxes running `docker compose` on the same ports without reaching each other, the host or the tailnet, an egress allowlist, credentials and offboarding, through the CLI | `sudo make e2e-isolation` |
 | `sessions.sh` | Sessions through the web UI as `alice`, with the built-in echo agent and a fake GitHub: approvals, the queue, the terminal, repositories and pull requests, files, pause and resume, secrets and startup scripts, the web guards, and that `bob` and the admin cannot see `alice`'s sessions | `sudo make e2e-sessions` |
 
 `sudo make e2e` runs both.
