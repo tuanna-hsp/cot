@@ -61,8 +61,8 @@ In a session you can:
 - **Choose the model, effort and mode** at the start or at any time, also while the session is paused. The choices survive restarts. The agent itself says what it offers, so the first session with an agent starts with its defaults.
 - **Keep writing while the agent works.** Messages wait in a queue, which you can edit, and are sent one by one as turns finish. "Stop and send" interrupts the agent. Stop (or Esc) holds the rest of the queue back.
 - **Attach images**: paste, drop or pick them.
-- **See the context usage** once it is half full, and compact the conversation.
-- **See your plan limits** (Claude's 5-hour and weekly limits, Codex rate limits) when the agent reports them: on the Credentials page, and next to the composer once a limit is half used.
+- **See the context usage** and compact the conversation.
+- **See your plan limits** (Claude's 5-hour and weekly limits, Codex rate limits) when the agent reports them: on the Credentials page, and next to the composer, always shown during a session.
 - **Review the changes** per repository, comment on lines and send the comments to the agent, then have the agent commit, push and open a pull request with the button above the message box. Cot tells the agent not to commit to the base branch and never to force-push. To enforce it, protect the branch on GitHub.
 - **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.

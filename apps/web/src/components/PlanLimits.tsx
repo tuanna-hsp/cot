@@ -18,12 +18,12 @@ function resets(ts?: string) {
   return `resets ${new Date(ts).toLocaleDateString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
 }
 
-function Bar({ m }: { m: QuotaMeter }) {
-  const t = tone(m);
+function Bar({ m }: { m?: QuotaMeter }) {
+  const t = m ? tone(m) : "ok";
   return (
     <span className="relative inline-block h-1.25 w-14 shrink-0 overflow-hidden rounded-pill bg-fill-hover" aria-hidden>
       <span className={cx("absolute inset-y-0 left-0 rounded-pill", t === "danger" ? "bg-danger-text" : t === "warning" ? "bg-warning-text" : "bg-ink-medium")}
-        style={{ width: `${Math.min(100, m.usedPercent ?? 0)}%` }} />
+        style={{ width: `${Math.min(100, m?.usedPercent ?? 0)}%` }} />
     </span>
   );
 }
@@ -46,13 +46,29 @@ export function PlanMeters({ a, className }: { a: AuthStatus; className?: string
   );
 }
 
-// Next to the composer: the agent's plan limit, once one is half used.
+// Next to the composer: the agent's most used plan limit. Shown from the start;
+// empty until the agent reports its limits, and some agents never do.
 export function PlanMeter({ harness }: { harness?: string }) {
   const q = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   const a = q.data?.find((x) => x.id === harness);
   const ms = meters(a);
   const top = ms.reduce<QuotaMeter | undefined>((b, m) => (!b || (m.usedPercent ?? 0) > (b.usedPercent ?? 0) ? m : b), undefined);
-  if (!a || !top || ((top.usedPercent ?? 0) < 50 && tone(top) === "ok")) return null;
+  if (!harness) return null;
+  if (!a || !top) {
+    const name = a?.display_name ?? "The agent";
+    return (
+      <Popover testId="plan" label="Plan usage" panelClass="right-0 bottom-full mb-2 w-72 p-3.5"
+        buttonClass="flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption text-ink-soft tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink"
+        button={<><Bar />Plan –</>}>
+        {() => (
+          <>
+            <p className="text-label">Plan usage</p>
+            <p className="mt-1 text-ink-soft">{name} has not reported its plan limits. Claude Code and Codex report them once a session starts; other agents may not.</p>
+          </>
+        )}
+      </Popover>
+    );
+  }
   const t = tone(top);
   return (
     <Popover testId="plan" label={`${a.display_name}: ${top.label ?? "limit"} ${Math.round(top.usedPercent!)}% used`} panelClass="right-0 bottom-full mb-2 w-80 p-3.5"
