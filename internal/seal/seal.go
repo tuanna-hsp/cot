@@ -5,7 +5,9 @@ package seal
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,7 +18,10 @@ import (
 )
 
 // Box seals and opens values. The zero value refuses to.
-type Box struct{ aead cipher.AEAD }
+type Box struct {
+	aead cipher.AEAD
+	key  []byte
+}
 
 // ErrNoKey is returned by a Box without a key.
 var ErrNoKey = errors.New("the key for secrets is not available")
@@ -67,7 +72,18 @@ func New(key []byte) (Box, error) {
 		return Box{}, err
 	}
 	a, err := cipher.NewGCM(c)
-	return Box{a}, err
+	return Box{aead: a, key: key}, err
+}
+
+// Derive returns a key for another use, such as a MAC, that is the same as
+// long as the box's key is.
+func (b Box) Derive(label string) ([]byte, error) {
+	if b.aead == nil {
+		return nil, ErrNoKey
+	}
+	m := hmac.New(sha256.New, b.key)
+	m.Write([]byte("cot-derive:" + label))
+	return m.Sum(nil), nil
 }
 
 // Seal encrypts v. The same label is needed to open it, so that a stored

@@ -311,8 +311,20 @@ func TestCredentialsReachOnlyTheirOwner(t *testing.T) {
 	if _, err := e.svc.SandboxExec(ctx, e.alice, "s", ExecReq{Command: []string{"env"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.fr.LastEnv["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-ant-oat01-alice" {
-		t.Fatalf("alice's token in her sandbox = %q", got)
+	// Her sandbox holds a placeholder; its egress proxy, the token.
+	ph := e.fr.LastEnv["CLAUDE_CODE_OAUTH_TOKEN"]
+	if !strings.HasPrefix(ph, "sk-ant-oat01-cotph") {
+		t.Fatalf("alice's token in her sandbox = %q", ph)
+	}
+	x, _ := e.svc.Store.GetSandbox(ctx, e.alice.ID, "s")
+	found := false
+	for _, sec := range e.fr.Instances[x.DriverRef].Secrets {
+		if sec.Placeholder == ph && sec.Value == "sk-ant-oat01-alice" && slices.Contains(sec.Hosts, "*.anthropic.com") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the proxy does not have alice's token for Anthropic: %+v", e.fr.Instances[x.DriverRef].Secrets)
 	}
 	if e.fr.LastEnv["GIT_AUTHOR_EMAIL"] != "alice@example.com" || e.fr.LastEnv["CODEX_HOME"] != "/opt/cot/auth/codex" {
 		t.Fatalf("env: %v", e.fr.LastEnv)

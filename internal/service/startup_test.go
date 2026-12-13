@@ -53,7 +53,7 @@ func TestStartupScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := waitStatus(t, g.env, g.start(StartSessionReq{Repos: []RepoPick{{Repo: "acme/app"}}}).ID, store.SessionIdle)
-	if got := g.sh("cat ran"); !strings.HasSuffix(got, "/app 1 17") {
+	if got := g.sh("cat ran"); !strings.HasSuffix(got, "/app 1 43") {
 		t.Fatalf("ran: %q", got)
 	}
 	// Restarting only the agent does not run it again; a new boot does.

@@ -87,8 +87,12 @@ for u in alice bob; do
   echo "    $u clone+agent ready in $(( ($(date +%s%N) - t0) / 1000000 ))ms"
 done
 sx() { local u=$1; shift; as "$u" sandbox exec work -- "$@"; }
-[ "$(sx alice sh -c 'echo $GH_TOKEN')" = ghp_alice_token ] && ok "alice's sandbox has alice's gh token" || bad "alice's gh token"
-[ "$(sx bob sh -c 'echo $GH_TOKEN')" = ghp_bob_token ] && ok "bob's sandbox has bob's gh token" || bad "bob's gh token"
+# A sandbox holds a stand-in for its owner's token; the egress proxy adds
+# the token on the way to GitHub.
+pa=$(sx alice sh -c 'echo $GH_TOKEN'); pb=$(sx bob sh -c 'echo $GH_TOKEN')
+case "$pa" in ghp_cotph*) ok "alice's sandbox has a stand-in for her gh token" ;; *) bad "alice's gh token: $pa" ;; esac
+case "$pb" in ghp_cotph*) [ "$pb" != "$pa" ] && ok "bob's sandbox has his own stand-in" || bad "bob's stand-in is alice's" ;; *) bad "bob's gh token: $pb" ;; esac
+sx alice sh -c 'grep -rqs ghp_alice_token /proc/[0-9]*/environ /home /tmp' && bad "alice's real gh token is in her sandbox" || ok "alice's real gh token is not in her sandbox"
 [ "$(sx alice sh -c 'echo $GIT_AUTHOR_EMAIL')" = alice@example.com ] && ok "git identity injected" || bad "git identity"
 [ "$(sx alice cat /etc/machine-id)" != "$(sx bob cat /etc/machine-id)" ] && ok "machine-ids differ" || bad "machine-ids differ"
 check "dev is uid 1000 in docker group" sx alice sh -c 'id | grep -q "uid=1000(dev).*docker"'

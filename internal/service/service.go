@@ -21,6 +21,7 @@ import (
 
 	"github.com/tuanna-hsp/cot/internal/audit"
 	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/github"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/ident"
@@ -1013,12 +1014,21 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 // then (they win) env_token credentials, config-dir pointers and Git identity.
 func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sandbox) map[string]string {
 	env, _ := s.secretEnv(ctx, owner.ID, x.EnvironmentID)
+	var secrets []egress.Secret
+	phKey, phErr := s.Secrets.Derive("placeholders")
 	for _, h := range s.Harnesses.List() {
 		switch {
 		case h.Strategy == harness.EnvToken && h.TokenEnv != "":
 			tok, err := s.Runner.ReadVaultFile(ctx, owner.ID, h.ID, harness.TokenFile)
-			if err == nil && len(strings.TrimSpace(string(tok))) > 0 {
-				env[h.TokenEnv] = strings.TrimSpace(string(tok))
+			if v := strings.TrimSpace(string(tok)); err == nil && v != "" {
+				env[h.TokenEnv] = v
+				// The sandbox gets a stand-in; the egress proxy sends the
+				// token to the agent's hosts in its place.
+				if h.Inject && phErr == nil && len(h.Egress) > 0 {
+					ph := egress.Placeholder(phKey, x.ID+"/"+h.ID, v)
+					env[h.TokenEnv] = ph
+					secrets = append(secrets, egress.Secret{Placeholder: ph, Value: v, Hosts: h.Egress})
+				}
 			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 				s.Log.Warn("read vault token", "user", owner.ID, "harness", h.ID, "err", err)
 			}
@@ -1036,7 +1046,33 @@ func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sa
 	for k, v := range policyOf(x).Env() {
 		env[k] = v
 	}
+	// Without its secrets the proxy sends placeholders on: requests fail,
+	// and no token leaks.
+	if err := s.Runner.SetSecrets(ctx, x.DriverRef, secrets); err != nil {
+		s.Log.Warn("give the egress proxy its secrets", "sandbox", x.ID, "err", err)
+	}
 	return env
+}
+
+// RestoreSecrets gives the egress proxies of running sandboxes their secrets
+// again, which a runner keeps in memory only. runnerID limits it to one
+// runner; empty is all.
+func (s *Service) RestoreSecrets(ctx context.Context, runnerID string) {
+	sbxs, err := s.Store.ListSandboxes(ctx, "")
+	if err != nil {
+		s.Log.Warn("restore secrets", "err", err)
+		return
+	}
+	for _, x := range sbxs {
+		if x.Status != store.SandboxRunning || (runnerID != "" && x.RunnerID != runnerID) {
+			continue
+		}
+		owner, err := s.Store.GetUser(ctx, x.OwnerUserID)
+		if err != nil {
+			continue
+		}
+		s.sandboxEnv(ctx, owner, x)
+	}
 }
 
 func (s *Service) runningSandbox(ctx context.Context, actor *store.User, name string) (*store.Sandbox, error) {

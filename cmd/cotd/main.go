@@ -71,7 +71,7 @@ func main() {
 		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale,
 		driver: incus.Config{
 			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
-			VaultRoot: filepath.Join(*dataDir, "auth"), AgentBinary: *agentBin, TrustBundle: *trust,
+			VaultRoot: filepath.Join(*dataDir, "auth"), CADir: filepath.Join(*dataDir, "egress-ca"), AgentBinary: *agentBin, TrustBundle: *trust,
 			RegistryMirror: *mirror, ImageServer: *imageServer, MinFreeFraction: *headroom,
 			ExtraDenyCIDRs: splitList(*denyExtra),
 		},
@@ -195,6 +195,8 @@ func run(log *slog.Logger, cfg config) error {
 	if err := svc.Reconcile(ctx); err != nil {
 		log.Warn("reconcile failed", "err", err)
 	}
+	// Runners keep secrets in memory only.
+	svc.RestoreSecrets(ctx, "")
 	// Ask the remote runners how they are.
 	go func() {
 		t := time.NewTicker(30 * time.Second)

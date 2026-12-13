@@ -412,7 +412,9 @@ func TestGitCredentials(t *testing.T) {
 		out, _ := c.Output()
 		return string(out)
 	}
-	if got := ask("github.com"); !strings.Contains(got, "username=x-access-token\npassword=github_pat_secret\n") {
+	// The sandbox holds a placeholder, which the egress proxy swaps for the
+	// token on the way to GitHub.
+	if got := ask("github.com"); !strings.Contains(got, "username=x-access-token\npassword=github_pat_cotph") || strings.Contains(got, "secret") {
 		t.Fatalf("github.com: %q", got)
 	}
 	if got := ask("example.com"); strings.Contains(got, "secret") {

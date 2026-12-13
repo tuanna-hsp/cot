@@ -78,6 +78,7 @@ type Config struct {
 	SandboxCIDR        string  // gateway address/prefix of SandboxBridge, e.g. "10.78.0.1/24"
 	AgentSockDir       string  // host directory for agent sockets
 	EgressSockDir      string  // host directory for egress proxy sockets
+	CADir              string  // the egress proxy's CA, e.g. /var/lib/cot/egress-ca
 	VaultRoot          string  // e.g. /var/lib/cot/auth
 	AgentBinary        string  // host path of the static cot-agent binary
 	TrustBundle        string  // optional PEM bundle installed in Environments
@@ -109,6 +110,9 @@ func (c *Config) defaults() {
 	}
 	if c.AgentSockDir == "" {
 		c.AgentSockDir = "/run/cot/agents"
+	}
+	if c.CADir == "" {
+		c.CADir = "/var/lib/cot/egress-ca"
 	}
 	if c.EgressSockDir == "" {
 		c.EgressSockDir = "/run/cot/egress"
@@ -148,7 +152,11 @@ func New(cfg Config) (*Driver, error) {
 		return nil, fmt.Errorf("connect to incus: %w", err)
 	}
 	d := &Driver{cfg: cfg, c: c, vault: vault.Vault{Root: cfg.VaultRoot}}
-	d.egress = &egress.Proxy{Deny: d.egressDeny, Denied: func(ref, host string) {
+	ca, err := egress.LoadCA(cfg.CADir)
+	if err != nil {
+		return nil, fmt.Errorf("egress proxy CA: %w", err)
+	}
+	d.egress = &egress.Proxy{CA: ca, Deny: d.egressDeny, Denied: func(ref, host string) {
 		if d.OnEgressDenied != nil {
 			d.OnEgressDenied(ref, host)
 		}
@@ -925,6 +933,9 @@ func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 		if err := d.updateAgent(ref); err != nil {
 			return err
 		}
+		if err := d.ensureEgressDevice(ref); err != nil {
+			return err
+		}
 	}
 	if err := d.serveEgress(ref); err != nil {
 		return err
@@ -935,7 +946,60 @@ func (d *Driver) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 	if err := d.WaitAgent(ctx, ref, 60*time.Second); err != nil {
 		return err
 	}
+	if err := d.installCA(ctx, ref); err != nil {
+		return err
+	}
 	return d.copyIn(ref, owner, creds)
+}
+
+// installCA makes the sandbox trust the egress proxy's CA, so that the proxy
+// can put secrets into requests. It runs update-ca-certificates only when the
+// certificate changed.
+func (d *Driver) installCA(ctx context.Context, ref string) error {
+	script := `set -e; f=` + egress.CertPath + `; t=$(mktemp); cat > "$t"
+if cmp -s "$t" "$f"; then rm -f "$t"; exit 0; fi
+mkdir -p "$(dirname "$f")"; mv "$t" "$f"; chmod 644 "$f"
+if command -v update-ca-certificates >/dev/null; then update-ca-certificates >/dev/null 2>&1
+elif command -v update-ca-trust >/dev/null; then cp "$f" /etc/pki/ca-trust/source/anchors/ && update-ca-trust; fi`
+	res, err := d.Exec(ctx, ref, runner.ExecReq{Command: []string{"sh", "-c", script}, Stdin: string(d.egress.CA.PEM())})
+	if err != nil {
+		return fmt.Errorf("install the egress proxy's certificate: %w", err)
+	}
+	if res.Exit != 0 {
+		return fmt.Errorf("install the egress proxy's certificate: %s", strings.TrimSpace(res.Stderr))
+	}
+	return nil
+}
+
+// ensureEgressDevice gives a Sandbox made before every Sandbox had a proxy
+// its proxy device.
+func (d *Driver) ensureEgressDevice(ref string) error {
+	inst, etag, err := d.c.GetInstance(ref)
+	if err != nil {
+		return d.wrapNotFound(err)
+	}
+	if _, ok := inst.Devices["egress"]; ok {
+		return nil
+	}
+	put := inst.Writable()
+	if put.Devices == nil {
+		put.Devices = map[string]map[string]string{}
+	}
+	if err := d.egressConfig(ref, policyOf(inst.Config), put.Config, put.Devices); err != nil {
+		return err
+	}
+	op, err := d.c.UpdateInstance(ref, put, etag)
+	if err == nil {
+		err = op.Wait()
+	}
+	return err
+}
+
+// SetSecrets gives the egress proxy of a Sandbox the secrets that its
+// placeholders stand for. They are kept in memory only.
+func (d *Driver) SetSecrets(_ context.Context, ref string, secrets []egress.Secret) error {
+	d.egress.SetSecrets(ref, secrets)
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -949,15 +1013,20 @@ func (d *Driver) egressSocket(ref string) string {
 	return filepath.Join(d.cfg.EgressSockDir, ref+".sock")
 }
 
-// egressConfig sets the instance config and devices for policy p.
+// egressConfig sets the instance config and devices for policy p. Every
+// Sandbox has the proxy; a restricted one has no network card besides.
 func (d *Driver) egressConfig(ref string, p egress.Policy, config map[string]string, devices map[string]map[string]string) error {
+	devices["egress"] = map[string]string{
+		"type": "proxy", "bind": "instance",
+		"listen":  "tcp:127.0.0.1:" + strconv.Itoa(egress.Port),
+		"connect": "unix:" + d.egressSocket(ref),
+	}
 	if !p.Restricted {
 		delete(config, cfgEgress)
 		devices["eth0"] = map[string]string{
 			"type": "nic", "network": d.cfg.SandboxBridge, "name": "eth0",
 			"security.port_isolation": "true",
 		}
-		delete(devices, "egress")
 		return nil
 	}
 	b, err := json.Marshal(p)
@@ -967,11 +1036,6 @@ func (d *Driver) egressConfig(ref string, p egress.Policy, config map[string]str
 	config[cfgEgress] = string(b)
 	// "none" also hides a network card that the snapshot brought along.
 	devices["eth0"] = map[string]string{"type": "none"}
-	devices["egress"] = map[string]string{
-		"type": "proxy", "bind": "instance",
-		"listen":  "tcp:127.0.0.1:" + strconv.Itoa(egress.Port),
-		"connect": "unix:" + d.egressSocket(ref),
-	}
 	return nil
 }
 
@@ -1009,10 +1073,6 @@ func (d *Driver) SetEgress(ctx context.Context, ref string, p egress.Policy) err
 }
 
 func (d *Driver) servePolicy(ref string, p egress.Policy) error {
-	if !p.Restricted {
-		d.egress.Stop(ref)
-		return nil
-	}
 	if err := os.MkdirAll(d.cfg.EgressSockDir, 0o700); err != nil {
 		return err
 	}
@@ -1048,6 +1108,9 @@ func (d *Driver) serveRunningEgress() error {
 	}
 	for _, i := range insts {
 		if i.Config[cfgKind] == "sandbox" && d.mine(i.Config) && strings.EqualFold(i.Status, "running") {
+			if err := d.ensureEgressDevice(i.Name); err != nil {
+				return fmt.Errorf("%s: %w", i.Name, err)
+			}
 			if err := d.servePolicy(i.Name, policyOf(i.Config)); err != nil {
 				return fmt.Errorf("%s: %w", i.Name, err)
 			}

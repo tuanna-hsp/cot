@@ -69,6 +69,7 @@ In a session you can:
 
 Environments, secrets and skills set up what every session needs:
 
+- **Tokens stay outside sessions.** A session gets a stand-in for your Claude, OpenCode, Gemini, OpenAI and GitHub tokens. Cot's proxy on the box puts the real token into requests to that service only. For that, every session trusts a certificate authority of its machine, kept in `/var/lib/cot/egress-ca`, and sends its traffic through the proxy.
 - **Network access.** Maintainers can limit an environment's sessions to an allowlist of hosts (Settings → Environments → Network, or `cot environment egress <name> allowlist <host>...`). The hosts of the agents and GitHub are always allowed. Programs then connect through a proxy that Cot sets in `https_proxy`; a blocked host shows a notice in the session. Changes reach new sessions, and paused ones when they resume.
 - **Other machines.** Admins add more Linux machines in the tailnet as runners (Settings → Runners, or `cot runner add`). An environment stays on the machine it was made on, with its sessions. See [deploy.md](docs/deploy.md#add-another-machine).
 - **Startup script.** Maintainers give an environment a Bash script (Settings → Environments). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.

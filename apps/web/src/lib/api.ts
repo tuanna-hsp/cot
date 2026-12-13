@@ -189,6 +189,7 @@ export type Harness = {
   optional?: boolean; // also works without the credential
   skills_dir?: string; // the agent loads skills
   egress?: string[]; // hosts it needs, which every allowlist includes
+  inject?: boolean; // sessions hold a stand-in; Cot adds the token on the way to egress hosts
 };
 
 // Agents that an environment can have or lack. The echo agent is part of Cot.

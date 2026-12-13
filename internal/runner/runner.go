@@ -56,6 +56,10 @@ type Runner interface {
 	// no network card and reaches allowed hosts through the runner's egress
 	// proxy; processes find it through egress.Policy.Env.
 	SetEgress(ctx context.Context, ref string, p egress.Policy) error
+	// SetSecrets gives a Sandbox's egress proxy the secrets that its
+	// placeholders stand for (see egress.Secret). The runner keeps them in
+	// memory only, so cotd sets them again after a restart.
+	SetSecrets(ctx context.Context, ref string, secrets []egress.Secret) error
 	// StopSandbox writes copy_in_writeback credentials back and stops.
 	StopSandbox(ctx context.Context, ref, owner string, creds []harness.Harness) error
 

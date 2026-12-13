@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tuanna-hsp/cot/internal/egress"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/runner/fake"
@@ -71,6 +72,10 @@ func TestCalls(t *testing.T) {
 	}
 	if fr.Instances["sbx-1"].Mounts["codex"] != "alice" || fr.Instances["sbx-1"].Token != "t" {
 		t.Fatalf("clone: %+v", fr.Instances["sbx-1"])
+	}
+	sec := []egress.Secret{{Placeholder: "p", Value: "v", Hosts: []string{"api.test"}}}
+	if err := c.SetSecrets(ctx, "sbx-1", sec); err != nil || len(fr.Instances["sbx-1"].Secrets) != 1 || fr.Instances["sbx-1"].Secrets[0].Value != "v" {
+		t.Fatalf("secrets: %v %+v", err, fr.Instances["sbx-1"].Secrets)
 	}
 	if err := c.Stop(ctx, "nope"); !errors.Is(err, runner.ErrNotFound) {
 		t.Fatalf("missing instance: %v", err)
@@ -174,9 +179,12 @@ func TestEvents(t *testing.T) {
 	_, srv, c := setup(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	got := make(chan Event, 1)
+	got := make(chan Event, 8)
 	go c.Events(ctx, func(ev Event) { got <- ev })
-	// Publish until the subscription is in place.
+	// The stream starts with hello, so the subscription is in place.
+	if ev := <-got; ev.Type != "hello" || ev.Boot == "" {
+		t.Fatalf("first event: %+v", ev)
+	}
 	for {
 		srv.Publish(Event{Type: "egress_denied", Ref: "sbx-1", Host: "evil.example"})
 		select {

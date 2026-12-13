@@ -302,10 +302,18 @@ func (s *Service) connectRunner(r *store.Runner, secret string) {
 	cs.mu.Unlock()
 	// What the runner reports on its own, such as blocked hosts.
 	go func() {
+		lastBoot := ""
 		for ctx.Err() == nil {
 			err := c.Events(ctx, func(ev remote.Event) {
-				if ev.Type == "egress_denied" {
+				switch ev.Type {
+				case "egress_denied":
 					s.EgressDenied(ev.Ref, ev.Host)
+				case "hello":
+					// A runner that restarted forgot its sandboxes' secrets.
+					if lastBoot != "" && ev.Boot != lastBoot {
+						s.RestoreSecrets(context.WithoutCancel(ctx), r.ID)
+					}
+					lastBoot = ev.Boot
 				}
 			})
 			if ctx.Err() == nil {
@@ -366,6 +374,9 @@ func (s *Service) CheckRunners(ctx context.Context) {
 		}
 		if was != r.Status {
 			s.Log.Info("runner "+r.Status, "runner", r.Name, "err", r.Error)
+			if r.Status == store.RunnerOnline {
+				s.RestoreSecrets(ctx, r.ID)
+			}
 		}
 	}
 }

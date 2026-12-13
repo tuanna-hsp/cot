@@ -190,6 +190,10 @@ func (c *Client) StartSandbox(ctx context.Context, ref, owner string, creds []ha
 	return c.call(ctx, "StartSandbox", nil, ref, owner, creds)
 }
 
+func (c *Client) SetSecrets(ctx context.Context, ref string, secrets []egress.Secret) error {
+	return c.call(ctx, "SetSecrets", nil, ref, secrets)
+}
+
 func (c *Client) SetEgress(ctx context.Context, ref string, p egress.Policy) error {
 	return c.call(ctx, "SetEgress", nil, ref, p)
 }

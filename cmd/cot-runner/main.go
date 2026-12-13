@@ -188,7 +188,7 @@ func serve(log *slog.Logger, args []string) error {
 	}
 	drv, err := incus.New(incus.Config{
 		Name: cfg.Name, Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
-		VaultRoot: filepath.Join(*dataDir, "auth"), AgentBinary: *agentBin, TrustBundle: *trust,
+		VaultRoot: filepath.Join(*dataDir, "auth"), CADir: filepath.Join(*dataDir, "egress-ca"), AgentBinary: *agentBin, TrustBundle: *trust,
 		RegistryMirror: *mirror, ImageServer: *imageServer, MinFreeFraction: *headroom, ExtraDenyCIDRs: deny,
 	})
 	if err != nil {

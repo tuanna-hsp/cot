@@ -226,6 +226,14 @@ func (p *Pool) StopSandbox(ctx context.Context, ref, owner string, creds []harne
 	return p.takeCreds(ctx, id, r, owner, creds)
 }
 
+func (p *Pool) SetSecrets(ctx context.Context, ref string, secrets []egress.Secret) error {
+	r, _, err := p.at(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return r.SetSecrets(ctx, ref, secrets)
+}
+
 func (p *Pool) SetEgress(ctx context.Context, ref string, pol egress.Policy) error {
 	r, _, err := p.at(ctx, ref)
 	if err != nil {

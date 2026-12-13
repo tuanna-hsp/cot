@@ -2,9 +2,11 @@ package egress
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -15,8 +17,12 @@ import (
 	"time"
 )
 
-// Proxy serves the egress proxy of every restricted sandbox on a runner.
+// Proxy serves the egress proxy of every sandbox on a runner.
 type Proxy struct {
+	// CA, if set, lets the proxy put secrets into requests (see Secret).
+	CA *CA
+	// UpstreamTLS is for tests: the TLS config to reach hosts with.
+	UpstreamTLS *tls.Config
 	// Deny returns the networks that no sandbox may reach: the host's own
 	// addresses, the tailnet and the sandbox bridges. Loopback, link-local,
 	// multicast and unspecified addresses are always denied.
@@ -29,8 +35,33 @@ type Proxy struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
 
-	mu   sync.Mutex
-	refs map[string]*served
+	mu      sync.Mutex
+	refs    map[string]*served
+	secrets map[string][]Secret // by sandbox; kept in memory only
+}
+
+// SetSecrets sets the secrets of sandbox ref, whether or not its proxy is
+// served yet. Nil forgets them.
+func (p *Proxy) SetSecrets(ref string, secrets []Secret) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.secrets == nil {
+		p.secrets = map[string][]Secret{}
+	}
+	if len(secrets) == 0 {
+		delete(p.secrets, ref)
+		return
+	}
+	p.secrets[ref] = secrets
+}
+
+func (p *Proxy) secretsFor(ref, host string) []Secret {
+	if p.CA == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return forHost(p.secrets[ref], host)
 }
 
 type served struct {
@@ -79,11 +110,13 @@ func (p *Proxy) Serve(ref, sock string, pol Policy) error {
 	return nil
 }
 
-// Stop ends the proxy of sandbox ref and its open connections.
+// Stop ends the proxy of sandbox ref and its open connections, and forgets
+// its secrets.
 func (p *Proxy) Stop(ref string) {
 	p.mu.Lock()
 	s, ok := p.refs[ref]
 	delete(p.refs, ref)
+	delete(p.secrets, ref)
 	p.mu.Unlock()
 	if ok {
 		_ = s.srv.Close()
@@ -133,9 +166,14 @@ func (p *Proxy) handler(s *served) http.Handler {
 			return
 		}
 		if r.Method == http.MethodConnect {
+			if len(p.secretsFor(s.ref, host)) > 0 {
+				p.intercept(s, w, r, host)
+				return
+			}
 			p.tunnel(w, r)
 			return
 		}
+		// Secrets go only over TLS, so plain HTTP gets none.
 		rp.ServeHTTP(w, r)
 	})
 }
@@ -195,6 +233,120 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	up.Close()
 	down.Close()
 }
+
+// intercept stands in for host over TLS, with a certificate from the CA, to
+// put the sandbox's secrets into its requests.
+func (p *Proxy) intercept(s *served, w http.ResponseWriter, r *http.Request, host string) {
+	cert, err := p.CA.leaf(host)
+	if err != nil {
+		http.Error(w, "Cot egress proxy: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "Cot egress proxy: cannot tunnel", http.StatusInternalServerError)
+		return
+	}
+	down, buf, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	_, _ = down.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	var conn net.Conn = down
+	if n := buf.Reader.Buffered(); n > 0 {
+		b, _ := buf.Reader.Peek(n)
+		conn = &prefixConn{Conn: down, pre: append([]byte(nil), b...)}
+	}
+	tc := tls.Server(conn, &tls.Config{
+		Certificates: []tls.Certificate{*cert},
+		NextProtos:   []string{"h2", "http/1.1"},
+		MinVersion:   tls.VersionTLS12,
+	})
+	target := r.Host // host:port of the CONNECT
+	hostHeader := target
+	if h, port, err := net.SplitHostPort(target); err == nil && port == "443" {
+		hostHeader = h
+	}
+	up := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "https"
+			pr.Out.URL.Host = target
+			// The Host header must name the host the secrets are for, or a
+			// server that hosts many names could hand them to another one.
+			pr.Out.Host = hostHeader
+			pr.Out.Header.Del("Proxy-Authorization")
+			inject(pr.Out, p.secretsFor(s.ref, host))
+		},
+		Transport: &http.Transport{
+			DialContext:           p.dial,
+			TLSClientConfig:       p.UpstreamTLS,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          8,
+			IdleConnTimeout:       60 * time.Second,
+			ResponseHeaderTimeout: 5 * time.Minute,
+		},
+		FlushInterval: -1, // streamed answers, such as an agent's tokens
+		ModifyResponse: func(res *http.Response) error {
+			scrub(res.Header, p.secretsFor(s.ref, host))
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			p.refuse(w, host, err)
+		},
+	}
+	l := &oneConn{c: tc, done: make(chan struct{})}
+	srv := &http.Server{Handler: up, ReadHeaderTimeout: 30 * time.Second, ErrorLog: log.New(io.Discard, "", 0),
+		ConnState: func(_ net.Conn, st http.ConnState) {
+			if st == http.StateClosed || st == http.StateHijacked {
+				_ = l.Close()
+			}
+		}}
+	_ = srv.Serve(l)
+}
+
+// prefixConn reads pre before the connection.
+type prefixConn struct {
+	net.Conn
+	pre []byte
+}
+
+func (c *prefixConn) Read(b []byte) (int, error) {
+	if len(c.pre) > 0 {
+		n := copy(b, c.pre)
+		c.pre = c.pre[n:]
+		return n, nil
+	}
+	return c.Conn.Read(b)
+}
+
+// oneConn is a listener of one connection, closed when the server is done
+// with it. It hands out the *tls.Conn itself: net/http speaks HTTP/2 only on
+// one.
+type oneConn struct {
+	mu   sync.Mutex
+	c    net.Conn
+	once sync.Once
+	done chan struct{}
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	c := l.c
+	l.c = nil
+	l.mu.Unlock()
+	if c != nil {
+		return c, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *oneConn) Addr() net.Addr { return &net.UnixAddr{Name: "intercept", Net: "unix"} }
 
 func closeWrite(c net.Conn) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {

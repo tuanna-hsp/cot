@@ -45,17 +45,18 @@ func (p Policy) Allows(host string) bool {
 	return false
 }
 
-// Env is what processes in a restricted sandbox need to find the proxy.
+// Env is what processes in a sandbox need to find the proxy, which every
+// sandbox uses: it holds back secrets, and in a restricted one it is the
+// only way out.
 // Most tools read the lower-case names, some only the upper-case ones.
 func (p Policy) Env() map[string]string {
-	if !p.Restricted {
-		return nil
-	}
 	url := fmt.Sprintf("http://127.0.0.1:%d", Port)
 	no := "localhost,127.0.0.1,::1"
 	return map[string]string{
 		"http_proxy": url, "https_proxy": url, "HTTP_PROXY": url, "HTTPS_PROXY": url,
 		"no_proxy": no, "NO_PROXY": no,
+		// Node and Bun do not read the system's certificates.
+		"NODE_EXTRA_CA_CERTS": CertPath,
 	}
 }
 

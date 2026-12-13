@@ -27,10 +27,11 @@ type Instance struct {
 	Kind, Status, Owner string
 	Snapshots           []string
 	// Mounts are the owners whose vault dirs are attached.
-	Mounts map[string]string // harness -> owner
-	Files  map[string]bool   // files present in an environment (credential scan)
-	Token  string            // agent token pushed at clone time
-	Egress egress.Policy
+	Mounts  map[string]string // harness -> owner
+	Files   map[string]bool   // files present in an environment (credential scan)
+	Token   string            // agent token pushed at clone time
+	Egress  egress.Policy
+	Secrets []egress.Secret
 
 	agent *fakeAgent
 }
@@ -253,6 +254,17 @@ func (r *Runner) SetEgress(_ context.Context, ref string, p egress.Policy) error
 		return err
 	}
 	i.Egress = p
+	return nil
+}
+
+func (r *Runner) SetSecrets(_ context.Context, ref string, secrets []egress.Secret) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, err := r.get(ref)
+	if err != nil {
+		return err
+	}
+	i.Secrets = secrets
 	return nil
 }
 

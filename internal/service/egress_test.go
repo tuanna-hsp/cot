@@ -39,8 +39,9 @@ func TestEgressProfile(t *testing.T) {
 	if e.fr.Instances[x.DriverRef].Egress.Restricted {
 		t.Fatal("open environment, restricted sandbox")
 	}
-	if env := e.svc.sandboxEnv(ctx, e.alice, x); env["https_proxy"] != "" {
-		t.Fatalf("open sandbox has a proxy: %v", env["https_proxy"])
+	// Every sandbox uses the proxy, which holds back its secrets.
+	if env := e.svc.sandboxEnv(ctx, e.alice, x); env["https_proxy"] == "" || env["NODE_EXTRA_CA_CERTS"] == "" {
+		t.Fatalf("open sandbox without the proxy: %v", env)
 	}
 
 	// An allowlist reaches new sandboxes with the agents' hosts added.

@@ -62,6 +62,10 @@ type Harness struct {
 	ConfigDirEnv string `json:"config_dir_env,omitempty"`
 	// LoginFile is the file in ConfigDirEnv that exists while logged in.
 	LoginFile string `json:"-"`
+	// Inject puts a placeholder in TokenEnv and has the egress proxy send
+	// the token to Egress hosts in its place, so that the token never
+	// enters the sandbox. Only for CLIs that send it in a header or query.
+	Inject bool `json:"inject,omitempty"`
 	// CarryFiles are the files of ConfigDirEnv that a remote runner gets
 	// with the login (default: LoginFile). The rest is the CLI's own state.
 	CarryFiles []string `json:"-"`
@@ -116,6 +120,7 @@ var builtin = []Harness{
 		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
 		TokenEnv:    "CLAUDE_CODE_OAUTH_TOKEN",
 		TokenPrefix: "sk-ant-oat",
+		Inject:      true,
 		LoginHint:   "Sign in with your Claude account. Or run `claude setup-token` yourself and add the token it prints at the end (it starts with `sk-ant-oat`).",
 		LoginCmd:    []string{"claude", "setup-token"},
 		StatusCmd:   []string{"claude", "auth", "status"},
@@ -147,6 +152,7 @@ var builtin = []Harness{
 	{
 		ID: "opencode", DisplayName: "OpenCode", Strategy: EnvToken, Optional: true,
 		TokenEnv:   "OPENCODE_API_KEY",
+		Inject:     true,
 		LoginHint:  "OpenCode works without this, with its free models. Add an API key from opencode.ai for its paid ones. To use another provider, connect OpenAI or Gemini on this page, or add a key such as `ANTHROPIC_API_KEY` in Settings → Secrets.",
 		ACPCommand: []string{"opencode", "acp"},
 		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which OpenCode reads too
@@ -169,18 +175,21 @@ var builtin = []Harness{
 	{
 		ID: "gemini", DisplayName: "Gemini API key", Strategy: EnvToken,
 		TokenEnv:  "GEMINI_API_KEY",
+		Inject:    true,
 		LoginHint: "Create an API key at aistudio.google.com and add it here. Antigravity uses it when you are not logged in with Google.",
 		Egress:    []string{"generativelanguage.googleapis.com"},
 	},
 	{
 		ID: "openai", DisplayName: "OpenAI API key", Strategy: EnvToken,
 		TokenEnv:  "OPENAI_API_KEY",
+		Inject:    true,
 		LoginHint: "Create an API key at platform.openai.com and add it here. Codex and other tools in your sessions use it.",
 		Egress:    []string{"api.openai.com"},
 	},
 	{
 		ID: "gh", DisplayName: "GitHub", Strategy: EnvToken,
 		TokenEnv:  "GH_TOKEN",
+		Inject:    true,
 		LoginHint: "Create a fine-grained token for your repositories with read and write access to Contents and Pull requests, then add it here. Cot uses it to list and clone repositories, push, and open pull requests.",
 		StatusCmd: []string{"gh", "auth", "status"},
 		Egress:    []string{"github.com", "*.github.com", "*.githubusercontent.com"},

@@ -28,15 +28,21 @@ import (
 	"time"
 
 	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/ident"
 	"github.com/tuanna-hsp/cot/internal/runner"
 )
 
 // Event is something a runner reports without being asked.
 type Event struct {
-	Type string `json:"type"` // egress_denied
+	Type string `json:"type"` // hello, egress_denied
 	Ref  string `json:"ref,omitempty"`
 	Host string `json:"host,omitempty"`
+	// Boot names this run of the server, in hello: when it changes, the
+	// runner restarted and lost what it kept in memory.
+	Boot string `json:"boot,omitempty"`
 }
+
+var boot = ident.Random(8)
 
 // errorBody is a failed call. Kind keeps the errors that cotd tells apart.
 type errorBody struct {
@@ -205,6 +211,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	fl.Flush()
 	enc := json.NewEncoder(w)
+	if enc.Encode(Event{Type: "hello", Boot: boot}) != nil {
+		return
+	}
+	fl.Flush()
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
 	for {

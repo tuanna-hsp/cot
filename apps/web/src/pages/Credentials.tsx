@@ -57,6 +57,7 @@ function ConnectModal({ h, replace, signIn, onClose }: { h: AuthStatus; replace?
           <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
             {h.login_cmd && !replace && <p className="text-caption text-ink-soft">Or paste a token</p>}
             <input type="password" autoComplete="off" aria-label="Token" className={inputCls} placeholder={h.login_cmd ? "Paste token" : "Paste API key"} value={token} onChange={(e) => setToken(e.target.value)} />
+            {h.inject && <p className="text-caption text-ink-soft">Sessions never see it: they get a stand-in, and Cot adds the real one on the way to {h.egress?.[0]?.replace(/^\*\./, "") ?? "its service"}.</p>}
             <ErrorText error={save.error} />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
