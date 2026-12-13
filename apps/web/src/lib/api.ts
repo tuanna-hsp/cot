@@ -120,7 +120,12 @@ export const installable = (h: Harness) => !!h.acp_command?.length && h.strategy
 export type AuthStatus = Harness & {
   connection?: { status: string; account_label?: string; last_verified_at?: string; updated_at: string };
   checkable?: boolean; // Cot can ask the provider whether the key works
+  quota?: { pools: QuotaPool[]; updated_at: string }; // the plan limits the agent last reported
 };
+
+// ACP quota: an account's limits, such as a plan's 5-hour and weekly windows.
+export type QuotaMeter = { meterId: string; label?: string; usedPercent?: number; window?: string; resetsAt?: string; status?: string };
+export type QuotaPool = { poolId: string; label?: string; description?: string; state?: string; meters: QuotaMeter[] };
 
 export type Mode = { id: string; name: string; description?: string };
 

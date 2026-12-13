@@ -521,7 +521,7 @@ cot/
 ### Milestone 4 — Desktop App (Tauri v2) & Polish
 *Goal: Native daily-driver feel.*
 
-> **Status:** the desktop app with several servers, notifications (a finished turn, an approval, a credential that stopped working), keyboard shortcuts with a command palette, the running count in Settings and per-user caps on the Users page. Still open: VM environments and egress profiles.
+> **Status:** the desktop app with several servers, notifications (a finished turn, an approval, a credential that stopped working), keyboard shortcuts with a command palette, each agent's plan limits (Claude's 5-hour and weekly limits, Codex rate limits) taken from the agent's ACP `quota/status` reports and shown on Credentials and next to the composer, the running count in Settings and per-user caps on the Users page. Still open: VM environments and egress profiles.
 - Wrap `apps/web` in Tauri v2 with native notifications (turn completed / permission requested / connection expired), keyboard shortcuts, and multi-host support.
 - Resource usage badges and quota UI, optional Incus KVM VM toggle, Environment egress profiles.
 

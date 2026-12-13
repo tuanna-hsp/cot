@@ -61,6 +61,7 @@ type Session struct {
 	loading    bool
 	images     bool                // the harness accepts images
 	usage      *proto.UsagePayload // latest, not yet stored durably
+	quota      string              // the last quota pools passed on
 
 	conn   *acp.Conn
 	cmd    *exec.Cmd
@@ -369,6 +370,7 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 			SessionCapabilities struct {
 				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
 			} `json:"sessionCapabilities"`
+			Quota json.RawMessage `json:"quota"` // quota/status and quota/status_update
 		} `json:"agentCapabilities"`
 		AgentInfo struct {
 			Name    string `json:"name"`
@@ -452,6 +454,35 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		Modes: sess.Modes, DefaultModeID: before.Current, Config: sess.Config, Resumed: resumed,
 	}, true)
 	s.setState(StateIdle)
+	if q := init.AgentCapabilities.Quota; len(q) > 0 && string(q) != "null" {
+		go s.readQuota()
+	}
+}
+
+// readQuota asks the harness for the account's limits once; it pushes later
+// changes itself with quota/status_update.
+func (s *Session) readQuota() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var res json.RawMessage
+	if err := s.conn.Call(ctx, "quota/status", map[string]any{}, &res); err == nil {
+		s.onQuota(res)
+	}
+}
+
+// onQuota passes on a quota snapshot that differs from the last one.
+func (s *Session) onQuota(raw json.RawMessage) {
+	var q proto.QuotaPayload
+	if json.Unmarshal(raw, &q) != nil || len(q.Pools) == 0 || string(q.Pools) == "null" {
+		return
+	}
+	s.mu.Lock()
+	same := s.quota == string(q.Pools)
+	s.quota = string(q.Pools)
+	s.mu.Unlock()
+	if !same {
+		s.emit(proto.KindQuota, q, true)
+	}
 }
 
 // configOption is the part of an ACP config option needed to apply choices.
@@ -723,6 +754,9 @@ func (s *Session) handle(ctx context.Context, method string, params json.RawMess
 		return nil, nil
 	case "session/request_permission":
 		return s.onPermission(ctx, params)
+	case "quota/status_update":
+		s.onQuota(params)
+		return nil, nil
 	}
 	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not supported by cot: " + method}
 }

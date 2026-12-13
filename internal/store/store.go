@@ -793,16 +793,55 @@ func (s *Store) ListAuthConnections(ctx context.Context, userID string) ([]*Auth
 	return out, rows.Err()
 }
 
-// DeleteAuthConnection removes one connection.
+// DeleteAuthConnection removes one connection and its agent's limits.
 func (s *Store) DeleteAuthConnection(ctx context.Context, userID, harnessID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_quotas WHERE user_id=? AND harness_id=?`, userID, harnessID); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM auth_connections WHERE user_id=? AND harness_id=?`, userID, harnessID)
 	return err
 }
 
-// DeleteAuthConnections removes all of a user's connections.
+// DeleteAuthConnections removes all of a user's connections and limits.
 func (s *Store) DeleteAuthConnections(ctx context.Context, userID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_quotas WHERE user_id=?`, userID); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM auth_connections WHERE user_id=?`, userID)
 	return err
+}
+
+// AgentQuota is the latest plan limits an agent reported for a user.
+type AgentQuota struct {
+	Pools     json.RawMessage `json:"pools"`
+	UpdatedAt string          `json:"updated_at"`
+}
+
+// SetAgentQuota replaces an agent's limits for a user.
+func (s *Store) SetAgentQuota(ctx context.Context, userID, harnessID string, pools json.RawMessage) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_quotas (user_id, harness_id, pools_json, updated_at) VALUES (?,?,?,?)
+		ON CONFLICT (user_id, harness_id) DO UPDATE SET pools_json=excluded.pools_json, updated_at=excluded.updated_at`, userID, harnessID, string(pools), now())
+	return err
+}
+
+// ListAgentQuotas returns a user's limits by harness.
+func (s *Store) ListAgentQuotas(ctx context.Context, userID string) (map[string]*AgentQuota, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT harness_id, pools_json, updated_at FROM agent_quotas WHERE user_id=?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]*AgentQuota{}
+	for rows.Next() {
+		var h, pools string
+		q := &AgentQuota{}
+		if err := rows.Scan(&h, &pools, &q.UpdatedAt); err != nil {
+			return nil, err
+		}
+		q.Pools = json.RawMessage(pools)
+		out[h] = q
+	}
+	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------------------

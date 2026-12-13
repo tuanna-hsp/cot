@@ -9,6 +9,7 @@ import { Totals } from "./Changes";
 import { GitActions } from "./GitActions";
 import { Composer } from "./Composer";
 import { ContextMeter, OptionSelects } from "./Options";
+import { PlanMeter } from "./PlanLimits";
 import { ariaKeys, keyCaps, mac, shortcuts, useCommands, useShortcut } from "../lib/keys";
 
 // ---------------------------------------------------------------------------
@@ -503,6 +504,7 @@ export function Thread({ id }: { id: string }) {
       id,
       (e) => {
         dispatch(e);
+        if (e.kind === "agent.quota") qc.invalidateQueries({ queryKey: ["auth"] });
         if (e.kind === "session.changes") for (const k of ["changes", "tree", "file"]) qc.invalidateQueries({ queryKey: [k, id] });
         if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes", "session.queue"].includes(e.kind)) {
           qc.invalidateQueries({ queryKey: ["session", id] });
@@ -684,6 +686,7 @@ export function Thread({ id }: { id: string }) {
           onMode={(m) => setMode.mutate(m)}
         />
         <span className="ml-auto" />
+        <PlanMeter harness={sess.data?.harness} />
         <ContextMeter
           usage={st.usage ?? sess.data?.usage}
           busy={running || status === "starting" || compact.isPending}

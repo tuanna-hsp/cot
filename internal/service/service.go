@@ -1015,6 +1015,7 @@ type AuthStatus struct {
 	harness.Harness
 	Connection *store.AuthConnection `json:"connection,omitempty"`
 	Checkable  bool                  `json:"checkable,omitempty"` // CheckAuth can ask the provider
+	Quota      *store.AgentQuota     `json:"quota,omitempty"`     // the plan limits the agent last reported
 }
 
 // ListAuth lists harnesses and the actor's connections.
@@ -1030,6 +1031,10 @@ func (s *Service) ListAuth(ctx context.Context, actor *store.User) ([]AuthStatus
 	for _, c := range conns {
 		byID[c.HarnessID] = c
 	}
+	quotas, err := s.Store.ListAgentQuotas(ctx, actor.ID)
+	if err != nil {
+		return nil, err
+	}
 	var out []AuthStatus
 	for _, h := range s.Harnesses.List() {
 		if !h.Credentialed() {
@@ -1044,7 +1049,11 @@ func (s *Service) ListAuth(ctx context.Context, actor *store.User) ([]AuthStatus
 				c = &store.AuthConnection{UserID: actor.ID, HarnessID: h.ID, Strategy: string(h.Strategy), Status: "unverified"}
 			}
 		}
-		out = append(out, AuthStatus{Harness: h, Connection: c, Checkable: h.ID == "gh" || keycheck.Checks(h.ID)})
+		st := AuthStatus{Harness: h, Connection: c, Checkable: h.ID == "gh" || keycheck.Checks(h.ID)}
+		if c != nil {
+			st.Quota = quotas[h.ID]
+		}
+		out = append(out, st)
 	}
 	return out, nil
 }

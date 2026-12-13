@@ -38,6 +38,7 @@ const (
 	KindCommandsUpdated = "session.commands"
 	KindConfigUpdated   = "session.config" // model, effort, ... (ConfigPayload)
 	KindUsage           = "session.usage"  // context usage; also sent ephemerally
+	KindQuota           = "agent.quota"    // the account's plan limits (QuotaPayload)
 )
 
 // Event is one normalized session event.
@@ -114,6 +115,12 @@ type ConfigPayload struct {
 }
 
 // UsagePayload is how much of the context window is in use, in tokens.
+// QuotaPayload is an agent's ACP quota snapshot: pools of meters, such as a
+// plan's 5-hour and weekly limits, with the used percent and reset time.
+type QuotaPayload struct {
+	Pools json.RawMessage `json:"pools"`
+}
+
 type UsagePayload struct {
 	Used int64           `json:"used"`
 	Size int64           `json:"size"`

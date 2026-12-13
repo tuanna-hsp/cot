@@ -35,6 +35,7 @@ type agent struct {
 	conn     *acp.Conn
 	mu       sync.Mutex
 	sessions map[string]*session
+	prompts  int // across sessions, for the pretend plan limit
 	// Delay between streamed chunks.
 	Delay time.Duration
 }
@@ -64,10 +65,12 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 	case "initialize":
 		return map[string]any{
 			"protocolVersion":   acp.ProtocolVersion,
-			"agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}},
+			"agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}, "quota": map[string]any{}},
 			"agentInfo":         map[string]string{"name": "cot-echo", "version": "1"},
 			"authMethods":       []any{},
 		}, nil
+	case "quota/status":
+		return a.quota(), nil
 	case "session/new":
 		var p struct {
 			Cwd string `json:"cwd"`
@@ -168,6 +171,10 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		a.mu.Unlock()
 		defer cancel()
 		reason := a.turn(tctx, p.SessionID, s, turn, mode, strings.Join(text, " "))
+		a.mu.Lock()
+		a.prompts++
+		a.mu.Unlock()
+		_ = a.conn.Notify("quota/status_update", a.quota())
 		return map[string]any{"stopReason": reason}, nil
 	}
 	return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
@@ -195,6 +202,22 @@ func (a *agent) usage(sid string, s *session, add int) {
 	used := s.used
 	a.mu.Unlock()
 	a.update(sid, map[string]any{"sessionUpdate": "usage_update", "used": used, "size": 40000})
+}
+
+// quota is a pretend plan: each prompt uses a fifth of the 5-hour limit.
+func (a *agent) quota() map[string]any {
+	a.mu.Lock()
+	used := min(100, 20*a.prompts)
+	a.mu.Unlock()
+	status := "ok"
+	if used >= 80 {
+		status = "warning"
+	}
+	reset := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	return map[string]any{"pools": []any{map[string]any{"poolId": "plan", "label": "Plan usage", "state": "available", "meters": []any{
+		map[string]any{"meterId": "five_hour", "label": "5-hour limit", "usedPercent": used, "window": "PT5H", "resetsAt": reset, "status": status},
+		map[string]any{"meterId": "seven_day", "label": "Weekly limit", "usedPercent": used / 4, "window": "P7D", "status": "ok"},
+	}}}}
 }
 
 func (a *agent) get(id string) *session {

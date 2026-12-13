@@ -390,6 +390,14 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 		}
 	case proto.KindUsage:
 		_ = s.Store.UpdateSession(ctx, sessionID, store.SessionUpdate{Usage: ev.Payload})
+	case proto.KindQuota:
+		// The limits are the account's, so they outlive the session.
+		var p proto.QuotaPayload
+		if json.Unmarshal(ev.Payload, &p) == nil && json.Valid(p.Pools) {
+			if e, err := s.Store.GetSession(ctx, sessionID); err == nil {
+				_ = s.Store.SetAgentQuota(ctx, e.OwnerUserID, e.HarnessID, p.Pools)
+			}
+		}
 	case proto.KindModeChanged:
 		var p struct {
 			ModeID string `json:"mode_id"`

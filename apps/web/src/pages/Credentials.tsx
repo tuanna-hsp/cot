@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, post, put, type AuthStatus } from "../lib/api";
 import { BrandIcon } from "../components/BrandIcon";
+import { PlanMeters } from "../components/PlanLimits";
 import { Terminal } from "../components/Terminal";
 import { Badge, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Panel, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 
@@ -87,6 +88,7 @@ function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => 
           <Badge status={c.status} tone={tone[c.status as keyof typeof tone]}>{statusText[c.status]}</Badge>
         </div>
         <p className="truncate text-caption text-ink-soft">{meta(h, c)}</p>
+        <PlanMeters a={h} className="mt-1" />
       </div>
       {h.login_cmd
         ? <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={signIn}>{broken(c) ? "Sign in" : "Sign in again"}</Button>
