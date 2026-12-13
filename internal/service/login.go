@@ -47,7 +47,7 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 	if len(h.LoginCmd) == 0 {
 		return nil, invalid("%s has no sign-in: %s", h.DisplayName, h.LoginHint)
 	}
-	envName, err := s.loginEnvironment(ctx, h)
+	envName, err := s.loginEnvironment(ctx, actor, h)
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +167,16 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 // loginEnvironment picks the environment whose newest snapshot is known to
 // have the harness's CLI, the most recent one. Without one, it tries a
 // snapshot from before Cot recorded agents.
-func (s *Service) loginEnvironment(ctx context.Context, h harness.Harness) (string, error) {
+func (s *Service) loginEnvironment(ctx context.Context, actor *store.User, h harness.Harness) (string, error) {
 	envs, err := s.Store.ListEnvironments(ctx)
 	if err != nil {
 		return "", err
 	}
 	var known, unknown, knownAt, unknownAt string
 	for _, t := range envs {
+		if _, err := s.usableRunner(ctx, actor, t.OriginRunnerID); err != nil {
+			continue
+		}
 		sn, err := s.Store.GetSnapshot(ctx, t.ID, "")
 		if err != nil {
 			continue

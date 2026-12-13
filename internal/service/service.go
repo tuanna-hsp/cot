@@ -4,6 +4,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,8 @@ import (
 	"github.com/tuanna-hsp/cot/internal/ident"
 	"github.com/tuanna-hsp/cot/internal/keycheck"
 	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/pool"
+	"github.com/tuanna-hsp/cot/internal/runner/remote"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
@@ -57,9 +60,17 @@ type Service struct {
 	GitHub    github.Client
 	Keys      keycheck.Checker // asks OpenAI and Google about their keys
 	Secrets   seal.Box
+	// Pool, if set, is Runner too and holds the remote runners.
+	Pool *pool.Pool
+	// RunnerDial connects to remote runners (default: the host's network).
+	RunnerDial remote.Dialer
+	// PublicURL is cotd's address in the tailnet, once it has joined.
+	PublicURL func() string
 
-	liveOnce sync.Once
-	live     *live
+	liveOnce    sync.Once
+	live        *live
+	runnersOnce sync.Once
+	runners     *runnerConns
 }
 
 func (s *Service) environmentRes(t *store.Environment) authz.Resource {
@@ -108,13 +119,32 @@ func (s *Service) ListRunners(ctx context.Context, actor *store.User) ([]*store.
 	if err := s.RegisterRunner(ctx); err != nil {
 		s.Log.Warn("runner refresh failed", "err", err)
 	}
-	return s.Store.ListRunners(ctx)
+	rs, err := s.Store.ListRunners(ctx)
+	if err != nil || actor.Role == store.RoleAdmin {
+		return rs, err
+	}
+	// Members see the runners they may use, without how they are set up.
+	out := []*store.Runner{}
+	for _, r := range rs {
+		if r.Allows(actor.ID) {
+			r.Addr, r.Users = "", nil
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // Reconcile aligns sandbox and environment statuses with the runner after a
 // restart.
 func (s *Service) Reconcile(ctx context.Context) error {
-	insts, err := s.Runner.ListInstances(ctx)
+	var insts []runner.InstanceState
+	var missed []string
+	var err error
+	if s.Pool != nil {
+		insts, missed, err = s.Pool.ListAll(ctx)
+	} else {
+		insts, err = s.Runner.ListInstances(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -122,11 +152,24 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for _, i := range insts {
 		seen[i.Ref] = i.Status
 	}
+	// An offline runner's instances are not missing, only out of reach.
+	away := map[string]bool{}
+	if rs, err := s.Store.ListRunners(ctx); err == nil {
+		for _, r := range rs {
+			away[r.ID] = r.Mode == store.RunnerRemote && r.Status != store.RunnerOnline
+		}
+	}
+	for _, id := range missed {
+		away[id] = true
+	}
 	sbxs, err := s.Store.ListSandboxes(ctx, "")
 	if err != nil {
 		return err
 	}
 	for _, x := range sbxs {
+		if away[x.RunnerID] {
+			continue
+		}
 		st, ok := seen[x.DriverRef]
 		if x.Managed {
 			// cotd stopped between creating a sandbox and its session.
@@ -158,6 +201,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, t := range envs {
+		if away[t.OriginRunnerID] {
+			continue
+		}
 		st, ok := seen[t.DriverRef]
 		switch {
 		case !ok:
@@ -406,6 +452,8 @@ type CreateEnvironmentReq struct {
 	VM    bool   `json:"vm,omitempty"`
 	// Agents are the agent CLIs to install: nil means all, an empty list none.
 	Agents []string `json:"agents"`
+	// Runner is the name of the runner to make it on; empty is this machine.
+	Runner string `json:"runner,omitempty"`
 }
 
 // CreateEnvironment creates an environment and its first snapshot; the creator
@@ -431,8 +479,12 @@ func (s *Service) CreateEnvironment(ctx context.Context, actor *store.User, req 
 	if req.VM {
 		typ = "vm"
 	}
+	rn, err := s.usableRunner(ctx, actor, cmp.Or(req.Runner, s.RunnerID))
+	if err != nil {
+		return nil, err
+	}
 	t := &store.Environment{
-		ID: ident.Random(8), Name: req.Name, OriginRunnerID: s.RunnerID, InstanceType: typ, Image: req.Image,
+		ID: ident.Random(8), Name: req.Name, OriginRunnerID: rn.ID, InstanceType: typ, Image: req.Image,
 		Status: store.EnvironmentCreating, DriverRef: "env-" + req.Name, CreatedByUserID: actor.ID, Maintainers: []string{actor.ID},
 	}
 	if err := s.Store.CreateEnvironment(ctx, t); err != nil {
@@ -442,7 +494,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, actor *store.User, req 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Minute)
 	defer cancel()
 	s.Audit.Record(ctx, actor.ID, "environment.create", "environment", t.Name, map[string]any{"image": req.Image, "type": typ, "agents": agents})
-	err = s.Runner.CreateEnvironment(ctx, runner.CreateEnvironmentReq{Ref: t.DriverRef, Image: req.Image, VM: req.VM})
+	err = s.Runner.CreateEnvironment(ctx, runner.CreateEnvironmentReq{Runner: rn.ID, Ref: t.DriverRef, Image: req.Image, VM: req.VM})
 	if err == nil {
 		if err = s.installAgents(ctx, t, agents); err != nil {
 			err = fmt.Errorf("%w\nTry again, or leave that agent out", err)
@@ -697,7 +749,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req Cre
 		return nil, err
 	}
 	scan, _ := json.Marshal(map[string]any{"ok": true, "overridden": res.Overridden, "scan_ms": res.ScanMS})
-	sn := &store.Snapshot{ID: ident.Random(8), EnvironmentID: t.ID, OriginRunnerID: s.RunnerID, Label: req.Label,
+	sn := &store.Snapshot{ID: ident.Random(8), EnvironmentID: t.ID, OriginRunnerID: t.OriginRunnerID, Label: req.Label,
 		DriverSnapshotRef: res.Ref, ScanResultJSON: string(scan), Notes: req.Notes, Repos: repos, Agents: agents, CreatedByUserID: actor.ID}
 	if err := s.Store.CreateSnapshot(ctx, sn); err != nil {
 		_ = s.Runner.DeleteSnapshot(context.WithoutCancel(ctx), t.DriverRef, req.Label)
@@ -817,7 +869,10 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 		lim.DiskSize = req.Limits.DiskSize
 	}
 	limJSON, _ := json.Marshal(lim)
-	x := &store.Sandbox{ID: ident.Random(8), EnvironmentID: t.ID, SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
+	if _, err := s.usableRunner(ctx, actor, t.OriginRunnerID); err != nil {
+		return nil, err
+	}
+	x := &store.Sandbox{ID: ident.Random(8), EnvironmentID: t.ID, SnapshotID: sn.ID, RunnerID: t.OriginRunnerID, OwnerUserID: actor.ID, Name: req.Name,
 		DriverRef: "sbx-" + ident.Random(6), Status: store.SandboxProvisioning, LimitsJSON: string(limJSON), Managed: req.managed}
 	if err := s.Store.CreateSandbox(ctx, x, actor.MaxRunningSandboxes); err != nil {
 		return nil, err

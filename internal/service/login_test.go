@@ -144,10 +144,10 @@ func TestLoginRefusals(t *testing.T) {
 	// An environment known to have the agent wins over a newer, unknown one.
 	e.fr.ExecHook = func(string, runner.ExecReq) (runner.ExecResult, error) { return runner.ExecResult{}, errors.New("no") }
 	e.environment(t, e.alice, "unknown")
-	if env, err := e.svc.loginEnvironment(ctx, e.svc.Harnesses["codex"]); err != nil || env != "myapp" {
+	if env, err := e.svc.loginEnvironment(ctx, e.alice, e.svc.Harnesses["codex"]); err != nil || env != "myapp" {
 		t.Fatalf("picked %q %v", env, err)
 	}
-	if env, err := e.svc.loginEnvironment(ctx, e.svc.Harnesses["claude"]); err != nil || env != "unknown" {
+	if env, err := e.svc.loginEnvironment(ctx, e.alice, e.svc.Harnesses["claude"]); err != nil || env != "unknown" {
 		t.Fatalf("without a known one: %q %v", env, err)
 	}
 	if _, err := e.svc.Login(ctx, e.alice, "gh", LoginReq{}); !errors.Is(err, ErrInvalid) {

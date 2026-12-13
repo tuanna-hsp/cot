@@ -36,6 +36,9 @@ type Config struct {
 	controlURL string
 	cert       func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	ready      func(*tsnet.Server)
+	// OnUp is called once the node is up, with its URL and a way to dial
+	// other nodes through it.
+	OnUp func(url string, dial func(ctx context.Context, network, addr string) (net.Conn, error))
 }
 
 // Serve joins the tailnet and serves until ctx ends. The first time, it logs a
@@ -106,6 +109,13 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	if cfg.ready != nil {
 		cfg.ready(ts)
+	}
+	if cfg.OnUp != nil {
+		scheme := "http://"
+		if cert != nil {
+			scheme = "https://"
+		}
+		cfg.OnUp(scheme+name, ts.Dial)
 	}
 	select {
 	case <-ctx.Done():

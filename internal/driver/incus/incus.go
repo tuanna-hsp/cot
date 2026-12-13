@@ -54,7 +54,11 @@ const (
 	// AgentPort is the agent's loopback port inside every instance.
 	AgentPort = 7701
 
-	cfgKind     = "user.cot.kind"
+	cfgKind = "user.cot.kind"
+	// cfgRunner names the runner that made an instance, so that two
+	// runners can share one Incus (as in tests). Older instances have none
+	// and belong to the runner named "local".
+	cfgRunner   = "user.cot.runner"
 	cfgOwner    = "user.cot.owner"
 	cfgSnapshot = "user.cot.snapshot"
 
@@ -373,6 +377,11 @@ func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
 // the host gains an address before the ACL is refreshed.
 func (d *Driver) ensureInputGuard() error {
 	br := d.cfg.SandboxBridge
+	// One table per bridge, so that two runners on one host keep theirs.
+	table := NFTable
+	if br != "twbxbr0" {
+		table += "_" + br
+	}
 	rules := fmt.Sprintf(`table inet %[1]s
 delete table inet %[1]s
 table inet %[1]s {
@@ -383,7 +392,7 @@ table inet %[1]s {
 		iifname %[2]q drop
 	}
 }
-`, NFTable, br)
+`, table, br)
 	cmd := exec.Command("nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(rules)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -404,7 +413,7 @@ func (d *Driver) ListInstances(ctx context.Context) ([]runner.InstanceState, err
 	var out []runner.InstanceState
 	for _, i := range insts {
 		kind := i.Config[cfgKind]
-		if kind == "" {
+		if kind == "" || !d.mine(i.Config) {
 			continue
 		}
 		out = append(out, runner.InstanceState{
@@ -412,6 +421,12 @@ func (d *Driver) ListInstances(ctx context.Context) ([]runner.InstanceState, err
 		})
 	}
 	return out, nil
+}
+
+// mine reports whether this runner made the instance.
+func (d *Driver) mine(config map[string]string) bool {
+	r := config[cfgRunner]
+	return r == d.cfg.Name || (r == "" && d.cfg.Name == "local")
 }
 
 func (d *Driver) wrapNotFound(err error) error {
@@ -568,6 +583,7 @@ func (d *Driver) CreateEnvironment(ctx context.Context, req runner.CreateEnviron
 				"security.syscalls.intercept.mknod":    "true",
 				"security.syscalls.intercept.setxattr": "true",
 				cfgKind:                                "environment",
+				cfgRunner:                              d.cfg.Name,
 			},
 			Devices: map[string]map[string]string{
 				"root": {"type": "disk", "path": "/", "pool": d.cfg.Pool},
@@ -821,6 +837,7 @@ func (d *Driver) Clone(ctx context.Context, req runner.CloneReq) (runner.CloneRe
 	config := map[string]string{
 		"security.idmap.isolated": "true",
 		cfgKind:                   "sandbox",
+		cfgRunner:                 d.cfg.Name,
 		cfgOwner:                  req.Owner,
 		cfgSnapshot:               req.SnapshotRef,
 	}
@@ -1030,7 +1047,7 @@ func (d *Driver) serveRunningEgress() error {
 		return err
 	}
 	for _, i := range insts {
-		if i.Config[cfgKind] == "sandbox" && strings.EqualFold(i.Status, "running") {
+		if i.Config[cfgKind] == "sandbox" && d.mine(i.Config) && strings.EqualFold(i.Status, "running") {
 			if err := d.servePolicy(i.Name, policyOf(i.Config)); err != nil {
 				return fmt.Errorf("%s: %w", i.Name, err)
 			}
@@ -1206,6 +1223,14 @@ func (d *Driver) HasVaultFile(_ context.Context, owner, harnessID, name string) 
 
 func (d *Driver) RemoveVaultHarness(ctx context.Context, owner, harnessID string) error {
 	return d.vault.RemoveHarness(owner, harnessID)
+}
+
+func (d *Driver) ExportVault(_ context.Context, owner, harnessID string, names []string) (map[string][]byte, error) {
+	return d.vault.Export(owner, harnessID, names)
+}
+
+func (d *Driver) ImportVault(_ context.Context, owner, harnessID string, files map[string][]byte) error {
+	return d.vault.Import(owner, harnessID, files)
 }
 
 func (d *Driver) WipeUserVault(ctx context.Context, owner string) error {

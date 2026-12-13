@@ -184,6 +184,7 @@ The architecture must keep clean extension seams from v1 for:
 
 - **Multi-Device Runner Pool:**
   - **Runner Abstraction (v1 seam):** `cotd` talks to all sandboxes exclusively through an explicit `Runner` interface (shipping with an embedded local Incus runner in v1 so single-box setup remains zero-config).
+  - *(Built 2026-12-14: remote Linux runners that join with an admin's one-time token, have a per-runner user allowlist, and are picked when an environment is made. Label scheduling and snapshot replication are not built.)*
   - **Remote Runners & Label Scheduling (v1.5/v2):** Standalone `cot-runner` nodes join outbound over Tailscale with an admin-issued join token, advertise OS/arch/hardware labels (`linux`, `amd64`, `gpu`, `macos`, `xcode`) and live capacity, declare which users may schedule onto them, and tunnel ACP/PTY traffic back to `cotd`.
   - **Snapshot Replication & Pluggable Drivers (v2):** Lazy incremental snapshot sync between compatible Incus runners (over Tailscale or object storage), plus additional drivers such as **Tart** (APFS CoW macOS VMs) or cloud-burst sandboxes.
   - **Cross-Runner Auth & Offline Resilience (v2):** Sync encrypted per-user auth bundles from `cotd` only to runners the user is allowed on (with user-runner affinity to avoid OAuth refresh races, graduating to the Credential Injection Proxy); keep session transcripts readable when a runner goes offline.

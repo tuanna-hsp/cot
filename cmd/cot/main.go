@@ -31,7 +31,7 @@ const usage = `cot: drive isolated, replicated dev environments
 Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
-  environment  create <name> [--image debian/12] [--agents claude,codex|none] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
+  environment  create <name> [--image debian/12] [--agents claude,codex|none] [--runner NAME] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
                egress <name> open | allowlist [host ...]
             agents <name> [--agents claude,codex|all] | lock <name> | unlock <name> [--force] | rm <name>
             maintainer add|rm <name> <user>
@@ -42,7 +42,7 @@ Usage: cot [--socket PATH] [--json] <command> ...
             start <name> | stop <name> | rm <name>
   auth      ls | login <harness> | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
   harness   ls
-  runner    ls
+  runner    ls | add <name> [--users alice,bob] | users <name> [alice,bob] | rm <name>
   user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--git-name ..] [--git-email ..]
             ls | set-role <id> <role> | set-tailscale <id> [login] | rm <id>   (admin)
   audit     [--limit 50]   (admin)
@@ -180,16 +180,7 @@ func (a *cli) run(args []string) (int, error) {
 			}
 		})
 	case "runner", "runners":
-		var rs []store.Runner
-		if err := a.do("GET", "/api/v1/runners", nil, &rs); err != nil {
-			return 1, err
-		}
-		return 0, a.print(rs, func(w *tabwriter.Writer) {
-			fmt.Fprintln(w, "NAME\tMODE\tDRIVER\tOS/ARCH\tSTATUS\tLABELS")
-			for _, r := range rs {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s/%s\t%s\t%s\n", r.Name, r.Mode, r.Driver, r.OS, r.Arch, r.Status, r.LabelsJSON)
-			}
-		})
+		return 0, a.runner(sub, args)
 	case "user", "users":
 		return 0, a.user(sub, args)
 	case "audit":
@@ -250,6 +241,7 @@ func (a *cli) environment(sub string, args []string) error {
 	force := fs.Bool("force", false, "break another user's lock (admin)")
 	user := fs.String("user", "root", "shell user: root or dev")
 	agents := fs.String("agents", "", "agents to install: a list such as claude,codex, or all or none")
+	onRunner := fs.String("runner", "", "make it on this remote runner (default: this machine)")
 	pos, rest, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -264,11 +256,11 @@ func (a *cli) environment(sub string, args []string) error {
 	}
 	switch sub {
 	case "create":
-		if err := need(pos, 1, "cot environment create <name> [--image debian/12] [--agents claude,codex|none]"); err != nil {
+		if err := need(pos, 1, "cot environment create <name> [--image debian/12] [--agents claude,codex|none] [--runner NAME]"); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "creating environment %s from %s (first use downloads the image)...\n", pos[0], *image)
-		return one(a.do("POST", base, service.CreateEnvironmentReq{Name: pos[0], Image: *image, Agents: agentList(*agents)}, &t))
+		return one(a.do("POST", base, service.CreateEnvironmentReq{Name: pos[0], Image: *image, Agents: agentList(*agents), Runner: *onRunner}, &t))
 	case "ls", "list", "":
 		var ts []store.Environment
 		if err := a.do("GET", base, nil, &ts); err != nil {
@@ -532,6 +524,68 @@ func (a *cli) auth(sub string, args []string) error {
 		return a.do("DELETE", "/api/v1/auth/"+pos[0], nil, nil)
 	}
 	return fmt.Errorf("unknown auth command %q", sub)
+}
+
+func (a *cli) runner(sub string, args []string) error {
+	fs := flag.NewFlagSet("runner", flag.ContinueOnError)
+	users := fs.String("users", "", "who may use it, comma-separated (default: everyone)")
+	pos, _, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	list := func(v string) []string {
+		return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	base := "/api/v1/runners"
+	switch sub {
+	case "", "ls", "list":
+		var rs []store.Runner
+		if err := a.do("GET", base, nil, &rs); err != nil {
+			return err
+		}
+		return a.print(rs, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, "NAME\tMODE\tOS/ARCH\tSTATUS\tADDRESS\tUSERS")
+			for _, r := range rs {
+				who := strings.Join(r.Users, ",")
+				if who == "" {
+					who = "everyone"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\t%s\t%s\n", r.Name, r.Mode, r.OS, r.Arch, r.Status, r.Addr, who)
+			}
+		})
+	case "add":
+		if err := need(pos, 1, "cot runner add <name> [--users alice,bob]"); err != nil {
+			return err
+		}
+		var inv service.RunnerInvite
+		if err := a.do("POST", base, service.AddRunnerReq{Name: pos[0], Users: list(*users)}, &inv); err != nil {
+			return err
+		}
+		if a.json {
+			return a.print(inv, nil)
+		}
+		fmt.Fprintf(a.out, "On the new machine, within an hour, as root:\n\n  cot-runner join --server <this cotd's URL> --token %s --listen <its tailscale ip>:7790\n  systemctl enable --now cot-runner\n", inv.Token)
+		return nil
+	case "users":
+		if len(pos) < 1 || len(pos) > 2 {
+			return errors.New("usage: cot runner users <name> [alice,bob] (none: everyone)")
+		}
+		var who []string
+		if len(pos) == 2 {
+			who = list(pos[1])
+		}
+		var r store.Runner
+		if err := a.do("PUT", base+"/"+pos[0]+"/users", map[string][]string{"users": who}, &r); err != nil {
+			return err
+		}
+		return a.print(r, nil)
+	case "rm", "remove":
+		if err := need(pos, 1, "cot runner rm <name>"); err != nil {
+			return err
+		}
+		return a.do("DELETE", base+"/"+pos[0], nil, nil)
+	}
+	return fmt.Errorf("unknown runner command %q", sub)
 }
 
 func (a *cli) user(sub string, args []string) error {

@@ -70,6 +70,11 @@ type Runner interface {
 	// HasVaultFile reports whether a credential file exists.
 	HasVaultFile(ctx context.Context, owner, harnessID, name string) bool
 	RemoveVaultHarness(ctx context.Context, owner, harnessID string) error
+	// ExportVault and ImportVault move a user's directory login between
+	// runners: the named files of the harness's vault. Import deletes the
+	// files whose value is nil and leaves the others.
+	ExportVault(ctx context.Context, owner, harnessID string, names []string) (map[string][]byte, error)
+	ImportVault(ctx context.Context, owner, harnessID string, files map[string][]byte) error
 	WipeUserVault(ctx context.Context, owner string) error
 
 	// Exec runs a short command and collects its output.
@@ -120,9 +125,12 @@ type Limits struct {
 
 // CreateEnvironmentReq creates an Environment instance from a base image.
 type CreateEnvironmentReq struct {
-	Ref   string
-	Image string // e.g. "debian/12" on images.linuxcontainers.org
-	VM    bool
+	// Runner is the ID of the runner to make it on ("" or "local": the
+	// embedded one). Only the pool reads it.
+	Runner string
+	Ref    string
+	Image  string // e.g. "debian/12" on images.linuxcontainers.org
+	VM     bool
 }
 
 // SnapshotReq snapshots an Environment.
@@ -197,7 +205,7 @@ type AttachReq struct {
 	Width   int
 	Height  int
 	// Resize delivers terminal size changes while attached (may be nil).
-	Resize <-chan WindowSize
+	Resize <-chan WindowSize `json:"-"`
 }
 
 // WindowSize is a terminal size in cells.

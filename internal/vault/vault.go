@@ -7,10 +7,14 @@
 package vault
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 )
 
 // SandboxUID is the uid the harness runs as inside every sandbox ("dev").
@@ -116,4 +120,70 @@ func (v Vault) RemoveHarness(userID, harness string) error {
 		return err
 	}
 	return os.RemoveAll(p)
+}
+
+// Export reads the named credential files of a user's harness. A sandbox can
+// write there, so it follows no links. Missing files are left out.
+func (v Vault) Export(userID, harness string, names []string) (map[string][]byte, error) {
+	p, err := v.Path(userID, harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, name := range names {
+		if filepath.Base(name) != name || name == "." || name == ".." {
+			return nil, fmt.Errorf("vault: invalid file name %q", name)
+		}
+		f, err := os.OpenFile(filepath.Join(p, name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		st, err := f.Stat()
+		if err == nil && !st.Mode().IsRegular() {
+			err = fmt.Errorf("vault: %s is not a file", name)
+		}
+		var b []byte
+		if err == nil {
+			b, err = io.ReadAll(io.LimitReader(f, maxFile+1))
+		}
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > maxFile {
+			return nil, fmt.Errorf("vault: %s is larger than %d MiB", name, maxFile>>20)
+		}
+		out[name] = b
+	}
+	return out, nil
+}
+
+// maxFile bounds one credential file.
+const maxFile = 8 << 20
+
+// Import writes credential files as Export read them; a nil value deletes
+// the file. Other files stay.
+func (v Vault) Import(userID, harness string, files map[string][]byte) error {
+	for name, b := range files {
+		if b == nil {
+			p, err := v.Path(userID, harness)
+			if err != nil {
+				return err
+			}
+			if filepath.Base(name) != name || name == "." || name == ".." {
+				return fmt.Errorf("vault: invalid file name %q", name)
+			}
+			if err := os.Remove(filepath.Join(p, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err := v.WriteFile(userID, harness, name, b); err != nil {
+			return err
+		}
+	}
+	return nil
 }

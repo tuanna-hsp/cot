@@ -141,6 +141,43 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListRunners(r.Context(), u)
 	}))
+	m.HandleFunc("POST "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.AddRunnerReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.AddRunner(r.Context(), u, req)
+	}))
+	m.HandleFunc("PUT "+v+"/runners/{name}/users", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Users []string `json:"users"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetRunnerUsers(r.Context(), u, r.PathValue("name"), req.Users)
+	}))
+	m.HandleFunc("DELETE "+v+"/runners/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.RemoveRunner(r.Context(), u, r.PathValue("name"))
+	}))
+	// A machine joining as a runner is no user: its one-time token is the
+	// proof, so this route skips identity.
+	m.HandleFunc("POST "+v+"/runners/join", func(w http.ResponseWriter, r *http.Request) {
+		var req service.JoinReq
+		err := decode(r, &req)
+		var out *service.JoinResult
+		if err == nil {
+			out, err = svc.JoinRunner(r.Context(), req)
+		}
+		if err != nil {
+			status, body := toError(err)
+			s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "status", status, "err", err)
+			writeJSON(w, status, body)
+			return
+		}
+		s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "runner", out.Name, "status", 200)
+		writeJSON(w, http.StatusOK, out)
+	})
 	m.HandleFunc("GET "+v+"/harnesses", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		if err := authz.Can(u, authz.ReadShared, authz.Resource{}); err != nil {
 			return nil, err

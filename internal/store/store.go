@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -271,6 +272,26 @@ type Runner struct {
 	Status     string `json:"status"`
 	Capacity   string `json:"capacity_json"`
 	LastSeenAt string `json:"last_seen_at"`
+	// Addr is where cotd reaches a remote runner; Secret proves cotd to it,
+	// sealed.
+	Addr   string `json:"addr,omitempty"`
+	Secret []byte `json:"-"`
+	// Users may start sessions on it; empty is everyone.
+	Users []string `json:"users"`
+	Error string   `json:"error,omitempty"` // why it is offline
+}
+
+// Runner modes and statuses.
+const (
+	RunnerEmbedded = "embedded"
+	RunnerRemote   = "remote"
+	RunnerOnline   = "online"
+	RunnerOffline  = "offline"
+)
+
+// Allows reports whether user may use the runner.
+func (r *Runner) Allows(user string) bool {
+	return len(r.Users) == 0 || slices.Contains(r.Users, user)
 }
 
 // UpsertRunner records a runner heartbeat.
@@ -284,22 +305,132 @@ func (s *Store) UpsertRunner(ctx context.Context, r *Runner) error {
 	return mapErr(err)
 }
 
-// ListRunners lists runners.
-func (s *Store) ListRunners(ctx context.Context) ([]*Runner, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, mode, driver, os, arch, labels_json, status, capacity_json, last_seen_at FROM runners ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
+const runnerCols = `id, name, mode, driver, os, arch, labels_json, status, capacity_json, last_seen_at, addr, secret, users_json, error`
+
+func scanRunners(rows *sql.Rows) ([]*Runner, error) {
 	defer rows.Close()
 	var out []*Runner
 	for rows.Next() {
 		var r Runner
-		if err := rows.Scan(&r.ID, &r.Name, &r.Mode, &r.Driver, &r.OS, &r.Arch, &r.LabelsJSON, &r.Status, &r.Capacity, &r.LastSeenAt); err != nil {
+		var users string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Mode, &r.Driver, &r.OS, &r.Arch, &r.LabelsJSON, &r.Status, &r.Capacity, &r.LastSeenAt, &r.Addr, &r.Secret, &users, &r.Error); err != nil {
 			return nil, err
 		}
+		r.Users = []string{}
+		_ = json.Unmarshal([]byte(users), &r.Users)
 		out = append(out, &r)
 	}
 	return out, rows.Err()
+}
+
+// ListRunners lists runners.
+func (s *Store) ListRunners(ctx context.Context) ([]*Runner, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runnerCols+` FROM runners ORDER BY mode, name`)
+	if err != nil {
+		return nil, err
+	}
+	return scanRunners(rows)
+}
+
+// GetRunner returns a runner by ID or name.
+func (s *Store) GetRunner(ctx context.Context, idOrName string) (*Runner, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runnerCols+` FROM runners WHERE id=? OR name=?`, idOrName, idOrName)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanRunners(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return out[0], nil
+}
+
+// AddRemoteRunner records a runner that joined.
+func (s *Store) AddRemoteRunner(ctx context.Context, r *Runner) error {
+	r.LastSeenAt = now()
+	users, _ := json.Marshal(r.Users)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runners (id, name, mode, driver, os, arch, labels_json, status, capacity_json, last_seen_at, created_at, addr, secret, users_json)
+		VALUES (?,?,'remote',?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Name, r.Driver, r.OS, r.Arch, r.LabelsJSON, r.Status, r.Capacity, r.LastSeenAt, r.LastSeenAt, r.Addr, r.Secret, string(users))
+	return mapErr(err)
+}
+
+// SetRunnerHealth records whether a remote runner answered.
+func (s *Store) SetRunnerHealth(ctx context.Context, r *Runner) error {
+	q := `UPDATE runners SET status=?, error=? WHERE id=?`
+	args := []any{r.Status, r.Error, r.ID}
+	if r.Status == RunnerOnline {
+		r.LastSeenAt = now()
+		q = `UPDATE runners SET status=?, error=?, driver=?, os=?, arch=?, labels_json=?, capacity_json=?, last_seen_at=? WHERE id=?`
+		args = []any{r.Status, r.Error, r.Driver, r.OS, r.Arch, r.LabelsJSON, r.Capacity, r.LastSeenAt, r.ID}
+	}
+	_, err := s.db.ExecContext(ctx, q, args...)
+	return err
+}
+
+// SetRunnerUsers changes who may use a runner.
+func (s *Store) SetRunnerUsers(ctx context.Context, id string, users []string) error {
+	b, _ := json.Marshal(users)
+	_, err := s.db.ExecContext(ctx, `UPDATE runners SET users_json=? WHERE id=?`, string(b), id)
+	return err
+}
+
+// DeleteRunner removes a remote runner and forgets what is on it: its
+// environments, snapshots, sandboxes and their sessions.
+func (s *Store) DeleteRunner(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{`DELETE FROM sandboxes WHERE runner_id=?`, `DELETE FROM snapshots WHERE origin_runner_id=?`,
+		`DELETE FROM environments WHERE origin_runner_id=?`, `DELETE FROM runners WHERE id=? AND mode='remote'`} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RunnerJoin is a pending invitation for a runner.
+type RunnerJoin struct {
+	TokenHash string
+	Name      string
+	Users     []string
+	CreatedBy string
+	ExpiresAt string
+}
+
+// AddRunnerJoin stores an invitation, replacing one for the same name.
+func (s *Store) AddRunnerJoin(ctx context.Context, j *RunnerJoin) error {
+	users, _ := json.Marshal(j.Users)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runner_joins (token_hash, name, users_json, created_by, expires_at) VALUES (?,?,?,?,?)
+		ON CONFLICT(name) DO UPDATE SET token_hash=excluded.token_hash, users_json=excluded.users_json, created_by=excluded.created_by, expires_at=excluded.expires_at`,
+		j.TokenHash, j.Name, string(users), j.CreatedBy, j.ExpiresAt)
+	return mapErr(err)
+}
+
+// TakeRunnerJoin returns and deletes the invitation for a token hash, if it
+// has not expired.
+func (s *Store) TakeRunnerJoin(ctx context.Context, tokenHash string) (*RunnerJoin, error) {
+	var j RunnerJoin
+	var users string
+	err := s.db.QueryRowContext(ctx, `DELETE FROM runner_joins WHERE token_hash=? RETURNING token_hash, name, users_json, created_by, expires_at`, tokenHash).
+		Scan(&j.TokenHash, &j.Name, &users, &j.CreatedBy, &j.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if j.ExpiresAt < now() {
+		return nil, ErrNotFound
+	}
+	_ = json.Unmarshal([]byte(users), &j.Users)
+	return &j, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -763,6 +894,18 @@ func (s *Store) SetSandboxWork(ctx context.Context, id, workJSON string) error {
 func (s *Store) SetSandboxEgress(ctx context.Context, id, policyJSON string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET egress=? WHERE id=?`, policyJSON, id)
 	return err
+}
+
+// RunnerOfRef returns the ID of the runner that holds the sandbox or
+// environment with driver reference ref.
+func (s *Store) RunnerOfRef(ctx context.Context, ref string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT runner_id FROM sandboxes WHERE driver_ref=?
+		UNION ALL SELECT origin_runner_id FROM environments WHERE driver_ref=? LIMIT 1`, ref, ref).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
 }
 
 // SandboxByRef finds a sandbox by its driver reference.

@@ -14,9 +14,25 @@ export type User = {
   created_at: string;
 };
 
+export type Runner = {
+  id: string;
+  name: string;
+  mode: "embedded" | "remote";
+  os: string;
+  arch: string;
+  status: "online" | "offline";
+  last_seen_at: string;
+  addr?: string;
+  users: string[] | null;
+  error?: string;
+};
+
+export type RunnerInvite = { name: string; server?: string; token: string; expires_at: string };
+
 export type Environment = {
   id: string;
   name: string;
+  origin_runner_id: string;
   image: string;
   instance_type: string;
   status: string;

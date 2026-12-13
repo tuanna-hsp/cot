@@ -1,0 +1,18 @@
+[Unit]
+Description=Cot runner (sandboxes for a cotd on another machine)
+Wants=network-online.target tailscaled.service
+After=network-online.target incus.service tailscaled.service
+Requires=incus.service
+
+[Service]
+# Join first: cot-runner join --server URL --token TOKEN --listen <tailscale ip>:7790
+ExecStart=/usr/local/bin/cot-runner serve
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=cot
+RuntimeDirectoryPreserve=yes
+StateDirectory=cot-runner
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

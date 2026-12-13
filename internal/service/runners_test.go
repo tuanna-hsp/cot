@@ -1,0 +1,102 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/fake"
+	"github.com/tuanna-hsp/cot/internal/runner/pool"
+	"github.com/tuanna-hsp/cot/internal/runner/remote"
+	"github.com/tuanna-hsp/cot/internal/store"
+)
+
+func TestRemoteRunner(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.svc.Pool = &pool.Pool{Local: e.fr, Locate: e.svc.LocateRef}
+	e.svc.Runner = e.svc.Pool
+
+	// The machine that will join.
+	far := fake.New()
+	srv := &remote.Server{R: far, Harnesses: harness.Builtin()}
+	hs := httptest.NewServer(srv.Handler())
+	defer hs.Close()
+	addr := strings.TrimPrefix(hs.URL, "http://")
+
+	if _, err := e.svc.AddRunner(ctx, e.alice, AddRunnerReq{Name: "gpu"}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("a member invited a runner: %v", err)
+	}
+	inv, err := e.svc.AddRunner(ctx, e.admin, AddRunnerReq{Name: "gpu", Users: []string{"alice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: "192.168.1.5:7790"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("joined with a LAN address: %v", err)
+	}
+	if _, err := e.svc.JoinRunner(ctx, JoinReq{Token: "guess", Addr: addr}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("joined with a wrong token: %v", err)
+	}
+	res, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: addr, Info: runner.Info{Driver: "fake", OS: "linux", Arch: "arm64"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: addr}); err == nil {
+		t.Fatal("the token worked twice")
+	}
+	srv.Secret = res.Secret // what cot-runner keeps
+
+	// Offline until it answers.
+	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "train", Agents: []string{}, Runner: "gpu"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("used an offline runner: %v", err)
+	}
+	e.svc.CheckRunners(ctx)
+	if r, _ := e.svc.Store.GetRunner(ctx, "gpu"); r.Status != store.RunnerOnline || r.Arch != "amd64" {
+		t.Fatalf("after the check: %+v", r)
+	}
+
+	if _, err := e.svc.CreateEnvironment(ctx, e.bob, CreateEnvironmentReq{Name: "bobs", Agents: []string{}, Runner: "gpu"}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("bob used alice's runner: %v", err)
+	}
+	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "train", Agents: []string{}, Runner: "gpu"}); err != nil {
+		t.Fatal(err)
+	}
+	if far.Instances["env-train"] == nil || e.fr.Instances["env-train"] != nil {
+		t.Fatal("the environment is not on the remote runner")
+	}
+	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "train", Name: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if far.Instances[x.DriverRef] == nil || x.RunnerID == pool.LocalID {
+		t.Fatalf("the sandbox is not on the remote runner: %+v", x)
+	}
+	if _, err := e.svc.SandboxExec(ctx, e.alice, "w", ExecReq{Command: []string{"true"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The remote runner reports a blocked host.
+	e.svc.EgressDenied(x.DriverRef, "evil.example") // what its event leads to
+
+	if err := e.svc.RemoveRunner(ctx, e.admin, "gpu"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("removed a runner with an environment: %v", err)
+	}
+	// The machine is gone: Cot forgets what was on it.
+	hs.CloseClientConnections()
+	hs.Close()
+	e.svc.CheckRunners(ctx)
+	if err := e.svc.RemoveRunner(ctx, e.admin, "gpu"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Store.GetEnvironmentByName(ctx, "train"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("environment after removal: %v", err)
+	}
+	if _, err := e.svc.Store.GetRunner(ctx, "gpu"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("runner after removal: %v", err)
+	}
+}

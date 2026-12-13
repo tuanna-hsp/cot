@@ -13,6 +13,7 @@ import { EnvironmentsPage } from "./Environments";
 import { SecretsPage } from "./Secrets";
 import { McpServersPage } from "./McpServers";
 import { SkillsPage } from "./Skills";
+import { RunnersPage } from "./Runners";
 import { UsersPage } from "./Users";
 
 // Settings is a screen of its own: the sidebar lists its sections in place of
@@ -36,6 +37,7 @@ const icons: Record<string, ReactNode> = {
   mcp: icon(<><path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0z" /><path d="M8 11.5v2" /></>),
   environments: icon(<><path d="M8 1.8 13.5 4.8v6.4L8 14.2 2.5 11.2V4.8z" /><path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" /></>),
   users: icon(<><circle cx="6" cy="5.5" r="2.5" /><path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12 9.6a4.2 4.2 0 0 1 2.2 3.9" /></>),
+  runners: icon(<><rect x="2.5" y="3" width="11" height="4" rx="1" /><rect x="2.5" y="9" width="11" height="4" rx="1" /><path d="M5 5h.01M5 11h.01" strokeWidth="2" /></>),
   audit: icon(<><path d="M5.5 4h8M5.5 8h8M5.5 12h8" /><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" strokeWidth="2" /></>),
 };
 
@@ -53,6 +55,7 @@ function sections(admin: boolean): Section[][] {
     [{ id: "environments", label: "Environments", page: () => <EnvironmentsPage /> }],
     ...(admin ? [[
       { id: "users", label: "Users", page: () => <UsersPage /> },
+      { id: "runners", label: "Runners", page: () => <RunnersPage /> },
       { id: "audit", label: "Audit log", page: () => <AuditPage /> },
     ]] : []),
   ];

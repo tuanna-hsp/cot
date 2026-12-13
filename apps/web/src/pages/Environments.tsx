@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment } from "../lib/api";
+import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment, type Runner } from "../lib/api";
 import { useMe } from "../lib/hooks";
 import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, Inline, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
@@ -74,10 +74,12 @@ function NewEnvironmentModal({ onClose }: { onClose: () => void }) {
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const [picked, setPicked] = useState<string[]>();
   const agents = picked ?? harnesses.data?.filter(installable).map((h) => h.id);
+  const runners = useRunners();
+  const [runner, setRunner] = useState("local");
   const toast = useToast();
   const shown = useShown();
   const create = useMutation({
-    mutationFn: () => post<Environment>("/environments", { name, image, agents }),
+    mutationFn: () => post<Environment>("/environments", { name, image, agents, runner }),
     onSuccess: () => {
       toast(`${name} is ready. You can start sessions with it.`);
       if (shown.current) onClose();
@@ -95,6 +97,17 @@ function NewEnvironmentModal({ onClose }: { onClose: () => void }) {
         <Field label="Base image" hint="An alias on the image server, e.g. debian/12 or ubuntu/24.04.">
           <input className={cx(inputCls, "font-mono")} value={image} onChange={(e) => setImage(e.target.value)} />
         </Field>
+        {(runners.data?.length ?? 0) > 1 && (
+          <Field label="Machine" hint="Its sessions run there too. It cannot move later.">
+            <select className={inputCls} value={runner} onChange={(e) => setRunner(e.target.value)} disabled={create.isPending}>
+              {runners.data!.map((r) => (
+                <option key={r.id} value={r.mode === "embedded" ? "local" : r.name} disabled={r.status !== "online"}>
+                  {r.mode === "embedded" ? "This machine" : r.name}{r.status !== "online" ? " (offline)" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <AgentChoice value={agents ?? []} onChange={setPicked} disabled={create.isPending} />
         <ErrorText error={create.error} />
         {create.isPending && <p className="text-ink-soft">This takes a minute or two. You can close this window.</p>}
@@ -240,7 +253,15 @@ function NetworkModal({ t, onClose }: { t: Environment; onClose: () => void }) {
   );
 }
 
+// useRunners lists the machines that run sandboxes that this user may use.
+function useRunners() {
+  return useQuery({ queryKey: ["runners"], queryFn: () => get<Runner[]>("/runners"), staleTime: 15_000 });
+}
+
 function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: () => void; onSnapshot: () => void }) {
+  const runners = useRunners();
+  // Only another machine is worth naming.
+  const runner = runners.data?.find((r) => r.id === t.origin_runner_id && r.mode === "remote");
   const qc = useQueryClient();
   const toast = useToast();
   const me = useMe();
@@ -279,6 +300,7 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
         {t.status === "error" && <Badge status="error">Does not work</Badge>}
         <span className="font-mono text-code-small text-ink-soft">{t.image}</span>
         {t.egress_mode === "allowlist" && <Badge status="allowlist" tone="neutral">Allowlisted network</Badge>}
+        {runner && <Badge status={runner.status} tone={runner.status === "online" ? "neutral" : "warning"}>On {runner.name}{runner.status === "online" ? "" : ", offline"}</Badge>}
         {t.lock_holder && (
           <Badge status="locked">Edited by {t.lock_holder}</Badge>
         )}

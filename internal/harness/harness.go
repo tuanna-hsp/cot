@@ -62,6 +62,9 @@ type Harness struct {
 	ConfigDirEnv string `json:"config_dir_env,omitempty"`
 	// LoginFile is the file in ConfigDirEnv that exists while logged in.
 	LoginFile string `json:"-"`
+	// CarryFiles are the files of ConfigDirEnv that a remote runner gets
+	// with the login (default: LoginFile). The rest is the CLI's own state.
+	CarryFiles []string `json:"-"`
 	// LoginHint tells the user how to obtain the credential.
 	LoginHint string `json:"login_hint,omitempty"`
 	// LoginCmd is the CLI's own sign-in, run in a temporary sandbox. For
@@ -90,6 +93,17 @@ func (h Harness) Installable() bool { return h.Agent() && h.Strategy != None }
 // Credentialed reports whether the harness stores user credentials.
 func (h Harness) Credentialed() bool { return h.Strategy != None }
 
+// LoginFiles are the files that make up a directory login.
+func (h Harness) LoginFiles() []string {
+	if len(h.CarryFiles) > 0 {
+		return h.CarryFiles
+	}
+	if h.LoginFile != "" {
+		return []string{h.LoginFile}
+	}
+	return nil
+}
+
 // MountPath is where a DirMountRW/CopyInWriteback harness's vault appears.
 func (h Harness) MountPath() string { return AuthMountRoot + "/" + h.ID }
 
@@ -113,6 +127,7 @@ var builtin = []Harness{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
 		ConfigDirEnv: "CODEX_HOME",
 		LoginFile:    "auth.json",
+		CarryFiles:   []string{"auth.json", "config.toml"},
 		LoginHint:    "Sign in with your ChatGPT account. The login is kept in your vault for all your sessions.",
 		LoginCmd:     []string{"codex", "login", "--device-auth"},
 		StatusCmd:    []string{"codex", "login", "status"},

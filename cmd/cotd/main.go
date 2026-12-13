@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,6 +30,8 @@ import (
 	"github.com/tuanna-hsp/cot/internal/github"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/pool"
+	"github.com/tuanna-hsp/cot/internal/runner/remote"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/service"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -141,11 +145,31 @@ func run(log *slog.Logger, cfg config) error {
 		return fmt.Errorf("network policy: %w", err)
 	}
 
+	runners := &pool.Pool{Local: drv, Log: log}
 	svc := &service.Service{
-		Store: st, Runner: drv, RunnerID: "local", Harnesses: harness.Builtin(),
+		Store: st, Runner: runners, Pool: runners, RunnerID: pool.LocalID, Harnesses: harness.Builtin(),
 		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log,
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
+	}
+	runners.Locate = svc.LocateRef
+	// cotd's tailnet node may be in this process only (tsnet), so runners
+	// are dialed through it once it is up.
+	var tsDial atomic.Pointer[remote.Dialer]
+	var tsURL atomic.Pointer[string]
+	svc.RunnerDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if d := tsDial.Load(); d != nil {
+			if ap, err := netip.ParseAddrPort(addr); err == nil && !ap.Addr().IsLoopback() {
+				return (*d)(ctx, network, addr)
+			}
+		}
+		return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
+	}
+	svc.PublicURL = func() string {
+		if u := tsURL.Load(); u != nil {
+			return *u
+		}
+		return ""
 	}
 	drv.OnEgressDenied = svc.EgressDenied
 	if svc.Secrets, err = openSecrets(ctx, st, cfg.secretsKey); err != nil {
@@ -165,9 +189,25 @@ func run(log *slog.Logger, cfg config) error {
 			return fmt.Errorf("bootstrap: %w", err)
 		}
 	}
+	if err := svc.ConnectRunners(ctx); err != nil {
+		log.Warn("remote runners", "err", err)
+	}
 	if err := svc.Reconcile(ctx); err != nil {
 		log.Warn("reconcile failed", "err", err)
 	}
+	// Ask the remote runners how they are.
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				svc.CheckRunners(ctx)
+			}
+		}
+	}()
 
 	// Refresh the host-address deny list periodically (addresses can change).
 	go func() {
@@ -271,6 +311,11 @@ func run(log *slog.Logger, cfg config) error {
 				Hostname: cfg.tailscale, Dir: filepath.Join(cfg.dataDir, "tailscale"), Log: log,
 				Handler: func(hosts []string) http.Handler {
 					return web.Handler(web.Config{API: apiHandler, Hosts: append(hosts, cfg.webHosts...)})
+				},
+				OnUp: func(url string, dial func(context.Context, string, string) (net.Conn, error)) {
+					d := remote.Dialer(dial)
+					tsDial.Store(&d)
+					tsURL.Store(&url)
 				},
 			})
 			if err != nil && ctx.Err() == nil {

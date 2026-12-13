@@ -323,6 +323,31 @@ func (r *Runner) RemoveVaultHarness(_ context.Context, owner, h string) error {
 	return nil
 }
 
+func (r *Runner) ExportVault(_ context.Context, owner, h string, names []string) (map[string][]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string][]byte{}
+	for _, name := range names {
+		if v, ok := r.Vault[key(owner, h, name)]; ok {
+			out[name] = append([]byte{}, v...)
+		}
+	}
+	return out, nil
+}
+
+func (r *Runner) ImportVault(_ context.Context, owner, h string, files map[string][]byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, v := range files {
+		if v == nil {
+			delete(r.Vault, key(owner, h, name))
+		} else {
+			r.Vault[key(owner, h, name)] = append([]byte{}, v...)
+		}
+	}
+	return nil
+}
+
 func (r *Runner) WipeUserVault(_ context.Context, owner string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

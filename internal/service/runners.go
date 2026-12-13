@@ -1,0 +1,371 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/pool"
+	"github.com/tuanna-hsp/cot/internal/runner/remote"
+	"github.com/tuanna-hsp/cot/internal/store"
+)
+
+// Remote runners (Milestone 5) are other Linux machines on the tailnet that
+// run sandboxes. An admin invites one by name; the machine joins with the
+// one-time token and gets a secret, with which cotd then calls it. An
+// environment stays on the runner it was made on, with its snapshots and the
+// sandboxes of its sessions.
+
+// joinTTL is how long an invitation lasts.
+const joinTTL = time.Hour
+
+// RunnerInvite lets a machine join as a runner.
+type RunnerInvite struct {
+	Name string `json:"name"`
+	// Server is where the runner reaches cotd, if cotd knows its tailnet
+	// address.
+	Server    string `json:"server,omitempty"`
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// AddRunnerReq invites a runner.
+type AddRunnerReq struct {
+	Name  string   `json:"name"`
+	Users []string `json:"users"` // who may use it; empty is everyone
+}
+
+func tokenHash(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+// AddRunner invites a runner. The token is shown once.
+func (s *Service) AddRunner(ctx context.Context, actor *store.User, req AddRunnerReq) (*RunnerInvite, error) {
+	if err := authz.Can(actor, authz.RunnerManage, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	if err := ident.Check("runner name", req.Name); err != nil {
+		return nil, invalid("%v", err)
+	}
+	if req.Name == pool.LocalID {
+		return nil, invalid("%q is the name of this machine's own runner", req.Name)
+	}
+	if _, err := s.Store.GetRunner(ctx, req.Name); err == nil {
+		return nil, invalid("there is already a runner named %s", req.Name)
+	}
+	users, err := s.checkUsers(ctx, req.Users)
+	if err != nil {
+		return nil, err
+	}
+	token := randomToken()
+	exp := time.Now().Add(joinTTL).UTC().Format(time.RFC3339Nano)
+	if err := s.Store.AddRunnerJoin(ctx, &store.RunnerJoin{TokenHash: tokenHash(token), Name: req.Name, Users: users, CreatedBy: actor.ID, ExpiresAt: exp}); err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, actor.ID, "runner.invite", "runner", req.Name, map[string]any{"users": users})
+	inv := &RunnerInvite{Name: req.Name, Token: token, ExpiresAt: exp}
+	if s.PublicURL != nil {
+		inv.Server = s.PublicURL()
+	}
+	return inv, nil
+}
+
+func (s *Service) checkUsers(ctx context.Context, users []string) ([]string, error) {
+	out := []string{}
+	for _, u := range users {
+		if u == "" || slices.Contains(out, u) {
+			continue
+		}
+		if _, err := s.Store.GetUser(ctx, u); err != nil {
+			return nil, invalid("there is no user %s", u)
+		}
+		out = append(out, u)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// JoinReq is what a machine sends to join as a runner.
+type JoinReq struct {
+	Token string      `json:"token"`
+	Addr  string      `json:"addr"` // where cotd reaches it: a tailnet or loopback address and port
+	Info  runner.Info `json:"info"`
+}
+
+// JoinResult is what a joined runner keeps.
+type JoinResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Secret string `json:"secret"`
+}
+
+var tailnetPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// checkRunnerAddr accepts only addresses where the secret travels inside
+// WireGuard or stays on this machine.
+func checkRunnerAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return invalid("the runner's address must be an IP address and port, such as 100.101.102.103:7790")
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return invalid("the runner's address must be an IP address, not %q: use its Tailscale address (tailscale ip -4)", host)
+	}
+	if ip.IsLoopback() {
+		return nil
+	}
+	for _, p := range tailnetPrefixes {
+		if p.Contains(ip.Unmap()) {
+			return nil
+		}
+	}
+	return invalid("%s is not a Tailscale address: cotd talks to runners only over the tailnet (tailscale ip -4)", host)
+}
+
+// JoinRunner turns an invitation into a runner. It needs no user: the token
+// is the proof.
+func (s *Service) JoinRunner(ctx context.Context, req JoinReq) (*JoinResult, error) {
+	if err := checkRunnerAddr(req.Addr); err != nil {
+		return nil, err
+	}
+	j, err := s.Store.TakeRunnerJoin(ctx, tokenHash(req.Token))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("%w: the join token is wrong, used or expired; an admin can make a new one with Add runner", authz.ErrDenied)
+	}
+	if err != nil {
+		return nil, err
+	}
+	id := ident.Random(6)
+	secret := randomToken()
+	sealed, err := s.Secrets.Seal(runnerLabel(id), secret)
+	if err != nil {
+		return nil, fmt.Errorf("cotd cannot keep the runner's secret: %w", err)
+	}
+	labels, _ := json.Marshal(req.Info.Labels)
+	r := &store.Runner{ID: id, Name: j.Name, Driver: req.Info.Driver, OS: req.Info.OS, Arch: req.Info.Arch, LabelsJSON: string(labels),
+		Status: store.RunnerOffline, Capacity: "{}", Addr: req.Addr, Secret: sealed, Users: j.Users}
+	if err := s.Store.AddRemoteRunner(ctx, r); err != nil {
+		return nil, err
+	}
+	s.connectRunner(r, secret)
+	s.Audit.Record(ctx, j.CreatedBy, "runner.join", "runner", j.Name, map[string]any{"addr": req.Addr, "id": id})
+	return &JoinResult{ID: id, Name: j.Name, Secret: secret}, nil
+}
+
+func runnerLabel(id string) string { return "runner:" + id }
+
+// RemoveRunner forgets a remote runner. While it is online its environments
+// must be deleted first, so that nothing is left on the machine; once it is
+// offline, for a machine that is gone, Cot forgets them with it.
+func (s *Service) RemoveRunner(ctx context.Context, actor *store.User, name string) error {
+	if err := authz.Can(actor, authz.RunnerManage, authz.Resource{}); err != nil {
+		return err
+	}
+	r, err := s.Store.GetRunner(ctx, name)
+	if err != nil {
+		return err
+	}
+	if r.Mode != store.RunnerRemote {
+		return invalid("%s is this machine's own runner", r.Name)
+	}
+	envs, err := s.Store.ListEnvironments(ctx)
+	if err != nil {
+		return err
+	}
+	var on []string
+	for _, t := range envs {
+		if t.OriginRunnerID == r.ID {
+			on = append(on, t.Name)
+		}
+	}
+	if len(on) > 0 && r.Status == store.RunnerOnline {
+		return invalid("environments %v are on %s; delete them first", on, r.Name)
+	}
+	if err := s.Store.DeleteRunner(ctx, r.ID); err != nil {
+		return err
+	}
+	s.disconnectRunner(r.ID)
+	s.Audit.Record(ctx, actor.ID, "runner.remove", "runner", r.Name, map[string]any{"forgotten_environments": on})
+	return nil
+}
+
+// SetRunnerUsers changes who may use a runner; nobody listed is everyone.
+func (s *Service) SetRunnerUsers(ctx context.Context, actor *store.User, name string, users []string) (*store.Runner, error) {
+	if err := authz.Can(actor, authz.RunnerManage, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	r, err := s.Store.GetRunner(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if users, err = s.checkUsers(ctx, users); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetRunnerUsers(ctx, r.ID, users); err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, actor.ID, "runner.users", "runner", r.Name, map[string]any{"users": users})
+	return s.Store.GetRunner(ctx, r.ID)
+}
+
+// usableRunner checks that actor may start sandboxes on runner id now.
+func (s *Service) usableRunner(ctx context.Context, actor *store.User, id string) (*store.Runner, error) {
+	if id == "" {
+		id = pool.LocalID
+	}
+	r, err := s.Store.GetRunner(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("runner %s: %w", id, err)
+	}
+	if !r.Allows(actor.ID) {
+		return nil, fmt.Errorf("%w: runner %s is not open to you; ask an admin", authz.ErrDenied, r.Name)
+	}
+	if r.Mode == store.RunnerRemote && r.Status != store.RunnerOnline {
+		return nil, invalid("runner %s is offline (%s); try again when it is back", r.Name, r.Error)
+	}
+	return r, nil
+}
+
+// LocateRef tells the pool which runner holds an instance.
+func (s *Service) LocateRef(ctx context.Context, ref string) (string, error) {
+	id, err := s.Store.RunnerOfRef(ctx, ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return pool.LocalID, nil
+	}
+	return id, err
+}
+
+// ---------------------------------------------------------------------------
+// Connections
+
+type runnerConns struct {
+	mu     sync.Mutex
+	cancel map[string]context.CancelFunc
+}
+
+func (s *Service) conns() *runnerConns {
+	s.runnersOnce.Do(func() { s.runners = &runnerConns{cancel: map[string]context.CancelFunc{}} })
+	return s.runners
+}
+
+// ConnectRunners connects to every remote runner; call it at startup.
+func (s *Service) ConnectRunners(ctx context.Context) error {
+	if s.Pool == nil {
+		return nil
+	}
+	rs, err := s.Store.ListRunners(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if r.Mode != store.RunnerRemote {
+			continue
+		}
+		secret, err := s.Secrets.Open(runnerLabel(r.ID), r.Secret)
+		if err != nil {
+			r.Status, r.Error = store.RunnerOffline, "cotd cannot read its secret: "+err.Error()
+			_ = s.Store.SetRunnerHealth(ctx, r)
+			continue
+		}
+		s.connectRunner(r, secret)
+	}
+	s.CheckRunners(ctx)
+	return nil
+}
+
+func (s *Service) connectRunner(r *store.Runner, secret string) {
+	if s.Pool == nil {
+		return
+	}
+	c := remote.NewClient(r.Name, r.Addr, secret, s.RunnerDial)
+	s.Pool.Set(r.ID, c)
+	cs := s.conns()
+	cs.mu.Lock()
+	if stop := cs.cancel[r.ID]; stop != nil {
+		stop()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cs.cancel[r.ID] = cancel
+	cs.mu.Unlock()
+	// What the runner reports on its own, such as blocked hosts.
+	go func() {
+		for ctx.Err() == nil {
+			err := c.Events(ctx, func(ev remote.Event) {
+				if ev.Type == "egress_denied" {
+					s.EgressDenied(ev.Ref, ev.Host)
+				}
+			})
+			if ctx.Err() == nil {
+				s.Log.Debug("runner events", "runner", r.Name, "err", err)
+				select {
+				case <-ctx.Done():
+				case <-time.After(10 * time.Second):
+				}
+			}
+		}
+	}()
+}
+
+func (s *Service) disconnectRunner(id string) {
+	if s.Pool != nil {
+		s.Pool.Remove(id)
+	}
+	cs := s.conns()
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if stop := cs.cancel[id]; stop != nil {
+		stop()
+		delete(cs.cancel, id)
+	}
+}
+
+// CheckRunners asks every remote runner how it is and records the answer.
+func (s *Service) CheckRunners(ctx context.Context) {
+	if s.Pool == nil {
+		return
+	}
+	rs, err := s.Store.ListRunners(ctx)
+	if err != nil {
+		return
+	}
+	for _, r := range rs {
+		if r.Mode != store.RunnerRemote {
+			continue
+		}
+		was := r.Status
+		r.Status, r.Error = store.RunnerOffline, ""
+		if c, err := s.Pool.Get(r.ID); err != nil {
+			r.Error = "not connected"
+		} else {
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			info, err := c.Capabilities(cctx)
+			cancel()
+			if err != nil {
+				r.Error = err.Error()
+			} else {
+				labels, _ := json.Marshal(info.Labels)
+				capacity, _ := json.Marshal(map[string]any{"pool_used": info.PoolUsed, "pool_total": info.PoolTotal, "preflight": info.Preflight})
+				r.Status, r.Driver, r.OS, r.Arch, r.LabelsJSON, r.Capacity = store.RunnerOnline, info.Driver, info.OS, info.Arch, string(labels), string(capacity)
+			}
+		}
+		if err := s.Store.SetRunnerHealth(ctx, r); err != nil {
+			s.Log.Warn("runner health", "runner", r.Name, "err", err)
+		}
+		if was != r.Status {
+			s.Log.Info("runner "+r.Status, "runner", r.Name, "err", r.Error)
+		}
+	}
+}
