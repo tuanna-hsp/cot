@@ -1,9 +1,11 @@
 import { useRef } from "react";
 import type { ImageData } from "../lib/api";
 import { CloseIcon, IconButton } from "./ui";
+import { useCommands } from "../lib/keys";
 
 export function AttachButton({ onFiles }: { onFiles: (f: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
+  useCommands([{ id: "attach", label: "Attach images…", group: "Message", run: () => input.current?.click() }]);
   return (
     <>
       <IconButton label="Attach images" title="Attach images. You can also paste or drop them." onClick={() => input.current?.click()}>

@@ -144,6 +144,25 @@ export default async function ({ page, url, shot, step, writeState }) {
   await page.getByRole("heading", { name: "My first session" }).waitFor();
   step("a finished session is marked until it is opened; renamed it");
 
+  await page.keyboard.press("Control+Backquote");
+  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.getByTestId("terminal").click();
+  await page.keyboard.press("Control+Backquote"); // from inside the shell
+  await page.getByTestId("terminal").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Message");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Command" }).fill("rename");
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog", { name: "Rename session" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await page.keyboard.press("Escape"); // leaves the message box
+  await page.keyboard.press("Shift+?");
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+  await shot("06-shortcuts");
+  await page.keyboard.press("Escape");
+  step("keyboard: Ctrl+` opens and closes the terminal from inside it, the palette runs commands, ? lists the shortcuts");
+
   await openSettings(page);
   await shot("06-settings");
   const sections = page.getByRole("navigation", { name: "Settings sections" });

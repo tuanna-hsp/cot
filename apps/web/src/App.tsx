@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { useAlerts } from "./lib/alerts";
+import { ariaKeys, withKeys } from "./lib/keys";
 import { useMe } from "./lib/hooks";
 import { Button, cx, Panel, Spinner } from "./components/ui";
+import { Keyboard } from "./components/Keyboard";
 import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
 import { DevSwitcher, rememberPage, SettingsNav, SettingsPage, settingsLink } from "./pages/Settings";
@@ -78,6 +80,7 @@ export function App() {
   return (
     <div className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row">
       <Alerts />
+      <Keyboard />
       <Panel className="flex items-center justify-between px-3 py-2 md:hidden">
         <Logo />
         <Button size="sm" aria-expanded={rail} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
@@ -87,7 +90,7 @@ export function App() {
           <>
             <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">
               <Logo />
-              <Link to="/" className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
+              <Link to="/" title={withKeys("New session", "newSession")} aria-keyshortcuts={ariaKeys("newSession")} className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
                 New session
               </Link>
             </div>

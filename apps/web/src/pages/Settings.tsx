@@ -51,6 +51,9 @@ function sections(admin: boolean): Section[][] {
   ];
 }
 
+// For the command palette.
+export const settingsSections = (admin: boolean) => sections(admin).flat().map(({ id, label }) => ({ id, label }));
+
 function BackIcon() {
   return icon(<path d="M13 8H3.5M7.5 3.5 3 8l4.5 4.5" />);
 }

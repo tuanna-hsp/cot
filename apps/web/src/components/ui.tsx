@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ariaKeys, dialogOpen, keyCaps, useShortcut, type ShortcutId } from "../lib/keys";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -133,8 +134,10 @@ export const pillSelectCls =
 export const floatCls = "rounded-card bg-raised text-ink shadow-float";
 
 // A button that opens a floating panel. It closes on Escape, on a click
-// elsewhere and when its content calls close().
-export function Popover({ button, label, buttonClass, panelClass, title, disabled, testId, children }: {
+// elsewhere and when its content calls close(). The arrow keys move between
+// its buttons; opened from the keyboard, the chosen one, or else the first,
+// has the focus.
+export function Popover({ button, label, buttonClass, panelClass, title, disabled, testId, shortcut, children }: {
   button: ReactNode;
   label?: string;
   buttonClass?: string;
@@ -142,28 +145,70 @@ export function Popover({ button, label, buttonClass, panelClass, title, disable
   title?: string;
   disabled?: boolean;
   testId?: string;
+  shortcut?: ShortcutId; // opens and closes it
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const byKey = useRef(false);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    // Also when the focus is no longer inside, as when its button got disabled.
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !dialogOpen() && (e.preventDefault(), setOpen(false));
     document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
+  const items = () => [...(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]") ?? [])];
+  useEffect(() => {
+    if (!open || !byKey.current) return;
+    byKey.current = false;
+    (panel.current?.querySelector<HTMLElement>("[aria-checked=true]:not(:disabled)") ?? items()[0])?.focus();
+  }, [open]);
+  const close = () => { setOpen(false); trigger.current?.focus(); };
+  useShortcut(shortcut ?? "model", () => {
+    if (open) close();
+    else { byKey.current = true; setOpen(true); }
+  }, !!shortcut && !disabled);
   return (
     <div ref={root} className="relative min-w-0" data-testid={testId}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || !open) return;
+        if (!open) return;
+        if (e.key === "Escape") { e.preventDefault(); close(); return; }
+        const t = e.target as HTMLElement;
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || t.matches("select, input, textarea")) return;
+        const list = items();
+        if (!list.length) return;
         e.preventDefault();
-        setOpen(false);
-        trigger.current?.focus();
+        const at = list.indexOf(t);
+        const next = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1
+          : at < 0 ? (e.key === "ArrowDown" ? 0 : list.length - 1)
+          : (at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length;
+        list[next].focus();
       }}>
-      <button ref={trigger} type="button" aria-label={label} aria-expanded={open} title={title} disabled={disabled} className={buttonClass} onClick={() => setOpen(!open)}>{button}</button>
-      {open && <div className={cx(floatCls, "absolute z-30", panelClass)}>{children(() => { setOpen(false); trigger.current?.focus(); })}</div>}
+      <button ref={trigger} type="button" aria-label={label} aria-expanded={open} title={title} disabled={disabled} className={buttonClass}
+        aria-keyshortcuts={shortcut && ariaKeys(shortcut)}
+        // e.detail is 0 for Enter and Space.
+        onClick={(e) => { byKey.current = e.detail === 0; setOpen(!open); }}>{button}</button>
+      {open && <div ref={panel} className={cx(floatCls, "absolute z-30", panelClass)}>{children(close)}</div>}
     </div>
+  );
+}
+
+// Keys as they are printed on the keyboard.
+export function Kbd({ keys, className }: { keys: string; className?: string }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1", className)}>
+      {keyCaps(keys).map((step, i) => (
+        <span key={i} className="inline-flex items-center gap-1">
+          {i > 0 && <span className="text-caption text-ink-soft">then</span>}
+          {step.map((k, j) => <kbd key={j} className="inline-grid h-5 min-w-5 place-items-center rounded-[5px] bg-fill px-1 font-sans text-caption text-ink-medium shadow-hairline">{k}</kbd>)}
+        </span>
+      ))}
+    </span>
   );
 }
 

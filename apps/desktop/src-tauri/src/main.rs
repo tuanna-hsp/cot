@@ -162,6 +162,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     menu.insert(
         &Submenu::with_items(app, "Server", true, &[
             &MenuItem::with_id(app, "new", "New Session", true, Some("CmdOrCtrl+N"))?,
+            &MenuItem::with_id(app, "palette", "Command Palette…", true, Some("CmdOrCtrl+K"))?,
+            &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
             &MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?,
             &MenuItem::with_id(app, "choose", "Change Server…", true, Some("CmdOrCtrl+Shift+O"))?,
         ])?,
@@ -175,6 +177,9 @@ fn on_menu(app: &AppHandle, id: &str) {
     let current = app.state::<Current>().0.lock().unwrap().clone();
     let _ = match (id, current) {
         ("new", Some(url)) => w.navigate(url),
+        // The menu takes these keys before the page sees them: hand them on.
+        // The page only listens; it still cannot call the app.
+        ("palette" | "settings", Some(_)) => w.eval(format!("window.dispatchEvent(new CustomEvent('cot:command', {{ detail: '{id}' }}))")),
         ("reload", _) => w.reload(),
         ("choose", _) => {
             *app.state::<Current>().0.lock().unwrap() = None;

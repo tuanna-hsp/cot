@@ -102,11 +102,13 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 ### Desktop app
 
-`make desktop` builds a small Mac app (Tauri, in `apps/desktop`) that opens the UI of a Cot server in its own window. It needs Rust, Node 22 and Xcode's command line tools. The app adds system notifications, a count on its Dock icon and a list of servers. The UI comes from the server, so an upgrade of `cotd` needs no new app. A server's pages can show notifications and nothing else on your computer, and links to other sites open in your browser. The app is not signed by Apple, so build it on the Mac that uses it.
+`make desktop` builds a small Mac app (Tauri, in `apps/desktop`) that opens the UI of a Cot server in its own window. It needs Rust, Node 22 and Xcode's command line tools. The app adds system notifications, a count on its Dock icon, a list of servers, and menu items for the command palette (⌘K) and Settings (⌘,). The UI comes from the server, so an upgrade of `cotd` needs no new app. A server's pages can show notifications and nothing else on your computer, and links to other sites open in your browser. The app is not signed by Apple, so build it on the Mac that uses it.
 
 ### Web UI
 
 `cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, use [Tailscale](docs/deploy.md), or tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
+
+Most actions have a key. **⌘K** (Ctrl+K elsewhere) opens a command palette for every action on the page, sessions and Settings; **?** lists the shortcuts. The side panels open and close with **⌘⇧G** (Changes), **⌘⇧E** (Files) and **Ctrl+`** (Terminal), also from inside the terminal, and **⌘/** chooses the model.
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent.
 
