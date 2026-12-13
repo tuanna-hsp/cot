@@ -140,7 +140,7 @@ export function NewSessionPage() {
               }}
             >
               <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
-              <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
+              <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />
                 <textarea
                   aria-label="First message"
