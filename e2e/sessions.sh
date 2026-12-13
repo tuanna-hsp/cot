@@ -3,7 +3,7 @@
 # alice (the UI knows her by the uid owning the loopback connection). Uses the
 # built-in echo agent, so no AI account is needed, and a fake GitHub.
 # Covers starting, approving, queueing, the terminal, repositories and pull
-# requests, files, pause and resume, secrets and startup scripts, the web
+# requests, files, pause and resume, skills, secrets and startup scripts, the web
 # guards, and that bob and the admin cannot see alice's sessions.
 #
 # Usage: sudo e2e/sessions.sh   (see e2e/README.md)
@@ -73,6 +73,13 @@ http_is "POST without the CSRF header is refused" 403 alice -X POST "http://$WEB
 http_is "cross-origin POST is refused" 403 alice -X POST -H 'X-Cot-Request: 1' -H 'Origin: http://evil.example' "http://$WEB/api/v1/sessions" -d '{}'
 http_is "release build ignores the dev identity header" 401 nobody -H 'X-Cot-Dev-User: root' "http://$WEB/api/v1/whoami"
 
+section "skills"
+skill() { runuser -u "$1" -- curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/skills" -d "$2"; }
+check "an admin adds skills for everyone" test "$(skill root '{"scope":"global","name":"e2e-release","description":"Cut a release","body":"Tag it."}')$(skill root '{"scope":"global","name":"e2e-review","description":"Review","body":"Shared review."}')" = 200200
+check "a member cannot add one for everyone" test "$(skill alice '{"scope":"global","name":"x","description":"x","body":"x"}')" = 403
+check "alice adds her own, replacing a shared one" test "$(skill alice '{"scope":"personal","name":"e2e-review","description":"Review my way","body":"Alice review."}')" = 200
+check "bob adds his own" test "$(skill bob '{"scope":"personal","name":"e2e-bob","description":"Bob","body":"Bob only."}')" = 200
+
 section "browser as alice: start an echo session, approval, terminal"
 if browse create; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
 
@@ -100,6 +107,13 @@ harness_owner() {
   incus exec "$REF" -- sh -c 'for d in /proc/[0-9]*; do case "$(tr "\0" " " <"$d/cmdline" 2>/dev/null)" in "/usr/local/bin/cot-agent acp-echo"*) stat -c %U "$d";; esac; done'
 }
 check "harness runs as dev, not root" test "$(harness_owner | sort -u)" = "dev"
+sk() { incus exec "$REF" -- cat "$1/$2/SKILL.md" 2>/dev/null; }
+for d in /home/dev/.claude/skills /opt/cot/auth/codex/skills; do
+  check "the shared skill is in $d" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-release | grep -q 'Tag it.'"
+  check "alice's own skill replaces the shared one in $d" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-review | grep -q 'Alice review.'"
+  refuse "bob's skill is not in alice's sandbox ($d)" bash -c "$(declare -f sk); REF=$REF; sk $d e2e-bob | grep -q ."
+done
+check "skills belong to dev" test "$(incus exec "$REF" -- stat -c %U /home/dev/.claude/skills/e2e-release/SKILL.md)" = dev
 
 section "restart cotd: history is durable and pumps resume"
 stop_cotd

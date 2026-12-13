@@ -67,10 +67,11 @@ In a session you can:
 - **See what finished.** Sessions that finished while you looked elsewhere get a dot and count in the tab's title. The menu under your name turns on browser notifications.
 - Type `@` to mention a file and `/` to run one of the agent's commands.
 
-Environments and secrets set up what every session needs:
+Environments, secrets and skills set up what every session needs:
 
 - **Startup script.** Maintainers give an environment a Bash script (Settings → Environments). It runs in the session's repository before the agent starts, in new sessions and again after a pause. `$COT_FIRST_START` is 1 in a new session. If it fails or exceeds its time limit, the session shows the end of the output and goes on. The full output is in `/tmp/cot-startup.log` in the session.
 - **Secrets** are environment variables for sessions (Settings → Secrets): your own, or shared by an admin with everyone or with one environment. Yours win over an environment's, and an environment's over everyone's. Cot encrypts them with `/etc/cot/secrets.key` (`--secrets-key`) and never shows a value again. Agents can read them, so share only what an agent may use.
+- **Skills** are playbooks that agents load when a task calls for one (Settings → Skills): your own, or shared by an admin with everyone. Yours replace a shared one with the same name. Cot writes them where Claude Code and Codex look (`~/.claude/skills`, and `skills` in Codex's folder) each time a session's agent starts, and removes the ones that were deleted. Each repository's own `AGENTS.md` or `CLAUDE.md` is still where its instructions belong.
 
 Cot runs on one box. People reach it there, with `ssh -L`, or [through Tailscale](docs/deploy.md), in a browser or the [desktop app](#desktop-app). Phone use, more CLI commands and offboarding extras are deferred.
 

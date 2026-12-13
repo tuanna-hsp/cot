@@ -379,6 +379,9 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 	if err := s.Store.DeletePersonalSecrets(ctx, id); err != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("delete secrets: %v", err))
 	}
+	if err := s.Store.DeletePersonalSkills(ctx, id); err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("delete skills: %v", err))
+	}
 	envs, _ := s.Store.ListEnvironments(ctx)
 	for _, t := range envs {
 		_ = s.Store.RemoveMaintainer(ctx, t.ID, id)

@@ -229,6 +229,7 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 			s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Level: "warn",
 				Text: "Some secrets could not be read and are not set: " + strings.Join(bad, ", ") + ". Save them again in Settings → Secrets, or ask an admin to."})
 		}
+		s.installSkills(ctx, owner, x, e.ID)
 		if err := s.runStartup(ctx, owner, x, e); err != nil {
 			return err
 		}

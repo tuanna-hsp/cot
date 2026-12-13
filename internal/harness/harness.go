@@ -72,6 +72,9 @@ type Harness struct {
 	// ACPCommand starts the harness's Agent Client Protocol adapter inside a
 	// sandbox. Harnesses without one are credentials only (e.g. gh).
 	ACPCommand []string `json:"acp_command,omitempty"`
+	// SkillsDir is where the agent looks for skills (<name>/SKILL.md) in a
+	// sandbox; empty if it has no skills. Cot writes the user's skills there.
+	SkillsDir string `json:"skills_dir,omitempty"`
 }
 
 // Agent reports whether the harness can run sessions.
@@ -100,6 +103,7 @@ var builtin = []Harness{
 		LoginCmd:    []string{"claude", "setup-token"},
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
+		SkillsDir:   "/home/dev/.claude/skills",
 	},
 	{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
@@ -109,6 +113,7 @@ var builtin = []Harness{
 		LoginCmd:     []string{"codex", "login", "--device-auth"},
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
+		SkillsDir:    AuthMountRoot + "/codex/skills", // in CODEX_HOME, the vault
 	},
 	{
 		ID: "cursor", DisplayName: "Cursor", Strategy: EnvToken,

@@ -36,6 +36,15 @@ export type Secret = {
   updated_at: string;
 };
 
+export type Skill = {
+  scope: "global" | "personal";
+  name: string;
+  description: string;
+  body: string;
+  updated_by: string;
+  updated_at: string;
+};
+
 export type Snapshot = {
   id: string;
   environment: string;
@@ -112,6 +121,7 @@ export type Harness = {
   login_cmd?: string[]; // Cot can run its sign-in
   acp_command?: string[];
   optional?: boolean; // also works without the credential
+  skills_dir?: string; // the agent loads skills
 };
 
 // Agents that an environment can have or lack. The echo agent is part of Cot.
