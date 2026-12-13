@@ -1,7 +1,8 @@
 //! The Cot desktop app: a window on the web UI of a Cot server.
 //!
 //! The UI comes from the server, so the app treats it like a web site. It can
-//! show notifications and nothing else, and other sites open in the browser.
+//! show notifications and move the window, nothing else, and other sites open
+//! in the browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
@@ -85,13 +86,31 @@ fn connect(app: AppHandle, window: WebviewWindow, current: State<'_, Current>, s
     s.servers.retain(|x| x != url.as_str());
     s.servers.insert(0, url.to_string());
     save(&app, &s)?;
-    // Only this server's pages, and only this command.
+    // Only this server's pages, and only these commands.
     let origin = url.origin().ascii_serialization();
-    app.add_capability(CapabilityBuilder::new(format!("server-{origin}")).local(false).remote(format!("{origin}/*")).window("main").permission("allow-notify"))
-        .map_err(|e| e.to_string())?;
+    let mut cap = CapabilityBuilder::new(format!("server-{origin}")).local(false).remote(format!("{origin}/*")).window("main").permission("allow-notify");
+    for p in DRAG {
+        cap = cap.permission(*p);
+    }
+    app.add_capability(cap).map_err(|e| e.to_string())?;
     *current.0.lock().unwrap() = Some(url.clone());
     window.navigate(url).map_err(|e| e.to_string())
 }
+
+/// What `data-tauri-drag-region` needs: with the title bar hidden, the page's
+/// header is where the window is moved and zoomed from.
+const DRAG: &[&str] = &["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"];
+
+/// On a Mac the page runs under the title bar, and the UI puts its header
+/// beside the window buttons. The UI reads the attribute; old servers ignore it.
+#[cfg(target_os = "macos")]
+const TITLE_BAR: &str = r#"(function mark() {
+  // The script can run before <html> exists.
+  if (document.documentElement) document.documentElement.dataset.titlebar = "overlay";
+  else new MutationObserver((_, o) => { o.disconnect(); mark(); }).observe(document, { childList: true });
+})();"#;
+#[cfg(not(target_os = "macos"))]
+const TITLE_BAR: &str = "";
 
 #[tauri::command]
 fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
@@ -120,11 +139,19 @@ fn open_outside(app: &AppHandle, url: &Url) {
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let (nav, new) = (app.clone(), app.clone());
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+    // Centred on the UI's 52px header row, beside its sidebar and search buttons.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(20.0, 19.0));
+    builder
         .title("Cot")
         .inner_size(1280.0, 840.0)
         .min_inner_size(380.0, 480.0)
         .initialization_script(include_str!("notification.js"))
+        .initialization_script(TITLE_BAR)
         // Keep following the sessions while the window is hidden.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .on_navigation(move |url| {

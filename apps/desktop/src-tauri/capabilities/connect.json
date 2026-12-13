@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "connect",
-  "description": "The app's own page, which chooses the server. A server's pages only get 'notify', see main.rs.",
+  "description": "The app's own page, which chooses the server. A server's pages only get 'notify' and moving the window, see main.rs.",
   "windows": ["main"],
-  "permissions": ["allow-servers", "allow-connect", "allow-forget"]
+  "permissions": ["allow-servers", "allow-connect", "allow-forget", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
 }

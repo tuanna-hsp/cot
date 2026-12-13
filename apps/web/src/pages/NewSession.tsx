@@ -7,7 +7,7 @@ import { useImages } from "../lib/images";
 import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Button, cx, ErrorText, Inline, Panel, pillSelectCls, Spinner } from "../components/ui";
+import { Button, cx, ErrorText, Inline, pillSelectCls, Spinner } from "../components/ui";
 import { settingsLink } from "./Settings";
 
 const remember = {
@@ -118,10 +118,10 @@ export function NewSessionPage() {
   });
   const submit = () => ready && !start.isPending && start.mutate();
 
-  if (snaps.isLoading || harnesses.isLoading || auth.isLoading || environments.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
+  if (snaps.isLoading || harnesses.isLoading || auth.isLoading || environments.isLoading) return <div className="h-full p-7 text-ink-soft md:railless:pt-14"><Spinner /></div>;
   return (
-    <Panel className="h-full overflow-y-auto">
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
+    <div className="h-full overflow-y-auto">
+      <div data-tauri-drag-region className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
         {noSnapshots ? (
           <>
             <ErrorText error={environments.error} />
@@ -205,6 +205,6 @@ export function NewSessionPage() {
           </>
         )}
       </div>
-    </Panel>
+    </div>
   );
 }

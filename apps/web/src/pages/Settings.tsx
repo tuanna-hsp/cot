@@ -65,7 +65,7 @@ function BackIcon() {
 export function SettingsNav() {
   const admin = useMe().data?.role === "admin";
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-tauri-drag-region className="flex min-h-0 flex-1 flex-col">
       <Link to={sessionStorage.getItem(returnKey) ?? "/"}
         className="flex items-center gap-2.5 rounded-code px-2.5 py-1.5 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
         <BackIcon />Back

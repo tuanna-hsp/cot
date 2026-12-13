@@ -126,7 +126,7 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
             ))}
           </ul>
         )}
-        <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
+        <div className="rounded-card bg-raised p-2 shadow-float has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ink" {...img.drop}>
           <Attachments images={img.images} onRemove={img.remove} />
           <textarea
             ref={box}

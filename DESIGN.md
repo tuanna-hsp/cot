@@ -181,7 +181,7 @@ People work with sessions. Never show or name the sandbox behind one.
 ## Colors
 
 - **The app and the machine are different materials.** Navigation, forms, prose and dialogs sit on `ground` and `raised`. Terminals, code blocks, tool output and diffs sit on `machine` or `terminal`, which are dark in both themes.
-- `canvas` is only the gap behind panels. `raised` is what comes forward from a panel: the selected row, the composer, approvals, menus and dialogs. They are the same white in light and opposite ends in dark, so never swap them.
+- `canvas` is the page: the thread, the side panel and settings pages sit on it. `ground` is the sidebar that floats over it. `raised` is what comes forward: the selected row, the composer, approvals, menus and dialogs. They are the same white in light and opposite ends in dark, so never swap them.
 - Every neutral has an olive tint. Do not mix in blue-grey or pure grey.
 - `ink` is the only action colour. Links are `ink` with an underline. Selection is a `raised` fill with a `line` hairline, not a hue.
 - Hue means status, and only these: green for live or passed, amber for waiting on the user or asking for their care before they go on, red for failed or destructive, orange (`machine-working`) for activity on machine panels.
@@ -244,8 +244,9 @@ Light is the default token set above. Dark replaces these values and changes not
 ## Layout
 
 - Scrollbars are thin and hidden until the pointer or the keyboard focus is in the area. They use `scroll`, or `machine-scroll` on machine panels.
-- The shell is a set of rounded `ground` panels on `canvas`, separated by `gutter`. Use the gap to separate panels, not borders.
-- A session has three places: the rail of sessions, the thread, and an optional side panel for changes, files or the terminal. The buttons in the header open and close it; there is no button for the thread, which is always there. The edge between the two can be dragged, also with the arrow keys, and Cot remembers the width.
+- The shell is the page on `canvas` with the sidebar floating over it: a rounded `ground` card with the float shadow, inset by `gutter`. The sidebar toggle and search stay in the top-left corner whether the sidebar is shown or not; in the Mac app they sit beside the window buttons and there is no title bar.
+- A session's header is part of the page, not a panel: the title with the session menu next to it, the status, and the side panel's buttons, which are icons (Changes also shows its totals). In the Mac app it is the title bar and moves the window.
+- A session has three places: the rail of sessions, the thread, and an optional side panel for changes, files or the terminal. The buttons in the header open and close it; there is no button for the thread, which is always there. The side panel is flat, on `canvas`, and takes the full height of the window, beside the header too; a single `line` divides it from the header and the thread. Where there is no room for both, it covers the thread under the header. The line can be dragged, also with the arrow keys, and Cot remembers the width.
 - In the rail, put sessions that wait on the user where they cannot be missed, grouped apart from those that are working. Order follows the conversation: looking at a session never moves it.
 - Inside a panel, separate sections with space first, then a single `line` hairline.
 - Below tablet width, show one place at a time and keep the composer reachable.
@@ -253,7 +254,7 @@ Light is the default token set above. Dark replaces these values and changes not
 ## Elevation & Depth
 
 - Panels, cards and rows are flat. Their edge is an inset 1px `line`, or `machine-line` on machine panels.
-- Only things that float get a shadow: menus, dialogs and toasts, with one soft olive-tinted shadow (`0 14px 36px rgba(24, 29, 22, 0.14)`) and a hairline.
+- Only things that float get a shadow: the sidebar, the composer, menus, dialogs and toasts, with one soft olive-tinted shadow (`0 14px 36px rgba(24, 29, 22, 0.14)`) and a hairline.
 - Menus may use frosted glass (`blur(14px) saturate(1.6)` over 90% opaque `raised`). Nothing else is translucent.
 
 ## Shapes

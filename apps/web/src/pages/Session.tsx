@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
-import { Badge, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Panel, Popover, Spinner, timeAgo } from "../components/ui";
+import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
-import { SidePanel } from "../components/SidePanel";
+import { SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { ariaKeys, useCommands, useShortcut, withKeys, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
 
@@ -124,6 +124,20 @@ function SessionTerminal({ id }: { id: string }) {
   );
 }
 
+const icon = { className: "size-4", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+
+function ChangesIcon() {
+  return <svg {...icon}><path d="M4.5 2.5h5l3 3v8h-8z" /><path d="M9.5 2.5v3h3M6.5 8.5h3M8 7v3M6.5 12h3" /></svg>;
+}
+
+function FilesIcon() {
+  return <svg {...icon}><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>;
+}
+
+function TerminalIcon() {
+  return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
+}
+
 export function SessionPage() {
   const { id = "" } = useParams();
   const loc = useLocation();
@@ -147,6 +161,7 @@ export function SessionPage() {
     }, () => {});
   }, [unread, id, qc]);
 
+  const side = useSidePanelWidth();
   // Side panels: the same key opens and closes one.
   const hasRepos = !!q.data?.changes?.repo_count || !!q.data?.changes?.files || changes;
   const panels = [
@@ -176,12 +191,12 @@ export function SessionPage() {
     { id: "delete", label: "Delete session…", group: "Session", run: () => setDialog("delete") },
   ] : []);
 
-  if (q.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
+  if (q.isLoading) return <div className="h-full p-7 text-ink-soft md:railless:pt-14"><Spinner /></div>;
   if (!q.data)
     return (
-      <Panel className="h-full p-7">
+      <div className="h-full p-7 md:railless:pt-14">
         <Empty title="Session not found." action={<Link className="link" to="/">Start a new session</Link>}>It may have been deleted.</Empty>
-      </Panel>
+      </div>
     );
   const s = q.data;
   // Opens its side panel, or closes it.
@@ -190,55 +205,61 @@ export function SessionPage() {
     "aria-expanded": open,
     "aria-keyshortcuts": ariaKeys(key),
     title: withKeys(open ? `Close ${label}` : label, key),
+    "aria-label": label,
     className: cx(
-      "inline-flex h-7 items-center rounded-pill px-3 text-label transition-colors duration-150",
-      open ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
+      "inline-flex h-7 min-w-8 items-center justify-center gap-1.5 rounded-code px-2 transition-colors duration-150",
+      open ? "bg-raised text-ink shadow-hairline" : "text-ink-soft hover:bg-fill hover:text-ink",
     ),
   });
+  const panelOpen = changes || files || terminal;
+  // A grid, so that the side panel can take the full height beside the header
+  // and the thread, or cover the thread under the header where there is no room.
   return (
-    <div className="flex h-full flex-col gap-1.5">
-      <Panel className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-4">
-        <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
+    <div className={cx("grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]")}
+      style={{ "--side": side.column } as React.CSSProperties}>
+      {/* Part of the page, not a panel: in the Mac app it is the title bar. */}
+      <header data-tauri-drag-region="deep" className={cx(barCls, "col-start-1 row-start-1")}>
+        <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5">
           <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
-          <SessionBadge s={s.status} />
+          <Popover label="Session menu" panelClass="top-full left-0 mt-1 w-64 p-1.5"
+            buttonClass="grid size-6 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
+            button={<svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M3 4.5l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
+            {(close) => (
+              <>
+                <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
+                <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
+                <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
+                  <p>{s.harness} in {s.environment.split("@")[0] || "a deleted environment"}</p>
+                  {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
+                  {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
+                  <p className="font-mono break-all">{s.cwd}</p>
+                </div>
+              </>
+            )}
+          </Popover>
+          <span className="ml-1"><SessionBadge s={s.status} /></span>
         </div>
         <nav aria-label="Side panel" className="flex gap-0.5">
           {hasRepos && (
             <Link {...toggle("/changes", changes, "changes", "Changes")}>
-              Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
+              <ChangesIcon />{s.changes && s.changes.files > 0 && <Totals c={s.changes} />}
             </Link>
           )}
-          <Link {...toggle("/files", files, "files", "Files")}>Files</Link>
-          <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}>Terminal</Link>
+          <Link {...toggle("/files", files, "files", "Files")}><FilesIcon /></Link>
+          <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}><TerminalIcon /></Link>
         </nav>
-        <Popover label="Session menu" panelClass="top-full right-0 mt-1 w-64 p-1.5"
-          buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
-          button={<svg className="size-3.5" viewBox="0 0 14 14" fill="currentColor" aria-hidden><circle cx="2.5" cy="7" r="1.2" /><circle cx="7" cy="7" r="1.2" /><circle cx="11.5" cy="7" r="1.2" /></svg>}>
-          {(close) => (
-            <>
-              <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
-              <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
-              <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
-                <p>{s.harness} in {s.environment.split("@")[0] || "a deleted environment"}</p>
-                {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
-                {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
-                <p className="font-mono break-all">{s.cwd}</p>
-              </div>
-            </>
-          )}
-        </Popover>
-      </Panel>
-      {s.workspace_status === "error" && (
-        <ErrorText error="This session's copy of the environment is broken. You can still read the conversation." />
-      )}
-      <div className="min-h-0 flex-1">
-        <div className="flex h-full">
-          <Panel className={cx("flex-1", (changes || files || terminal) && "hidden xl:block")}><Thread key={id} id={id} /></Panel>
-          {(changes || files || terminal) && (
-            <SidePanel>{changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}</SidePanel>
-          )}
-        </div>
+      </header>
+      <div className={cx("col-start-1 row-start-2 flex min-h-0 flex-col", panelOpen && "hidden xl:flex")}>
+        {s.workspace_status === "error" && (
+          <div className="px-4"><ErrorText error="This session's copy of the environment is broken. You can still read the conversation." /></div>
+        )}
+        <div className="min-h-0 flex-1"><Thread key={id} id={id} /></div>
       </div>
+      {panelOpen && (
+        <SidePanel width={side.width} change={side.change} className="col-start-1 row-start-2 xl:col-start-2 xl:row-span-2 xl:row-start-1">
+          {changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}
+        </SidePanel>
+      )}
       {dialog === "delete" && <DeleteSessionModal s={s} onClose={() => setDialog(null)} />}
       {dialog === "rename" && <RenameModal s={s} onClose={() => setDialog(null)} />}
     </div>
