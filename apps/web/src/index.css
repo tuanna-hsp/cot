@@ -147,9 +147,9 @@
   button, select, summary, input[type="checkbox"] { cursor: pointer; }
   button:disabled, select:disabled { cursor: not-allowed; }
   ::placeholder { color: var(--color-ink-soft); opacity: 1; }
-  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
-  .on-machine :focus-visible { outline-color: var(--color-machine-ink); outline-offset: -2px; }
-  .on-machine .off-machine :focus-visible { outline-color: var(--color-ink); outline-offset: 2px; }
+  :focus-visible { outline: 1px solid var(--color-ink-soft); outline-offset: 1px; }
+  .on-machine :focus-visible { outline-color: var(--color-machine-ink); outline-offset: -1px; }
+  .on-machine .off-machine :focus-visible { outline-color: var(--color-ink-soft); outline-offset: 1px; }
   input[type="checkbox"] { accent-color: var(--color-ink); }
   :root[data-switching] * { transition: none !important; }
   @media (prefers-reduced-motion: reduce) {
