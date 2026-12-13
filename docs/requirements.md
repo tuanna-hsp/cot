@@ -21,11 +21,11 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 - **Thread-first remote UX, terminal when needed:** Drive agents through a clean, reflowable, Zed-style multi-harness thread UI (powered by **ACP**) from desktop or phone, while always keeping an interactive terminal one click away.
 - **Self-hosted & private by default:** Code, transcripts, and agent logins live on your dev box. Remote access runs over your private **Tailscale** tailnet with zero third-party SaaS dependencies.
 - **Honest security model:** Document what an autonomous agent *can* reach (see [Architecture §8 Threat Model](architecture.md#8-security--threat-model)) rather than claiming absolute isolation.
-- **Built to grow into a personal agent platform:** Clean primitives from v1 so **Customize** (rules, skills, hooks, MCP servers) and **Automations** (scheduled & event-triggered headless runs) slot in without re-architecting.
+- **Built to grow into a personal agent platform:** Clean primitives from v1 so **Customize** (skills, MCP servers) and **Automations** (scheduled & event-triggered headless runs) slot in without re-architecting.
 
 ---
 
-### Current focus (decided 2026-12-12)
+### Current focus (decided 2026-12-12, updated 2026-12-14)
 
 Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app and Tailscale access are built. Still deferred, without being dropped from the design:
 
@@ -35,6 +35,13 @@ Everything works on a **single box**, used on it or from another computer throug
 - The Auth Helper's own image and egress limits for sign-in (the sign-in works without them)
 - Default resource limits per environment (the per-user running cap stays)
 - Op handles and `op_id` idempotency for retried requests; Runner calls stay synchronous
+- KVM VM mode for sandboxes (FR-1.1); every sandbox is a container
+- The warm pool of pre-started sandboxes (Clone latency, §6)
+- Observability (§6): usage figures per sandbox, storage pool alerts and the raw ACP trace
+- Deep links in the desktop app, and opening the session from a notification (FR-5.2)
+- User-registered custom ACP commands (FR-3.1); the built-in agents stay
+- Backup and recovery tooling (§6); `deploy.md` notes what to copy
+- Automations beyond cron schedules and manual runs (§5.6): GitHub, Slack and webhook triggers, an API trigger, and the follow-through after a run (verification, push or PR, summary, stopping the sandbox). Each run stays a normal session that its owner finishes
 
 ---
 
@@ -181,10 +188,9 @@ The architecture must keep clean extension seams from v1 for:
   - **Snapshot Replication & Pluggable Drivers (v2):** Lazy incremental snapshot sync between compatible Incus runners (over Tailscale or object storage), plus additional drivers such as **Tart** (APFS CoW macOS VMs) or cloud-burst sandboxes.
   - **Cross-Runner Auth & Offline Resilience (v2):** Sync encrypted per-user auth bundles from `cotd` only to runners the user is allowed on (with user-runner affinity to avoid OAuth refresh races, graduating to the Credential Injection Proxy); keep session transcripts readable when a runner goes offline.
 - **Customize (Cursor-inspired):**
-  - **Rules & Instructions:** Global and per-Environment instruction bundles synced/projected into the right harness conventions (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, etc.).
   - **Skills:** Reusable task playbooks mounted into every Sandbox.
   - **MCP Registry:** Manage MCP servers centrally—either running *inside* the Sandbox or running *on the Host* and forwarded into Sandboxes with per-sandbox scoped tokens.
-  - **Hooks:** Lifecycle hooks (`on_sandbox_boot`, `pre_tool_use`, `post_turn`, `pre_push`) to enforce formatting, tests, or safety checks across *all* harnesses uniformly.
+  - *(Removed 2026-12-14: Rules & Instructions, because each repository's `AGENTS.md` or `CLAUDE.md` covers them, and lifecycle hooks across harnesses. The environment's startup hook (FR-1.3) stays.)*
 - **Automations (Cursor-inspired):**
   - **Triggers:** Cron schedules, GitHub webhooks (PR opened, review comment, issue labeled), Slack/webhook triggers, or CLI/API calls.
   - **Headless Execution:** Trigger → clone fresh Sandbox from Snapshot → run prompt with specified Harness + Profile → run verification hooks → push branch / open PR / send summary notification → auto-stop or destroy Sandbox. Runs authenticate as the Automation's owner (check each provider's terms for unattended use of subscription plans).
