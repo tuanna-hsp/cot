@@ -7,7 +7,7 @@ import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, 
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
-import { SidePanel } from "../components/SidePanel";
+import { SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { ariaKeys, useCommands, useShortcut, withKeys, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
 
@@ -124,6 +124,20 @@ function SessionTerminal({ id }: { id: string }) {
   );
 }
 
+const icon = { className: "size-4", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+
+function ChangesIcon() {
+  return <svg {...icon}><path d="M4.5 2.5h5l3 3v8h-8z" /><path d="M9.5 2.5v3h3M6.5 8.5h3M8 7v3M6.5 12h3" /></svg>;
+}
+
+function FilesIcon() {
+  return <svg {...icon}><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>;
+}
+
+function TerminalIcon() {
+  return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
+}
+
 export function SessionPage() {
   const { id = "" } = useParams();
   const loc = useLocation();
@@ -147,6 +161,7 @@ export function SessionPage() {
     }, () => {});
   }, [unread, id, qc]);
 
+  const side = useSidePanelWidth();
   // Side panels: the same key opens and closes one.
   const hasRepos = !!q.data?.changes?.repo_count || !!q.data?.changes?.files || changes;
   const panels = [
@@ -190,15 +205,20 @@ export function SessionPage() {
     "aria-expanded": open,
     "aria-keyshortcuts": ariaKeys(key),
     title: withKeys(open ? `Close ${label}` : label, key),
+    "aria-label": label,
     className: cx(
-      "inline-flex h-7 items-center rounded-pill px-3 text-label transition-colors duration-150",
-      open ? "bg-raised shadow-hairline" : "font-normal text-ink-soft hover:bg-fill hover:text-ink",
+      "inline-flex h-7 min-w-8 items-center justify-center gap-1.5 rounded-code px-2 transition-colors duration-150",
+      open ? "bg-raised text-ink shadow-hairline" : "text-ink-soft hover:bg-fill hover:text-ink",
     ),
   });
+  const panelOpen = changes || files || terminal;
+  // A grid, so that the side panel can take the full height beside the header
+  // and the thread, or cover the thread under the header where there is no room.
   return (
-    <div className="flex h-full flex-col">
+    <div className={cx("grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]")}
+      style={{ "--side": side.column } as React.CSSProperties}>
       {/* Part of the page, not a panel: in the Mac app it is the title bar. */}
-      <header data-tauri-drag-region="deep" className={barCls}>
+      <header data-tauri-drag-region="deep" className={cx(barCls, "col-start-1 row-start-1")}>
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5">
           <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
           <Popover label="Session menu" panelClass="top-full left-0 mt-1 w-64 p-1.5"
@@ -222,24 +242,24 @@ export function SessionPage() {
         <nav aria-label="Side panel" className="flex gap-0.5">
           {hasRepos && (
             <Link {...toggle("/changes", changes, "changes", "Changes")}>
-              Changes{s.changes && s.changes.files > 0 && <span className="ml-1.5"><Totals c={s.changes} /></span>}
+              <ChangesIcon />{s.changes && s.changes.files > 0 && <Totals c={s.changes} />}
             </Link>
           )}
-          <Link {...toggle("/files", files, "files", "Files")}>Files</Link>
-          <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}>Terminal</Link>
+          <Link {...toggle("/files", files, "files", "Files")}><FilesIcon /></Link>
+          <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}><TerminalIcon /></Link>
         </nav>
       </header>
-      {s.workspace_status === "error" && (
-        <div className="px-4"><ErrorText error="This session's copy of the environment is broken. You can still read the conversation." /></div>
-      )}
-      <div className="min-h-0 flex-1">
-        <div className="flex h-full">
-          <div className={cx("min-w-0 flex-1", (changes || files || terminal) && "hidden xl:block")}><Thread key={id} id={id} /></div>
-          {(changes || files || terminal) && (
-            <SidePanel>{changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}</SidePanel>
-          )}
-        </div>
+      <div className={cx("col-start-1 row-start-2 flex min-h-0 flex-col", panelOpen && "hidden xl:flex")}>
+        {s.workspace_status === "error" && (
+          <div className="px-4"><ErrorText error="This session's copy of the environment is broken. You can still read the conversation." /></div>
+        )}
+        <div className="min-h-0 flex-1"><Thread key={id} id={id} /></div>
       </div>
+      {panelOpen && (
+        <SidePanel width={side.width} change={side.change} className="col-start-1 row-start-2 xl:col-start-2 xl:row-span-2 xl:row-start-1">
+          {changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}
+        </SidePanel>
+      )}
       {dialog === "delete" && <DeleteSessionModal s={s} onClose={() => setDialog(null)} />}
       {dialog === "rename" && <RenameModal s={s} onClose={() => setDialog(null)} />}
     </div>
