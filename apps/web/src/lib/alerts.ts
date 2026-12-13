@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import type { Session } from "./api";
+import { useQuery } from "@tanstack/react-query";
+import { get, type AuthStatus, type Session } from "./api";
 
 // Tells the user about sessions that finished or wait for them: a count in the
 // tab's title and, if they want, system notifications.
@@ -54,4 +55,27 @@ export function useAlerts(sessions: Session[] | undefined, active?: string) {
       note.onclick = () => { window.focus(); nav(`/sessions/${s.id}`); note.close(); };
     }
   }, [sessions]); // eslint-disable-line
+}
+
+// A credential that stopped working: an expired login or a rejected key. Its
+// status changes after an agent's turn, so the list is fetched now and then.
+const broken = (a: AuthStatus) => a.connection?.status === "expired" || a.connection?.status === "error";
+
+export function useCredentialAlerts() {
+  const nav = useNavigate();
+  const q = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth"), refetchInterval: 60_000 });
+  const last = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!q.data) return;
+    const now = new Set(q.data.filter(broken).map((a) => a.id));
+    const before = last.current;
+    last.current = now;
+    if (!before || !notifications.on) return;
+    for (const a of q.data) {
+      if (!now.has(a.id) || before.has(a.id)) continue;
+      const body = a.connection?.status === "expired" ? (a.login_cmd ? "The login expired. Sign in again." : "The key expired. Replace it.") : "It was rejected. Replace it in Settings → Credentials.";
+      const note = new Notification(`${a.display_name} stopped working`, { body, tag: `auth-${a.id}`, icon: "/favicon.svg" });
+      note.onclick = () => { window.focus(); nav("/settings/credentials"); note.close(); };
+    }
+  }, [q.data]); // eslint-disable-line
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
-import { useAlerts } from "./lib/alerts";
+import { useAlerts, useCredentialAlerts } from "./lib/alerts";
 import { ariaKeys, useCommands, useShortcut, withKeys } from "./lib/keys";
 import { useMe } from "./lib/hooks";
 import { Button, cx, Panel, Spinner } from "./components/ui";
@@ -36,6 +36,7 @@ function Moved({ section }: { section: string }) {
 function Alerts() {
   const open = useMatch("/sessions/:id/*")?.params.id;
   useAlerts(useSessions().data, open);
+  useCredentialAlerts();
   return null;
 }
 
