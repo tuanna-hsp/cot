@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		}
 		if out == nil {
 			out = map[string]bool{"ok": true}
+		}
+		// An empty list is [], not null: clients tell it apart from "no answer".
+		if v := reflect.ValueOf(out); v.Kind() == reflect.Slice && v.IsNil() {
+			out = []any{}
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
@@ -176,36 +181,41 @@ func (s *Server) Handler() http.Handler {
 		return svc.RemoveUser(r.Context(), u, r.PathValue("id"))
 	}))
 
-	// Templates
-	m.HandleFunc("GET "+v+"/templates", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.ListTemplates(r.Context(), u)
+	// Environments
+	m.HandleFunc("GET "+v+"/environments", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListEnvironments(r.Context(), u)
 	}))
-	m.HandleFunc("POST "+v+"/templates", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		var req service.CreateTemplateReq
+	m.HandleFunc("POST "+v+"/environments", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.CreateEnvironmentReq
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
-		return svc.CreateTemplate(r.Context(), u, req)
+		return svc.CreateEnvironment(r.Context(), u, req)
 	}))
-	m.HandleFunc("GET "+v+"/templates/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.GetTemplate(r.Context(), u, r.PathValue("name"))
+	m.HandleFunc("GET "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetEnvironment(r.Context(), u, r.PathValue("name"))
 	}))
-	m.HandleFunc("DELETE "+v+"/templates/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return nil, svc.DeleteTemplate(r.Context(), u, r.PathValue("name"))
+	m.HandleFunc("GET "+v+"/environments/{name}/agents", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.EnvironmentAgents(r.Context(), u, r.PathValue("name"))
 	}))
-	m.HandleFunc("POST "+v+"/templates/{name}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+	m.HandleFunc("DELETE "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteEnvironment(r.Context(), u, r.PathValue("name"))
+	}))
+	m.HandleFunc("POST "+v+"/environments/{name}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		ctx, name := r.Context(), r.PathValue("name")
 		switch r.PathValue("action") {
-		case "start":
-			return svc.SetTemplateRunning(ctx, u, name, true)
-		case "stop":
-			return svc.SetTemplateRunning(ctx, u, name, false)
 		case "lock":
-			return svc.LockTemplate(ctx, u, name)
+			return svc.LockEnvironment(ctx, u, name)
 		case "unlock":
-			return svc.UnlockTemplate(ctx, u, name, r.URL.Query().Get("force") == "true")
+			return svc.UnlockEnvironment(ctx, u, name, r.URL.Query().Get("force") == "true")
+		case "agents":
+			var req service.InstallAgentsReq
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return svc.InstallAgents(ctx, u, name, req)
 		case "shell":
-			f, err := svc.TemplateShell(ctx, u, name, shellReq(r))
+			f, err := svc.EnvironmentShell(ctx, u, name, shellReq(r))
 			if err != nil {
 				return nil, err
 			}
@@ -213,23 +223,23 @@ func (s *Server) Handler() http.Handler {
 		}
 		return nil, store.ErrNotFound
 	}))
-	m.HandleFunc("PUT "+v+"/templates/{name}/startup", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+	m.HandleFunc("PUT "+v+"/environments/{name}/startup", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req service.StartupReq
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
 		return svc.SetStartup(r.Context(), u, r.PathValue("name"), req)
 	}))
-	m.HandleFunc("PUT "+v+"/templates/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+	m.HandleFunc("PUT "+v+"/environments/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), true)
 	}))
-	m.HandleFunc("DELETE "+v+"/templates/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+	m.HandleFunc("DELETE "+v+"/environments/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), false)
 	}))
 
 	// Snapshots
 	m.HandleFunc("GET "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.ListSnapshots(r.Context(), u, r.URL.Query().Get("template"))
+		return svc.ListSnapshots(r.Context(), u, r.URL.Query().Get("environment"))
 	}))
 	m.HandleFunc("POST "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req service.CreateSnapshotReq
@@ -238,8 +248,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.CreateSnapshot(r.Context(), u, req)
 	}))
-	m.HandleFunc("DELETE "+v+"/snapshots/{template}/{label}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return nil, svc.DeleteSnapshot(r.Context(), u, r.PathValue("template"), r.PathValue("label"))
+	m.HandleFunc("DELETE "+v+"/snapshots/{environment}/{label}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteSnapshot(r.Context(), u, r.PathValue("environment"), r.PathValue("label"))
 	}))
 
 	// Sandboxes (always the caller's own)
@@ -295,7 +305,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	m.HandleFunc("DELETE "+v+"/secrets", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		q := r.URL.Query()
-		return nil, svc.DeleteSecret(r.Context(), u, service.SecretReq{Scope: q.Get("scope"), Template: q.Get("template"), Name: q.Get("name")})
+		return nil, svc.DeleteSecret(r.Context(), u, service.SecretReq{Scope: q.Get("scope"), Environment: q.Get("environment"), Name: q.Get("name")})
 	}))
 	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListAuth(r.Context(), u)

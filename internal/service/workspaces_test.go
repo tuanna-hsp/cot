@@ -17,7 +17,7 @@ import (
 
 func startEcho(t *testing.T, e *env, u *store.User, prompt string) *store.Session {
 	t.Helper()
-	s, err := e.svc.StartSession(context.Background(), u, StartSessionReq{Template: "myapp", Harness: "echo", Prompt: prompt})
+	s, err := e.svc.StartSession(context.Background(), u, StartSessionReq{Environment: "myapp", Harness: "echo", Prompt: prompt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func waitStatus(t *testing.T, e *env, id, want string) *store.Session {
 func workEnv(t *testing.T) (*env, *string) {
 	e := setup(t)
 	e.echoHarness(t)
-	e.template(t, e.alice, "myapp")
+	e.environment(t, e.alice, "myapp")
 	t.Cleanup(e.svc.Shutdown)
 	work := "ok\n"
 	e.fr.ExecHook = func(_ string, req runner.ExecReq) (runner.ExecResult, error) {
@@ -98,14 +98,14 @@ func TestStartSessionFailuresLeaveNothing(t *testing.T) {
 	e, _ := workEnv(t)
 	ctx := context.Background()
 	for _, req := range []StartSessionReq{
-		{Template: "myapp", Harness: "claude"}, // not connected
-		{Template: "myapp", Harness: "gh"},
-		{Template: "nope", Harness: "echo"},
-		{Template: "myapp", Harness: "echo", Cwd: "relative"},
-		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "git@evil:x/y"}}},
-		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "https://user:pw@example.com/x"}}},
-		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b", Branch: "--upload-pack=x"}}},
-		{Template: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b"}, {Repo: "https://github.com/A/b.git"}}},
+		{Environment: "myapp", Harness: "claude"}, // not connected
+		{Environment: "myapp", Harness: "gh"},
+		{Environment: "nope", Harness: "echo"},
+		{Environment: "myapp", Harness: "echo", Cwd: "relative"},
+		{Environment: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "git@evil:x/y"}}},
+		{Environment: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "https://user:pw@example.com/x"}}},
+		{Environment: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b", Branch: "--upload-pack=x"}}},
+		{Environment: "myapp", Harness: "echo", Repos: []RepoPick{{Repo: "a/b"}, {Repo: "https://github.com/A/b.git"}}},
 	} {
 		if _, err := e.svc.StartSession(ctx, e.alice, req); err == nil {
 			t.Errorf("%+v started", req)
@@ -174,7 +174,7 @@ func TestRunningCapPausesOldestIdle(t *testing.T) {
 	waitStatus(t, e, b.ID, store.SessionEnded)
 	waitStatus(t, e, a.ID, store.SessionWaiting)
 	// Everything is busy now.
-	if _, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Template: "myapp", Harness: "echo"}); !errors.Is(err, store.ErrQuota) {
+	if _, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo"}); !errors.Is(err, store.ErrQuota) {
 		t.Fatalf("over the cap: %v", err)
 	}
 }
@@ -227,7 +227,7 @@ func TestTokenChangeRestartsIdleAgents(t *testing.T) {
 		}
 	}
 	set("sk-ant-oat01-old")
-	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Template: "myapp", Harness: "claude"})
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestWorkScript(t *testing.T) {
 func TestOlderSharedSandbox(t *testing.T) {
 	e, work := workEnv(t)
 	ctx := context.Background()
-	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Template: "myapp", Name: "old"}); err != nil {
+	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "myapp", Name: "old"}); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string

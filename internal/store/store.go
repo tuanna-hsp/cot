@@ -303,18 +303,18 @@ func (s *Store) ListRunners(ctx context.Context) ([]*Runner, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Templates
+// Environments
 
-// Template statuses.
+// Environment statuses.
 const (
-	TemplateCreating = "creating"
-	TemplateRunning  = "running"
-	TemplateStopped  = "stopped"
-	TemplateError    = "error"
+	EnvironmentCreating = "creating"
+	EnvironmentRunning  = "running"
+	EnvironmentStopped  = "stopped"
+	EnvironmentError    = "error"
 )
 
-// Template is a team-shared, mutable environment.
-type Template struct {
+// Environment is a Linux setup that the team shares and sessions start from.
+type Environment struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
 	OriginRunnerID  string   `json:"origin_runner_id"`
@@ -332,14 +332,14 @@ type Template struct {
 	StartupTimeout int    `json:"startup_timeout"` // seconds
 }
 
-const tplCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
+const envCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
 	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, ''), t.startup_script, t.startup_timeout`
 
-func (s *Store) scanTemplates(ctx context.Context, rows *sql.Rows) ([]*Template, error) {
+func (s *Store) scanEnvironments(ctx context.Context, rows *sql.Rows) ([]*Environment, error) {
 	defer rows.Close()
-	var out []*Template
+	var out []*Environment
 	for rows.Next() {
-		var t Template
+		var t Environment
 		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt, &t.StartupScript, &t.StartupTimeout); err != nil {
 			return nil, err
 		}
@@ -359,16 +359,16 @@ func (s *Store) scanTemplates(ctx context.Context, rows *sql.Rows) ([]*Template,
 	return out, nil
 }
 
-// CreateTemplate inserts a template and its creator as maintainer.
-func (s *Store) CreateTemplate(ctx context.Context, t *Template) error {
+// CreateEnvironment inserts an environment and its creator as maintainer.
+func (s *Store) CreateEnvironment(ctx context.Context, t *Environment) error {
 	t.CreatedAt = now()
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO templates (id, name, origin_runner_id, instance_type, image, status, driver_ref, created_by_user_id, created_at)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO environments (id, name, origin_runner_id, instance_type, image, status, driver_ref, created_by_user_id, created_at)
 			VALUES (?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, t.OriginRunnerID, t.InstanceType, t.Image, t.Status, t.DriverRef, t.CreatedByUserID, t.CreatedAt); err != nil {
 			return mapErr(err)
 		}
 		for _, m := range t.Maintainers {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO template_maintainers (template_id, user_id) VALUES (?,?)`, t.ID, m); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO environment_maintainers (environment_id, user_id) VALUES (?,?)`, t.ID, m); err != nil {
 				return mapErr(err)
 			}
 		}
@@ -376,29 +376,13 @@ func (s *Store) CreateTemplate(ctx context.Context, t *Template) error {
 	})
 }
 
-// GetTemplateByName loads a template.
-func (s *Store) GetTemplateByName(ctx context.Context, name string) (*Template, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id WHERE t.name=?`, name)
+// GetEnvironmentByName loads an environment.
+func (s *Store) GetEnvironmentByName(ctx context.Context, name string) (*Environment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id WHERE t.name=?`, name)
 	if err != nil {
 		return nil, err
 	}
-	ts, err := s.scanTemplates(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
-	if len(ts) == 0 {
-		return nil, ErrNotFound
-	}
-	return ts[0], nil
-}
-
-// GetTemplate loads a template by ID.
-func (s *Store) GetTemplate(ctx context.Context, id string) (*Template, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id WHERE t.id=?`, id)
-	if err != nil {
-		return nil, err
-	}
-	ts, err := s.scanTemplates(ctx, rows)
+	ts, err := s.scanEnvironments(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -408,36 +392,52 @@ func (s *Store) GetTemplate(ctx context.Context, id string) (*Template, error) {
 	return ts[0], nil
 }
 
-// ListTemplates lists templates.
-func (s *Store) ListTemplates(ctx context.Context) ([]*Template, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tplCols+` FROM templates t LEFT JOIN template_locks l ON l.template_id = t.id ORDER BY t.name`)
+// GetEnvironment loads an environment by ID.
+func (s *Store) GetEnvironment(ctx context.Context, id string) (*Environment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id WHERE t.id=?`, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.scanTemplates(ctx, rows)
+	ts, err := s.scanEnvironments(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(ts) == 0 {
+		return nil, ErrNotFound
+	}
+	return ts[0], nil
 }
 
-// SetTemplateStatus updates a template's status.
-func (s *Store) SetTemplateStatus(ctx context.Context, id, status string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE templates SET status=? WHERE id=?`, status, id)
+// ListEnvironments lists environments.
+func (s *Store) ListEnvironments(ctx context.Context) ([]*Environment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id ORDER BY t.name`)
+	if err != nil {
+		return nil, err
+	}
+	return s.scanEnvironments(ctx, rows)
+}
+
+// SetEnvironmentStatus updates an environment's status.
+func (s *Store) SetEnvironmentStatus(ctx context.Context, id, status string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE environments SET status=? WHERE id=?`, status, id)
 	return err
 }
 
-// SetTemplateStartup updates a template's startup script.
-func (s *Store) SetTemplateStartup(ctx context.Context, id, script string, timeout int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE templates SET startup_script=?, startup_timeout=? WHERE id=?`, script, timeout, id)
+// SetEnvironmentStartup updates an environment's startup script.
+func (s *Store) SetEnvironmentStartup(ctx context.Context, id, script string, timeout int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE environments SET startup_script=?, startup_timeout=? WHERE id=?`, script, timeout, id)
 	return err
 }
 
-// DeleteTemplate deletes a template (cascading maintainers, lock, snapshots).
-func (s *Store) DeleteTemplate(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM templates WHERE id=?`, id)
+// DeleteEnvironment deletes an environment (cascading maintainers, lock, snapshots).
+func (s *Store) DeleteEnvironment(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM environments WHERE id=?`, id)
 	return err
 }
 
-// Maintainers lists a template's maintainers.
-func (s *Store) Maintainers(ctx context.Context, templateID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id FROM template_maintainers WHERE template_id=? ORDER BY user_id`, templateID)
+// Maintainers lists an environment's maintainers.
+func (s *Store) Maintainers(ctx context.Context, environmentID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id FROM environment_maintainers WHERE environment_id=? ORDER BY user_id`, environmentID)
 	if err != nil {
 		return nil, err
 	}
@@ -454,21 +454,21 @@ func (s *Store) Maintainers(ctx context.Context, templateID string) ([]string, e
 }
 
 // AddMaintainer adds a maintainer (idempotent).
-func (s *Store) AddMaintainer(ctx context.Context, templateID, userID string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO template_maintainers (template_id, user_id) VALUES (?,?)`, templateID, userID)
+func (s *Store) AddMaintainer(ctx context.Context, environmentID, userID string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO environment_maintainers (environment_id, user_id) VALUES (?,?)`, environmentID, userID)
 	return mapErr(err)
 }
 
 // RemoveMaintainer removes a maintainer.
-func (s *Store) RemoveMaintainer(ctx context.Context, templateID, userID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM template_maintainers WHERE template_id=? AND user_id=?`, templateID, userID)
+func (s *Store) RemoveMaintainer(ctx context.Context, environmentID, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_maintainers WHERE environment_id=? AND user_id=?`, environmentID, userID)
 	return err
 }
 
-// SoleMaintainedTemplates lists templates whose only maintainer is userID.
-func (s *Store) SoleMaintainedTemplates(ctx context.Context, userID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.name FROM templates t
-		JOIN template_maintainers m ON m.template_id = t.id
+// SoleMaintainedEnvironments lists environments whose only maintainer is userID.
+func (s *Store) SoleMaintainedEnvironments(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.name FROM environments t
+		JOIN environment_maintainers m ON m.environment_id = t.id
 		GROUP BY t.id HAVING count(*) = 1 AND max(m.user_id) = ? ORDER BY t.name`, userID)
 	if err != nil {
 		return nil, err
@@ -485,14 +485,14 @@ func (s *Store) SoleMaintainedTemplates(ctx context.Context, userID string) ([]s
 	return out, rows.Err()
 }
 
-// ErrLocked is returned when another user holds a template's edit lock.
-var ErrLocked = errors.New("template is locked by another user")
+// ErrLocked is returned when another user holds an environment's edit lock.
+var ErrLocked = errors.New("environment is locked by another user")
 
 // AcquireLock takes the edit lock. Re-acquiring your own lock succeeds.
-func (s *Store) AcquireLock(ctx context.Context, templateID, userID string) error {
+func (s *Store) AcquireLock(ctx context.Context, environmentID, userID string) error {
 	return s.Tx(ctx, func(tx *sql.Tx) error {
 		var holder string
-		err := tx.QueryRowContext(ctx, `SELECT holder_user_id FROM template_locks WHERE template_id=?`, templateID).Scan(&holder)
+		err := tx.QueryRowContext(ctx, `SELECT holder_user_id FROM environment_locks WHERE environment_id=?`, environmentID).Scan(&holder)
 		switch {
 		case err == nil && holder == userID:
 			return nil
@@ -501,54 +501,58 @@ func (s *Store) AcquireLock(ctx context.Context, templateID, userID string) erro
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO template_locks (template_id, holder_user_id, acquired_at) VALUES (?,?,?)`, templateID, userID, now())
+		_, err = tx.ExecContext(ctx, `INSERT INTO environment_locks (environment_id, holder_user_id, acquired_at) VALUES (?,?,?)`, environmentID, userID, now())
 		return mapErr(err)
 	})
 }
 
 // ReleaseLock drops the edit lock (whoever holds it).
-func (s *Store) ReleaseLock(ctx context.Context, templateID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM template_locks WHERE template_id=?`, templateID)
+func (s *Store) ReleaseLock(ctx context.Context, environmentID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_locks WHERE environment_id=?`, environmentID)
 	return err
 }
 
 // ReleaseLocksHeldBy drops every lock held by a user (offboarding).
 func (s *Store) ReleaseLocksHeldBy(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM template_locks WHERE holder_user_id=?`, userID)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_locks WHERE holder_user_id=?`, userID)
 	return err
 }
 
 // ---------------------------------------------------------------------------
 // Snapshots
 
-// Snapshot is an immutable, credential-scanned capture of a template.
+// Snapshot is an immutable, credential-scanned capture of an environment.
 type Snapshot struct {
 	ID                string          `json:"id"`
-	TemplateID        string          `json:"template_id"`
-	TemplateName      string          `json:"template"`
+	EnvironmentID     string          `json:"environment_id"`
+	EnvironmentName   string          `json:"environment"`
 	OriginRunnerID    string          `json:"origin_runner_id"`
 	Label             string          `json:"label"`
 	DriverSnapshotRef string          `json:"driver_snapshot_ref"`
 	ScanResultJSON    string          `json:"scan_result_json"`
 	Notes             string          `json:"notes,omitempty"`
-	Repos             json.RawMessage `json:"repos,omitempty"` // repositories in the environment
+	Repos             json.RawMessage `json:"repos,omitempty"`  // repositories in the environment
+	Agents            json.RawMessage `json:"agents,omitempty"` // harness ids; missing if not known
 	CreatedByUserID   string          `json:"created_by_user_id"`
 	CreatedAt         string          `json:"created_at"`
 }
 
-const snapCols = `s.id, s.template_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at, s.repos_json`
+const snapCols = `s.id, s.environment_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at, s.repos_json, s.agents_json`
 
 func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
 	defer rows.Close()
 	var out []*Snapshot
 	for rows.Next() {
 		var s Snapshot
-		var repos string
-		if err := rows.Scan(&s.ID, &s.TemplateID, &s.TemplateName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt, &repos); err != nil {
+		var repos, agents string
+		if err := rows.Scan(&s.ID, &s.EnvironmentID, &s.EnvironmentName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt, &repos, &agents); err != nil {
 			return nil, err
 		}
 		if repos != "" {
 			s.Repos = json.RawMessage(repos)
+		}
+		if agents != "" {
+			s.Agents = json.RawMessage(agents)
 		}
 		out = append(out, &s)
 	}
@@ -558,18 +562,18 @@ func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
 // CreateSnapshot inserts a snapshot.
 func (s *Store) CreateSnapshot(ctx context.Context, sn *Snapshot) error {
 	sn.CreatedAt = now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, template_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at, repos_json)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`, sn.ID, sn.TemplateID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt, string(sn.Repos))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, environment_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at, repos_json, agents_json)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, sn.ID, sn.EnvironmentID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt, string(sn.Repos), string(sn.Agents))
 	return mapErr(err)
 }
 
-// ListSnapshots lists snapshots, optionally of one template.
-func (s *Store) ListSnapshots(ctx context.Context, templateID string) ([]*Snapshot, error) {
-	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN templates t ON t.id = s.template_id`
+// ListSnapshots lists snapshots, optionally of one environment.
+func (s *Store) ListSnapshots(ctx context.Context, environmentID string) ([]*Snapshot, error) {
+	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN environments t ON t.id = s.environment_id`
 	var args []any
-	if templateID != "" {
-		q += ` WHERE s.template_id=?`
-		args = append(args, templateID)
+	if environmentID != "" {
+		q += ` WHERE s.environment_id=?`
+		args = append(args, environmentID)
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY t.name, s.created_at`, args...)
 	if err != nil {
@@ -578,10 +582,10 @@ func (s *Store) ListSnapshots(ctx context.Context, templateID string) ([]*Snapsh
 	return scanSnapshots(rows)
 }
 
-// GetSnapshot loads a snapshot by template and label; label "" means latest.
-func (s *Store) GetSnapshot(ctx context.Context, templateID, label string) (*Snapshot, error) {
-	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN templates t ON t.id = s.template_id WHERE s.template_id=?`
-	args := []any{templateID}
+// GetSnapshot loads a snapshot by environment and label; label "" means latest.
+func (s *Store) GetSnapshot(ctx context.Context, environmentID, label string) (*Snapshot, error) {
+	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN environments t ON t.id = s.environment_id WHERE s.environment_id=?`
+	args := []any{environmentID}
 	if label != "" {
 		q += ` AND s.label=?`
 		args = append(args, label)
@@ -620,33 +624,33 @@ const (
 
 // Sandbox is a user-owned clone of a snapshot.
 type Sandbox struct {
-	ID          string `json:"id"`
-	TemplateID  string `json:"template_id"` // "" if it was deleted
-	SnapshotID  string `json:"snapshot_id"`
-	Snapshot    string `json:"snapshot"` // "<template>@<label>" for display
-	RunnerID    string `json:"runner_id"`
-	OwnerUserID string `json:"owner_user_id"`
-	Name        string `json:"name"`
-	DriverRef   string `json:"driver_ref"`
-	Status      string `json:"status"`
-	Error       string `json:"error,omitempty"`
-	LimitsJSON  string `json:"limits_json"`
-	CreatedAt   string `json:"created_at"`
+	ID            string `json:"id"`
+	EnvironmentID string `json:"environment_id"` // "" if it was deleted
+	SnapshotID    string `json:"snapshot_id"`
+	Snapshot      string `json:"snapshot"` // "<environment>@<label>" for display
+	RunnerID      string `json:"runner_id"`
+	OwnerUserID   string `json:"owner_user_id"`
+	Name          string `json:"name"`
+	DriverRef     string `json:"driver_ref"`
+	Status        string `json:"status"`
+	Error         string `json:"error,omitempty"`
+	LimitsJSON    string `json:"limits_json"`
+	CreatedAt     string `json:"created_at"`
 	// Managed sandboxes belong to one session and live and die with it.
 	Managed bool `json:"managed"`
 	// WorkJSON is the git work found at the last stop ("" = not known).
 	WorkJSON string `json:"-"`
 }
 
-const sbxCols = `x.id, coalesce(x.template_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
-const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN templates t ON t.id = s.template_id`
+const sbxCols = `x.id, coalesce(x.environment_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json`
+const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN environments t ON t.id = s.environment_id`
 
 func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
 	defer rows.Close()
 	var out []*Sandbox
 	for rows.Next() {
 		var x Sandbox
-		if err := rows.Scan(&x.ID, &x.TemplateID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
+		if err := rows.Scan(&x.ID, &x.EnvironmentID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)
@@ -667,8 +671,8 @@ func (s *Store) CreateSandbox(ctx context.Context, x *Sandbox, maxRunning int) e
 		if maxRunning > 0 && n >= maxRunning {
 			return fmt.Errorf("%w: %d of %d running sandboxes in use", ErrQuota, n, maxRunning)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed, template_id)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,nullif(?, ''))`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed, x.TemplateID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed, environment_id)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,nullif(?, ''))`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed, x.EnvironmentID)
 		return mapErr(err)
 	})
 }

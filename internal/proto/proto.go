@@ -65,6 +65,9 @@ type StartSessionReq struct {
 	// choices, applied before the session accepts prompts.
 	ModeID string            `json:"mode_id,omitempty"`
 	Config map[string]string `json:"config,omitempty"`
+	// AuthMethod is the ACP method to authenticate with if the harness asks for
+	// it; "" reports that credentials are missing.
+	AuthMethod string `json:"auth_method,omitempty"`
 }
 
 // SessionInfo is the agent's view of a session.

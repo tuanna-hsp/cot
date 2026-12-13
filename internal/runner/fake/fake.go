@@ -27,7 +27,7 @@ type Instance struct {
 	Snapshots           []string
 	// Mounts are the owners whose vault dirs are attached.
 	Mounts map[string]string // harness -> owner
-	Files  map[string]bool   // files present in a template (credential scan)
+	Files  map[string]bool   // files present in an environment (credential scan)
 	Token  string            // agent token pushed at clone time
 
 	agent *fakeAgent
@@ -90,10 +90,10 @@ func (r *Runner) get(ref string) (*Instance, error) {
 	return i, nil
 }
 
-func (r *Runner) CreateTemplate(_ context.Context, req runner.CreateTemplateReq) error {
+func (r *Runner) CreateEnvironment(_ context.Context, req runner.CreateEnvironmentReq) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.Instances[req.Ref] = &Instance{Kind: "template", Status: "running", Files: map[string]bool{}}
+	r.Instances[req.Ref] = &Instance{Kind: "environment", Status: "running", Files: map[string]bool{}}
 	return nil
 }
 
@@ -184,8 +184,8 @@ func (r *Runner) Delete(_ context.Context, ref string) error {
 	return nil
 }
 
-// AddTemplateFile plants a file in a template for the credential scan.
-func (r *Runner) AddTemplateFile(ref, path string) {
+// AddEnvironmentFile plants a file in an environment for the credential scan.
+func (r *Runner) AddEnvironmentFile(ref, path string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.Instances[ref].Files[path] = true
@@ -194,7 +194,7 @@ func (r *Runner) AddTemplateFile(ref, path string) {
 func (r *Runner) Snapshot(_ context.Context, req runner.SnapshotReq) (runner.SnapshotResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, err := r.get(req.TemplateRef)
+	i, err := r.get(req.EnvironmentRef)
 	if err != nil {
 		return runner.SnapshotResult{}, err
 	}
@@ -216,7 +216,7 @@ func (r *Runner) Snapshot(_ context.Context, req runner.SnapshotReq) (runner.Sna
 		return runner.SnapshotResult{}, &runner.ScanError{Findings: blocking}
 	}
 	i.Snapshots = append(i.Snapshots, req.Label)
-	res.Ref = req.TemplateRef + "/" + req.Label
+	res.Ref = req.EnvironmentRef + "/" + req.Label
 	return res, nil
 }
 
@@ -225,8 +225,8 @@ func (r *Runner) DeleteSnapshot(_ context.Context, ref, label string) error { re
 func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	tpl, _, _ := strings.Cut(req.SnapshotRef, "/")
-	if _, err := r.get(tpl); err != nil {
+	env, _, _ := strings.Cut(req.SnapshotRef, "/")
+	if _, err := r.get(env); err != nil {
 		return runner.CloneResult{}, err
 	}
 	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}, Token: req.AgentToken}

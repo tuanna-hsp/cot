@@ -16,10 +16,10 @@ import (
 func TestSecrets(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.template(t, e.alice, "myapp")
-	e.template(t, e.alice, "other")
-	set := func(u *store.User, scope, tpl, name, value string) error {
-		_, err := e.svc.SetSecret(ctx, u, SecretReq{Scope: scope, Template: tpl, Name: name, Value: value})
+	e.environment(t, e.alice, "myapp")
+	e.environment(t, e.alice, "other")
+	set := func(u *store.User, scope, env, name, value string) error {
+		_, err := e.svc.SetSecret(ctx, u, SecretReq{Scope: scope, Environment: env, Name: name, Value: value})
 		return err
 	}
 	must := func(err error) {
@@ -31,14 +31,14 @@ func TestSecrets(t *testing.T) {
 	must(set(e.admin, "team", "", "A", "team-value"))
 	must(set(e.admin, "team", "", "B", "team-value"))
 	must(set(e.admin, "team", "", "C", "team-value"))
-	must(set(e.admin, "template", "myapp", "B", "template-value"))
-	must(set(e.admin, "template", "myapp", "C", "template-value"))
-	must(set(e.admin, "template", "other", "A", "wrong"))
+	must(set(e.admin, "environment", "myapp", "B", "environment-value"))
+	must(set(e.admin, "environment", "myapp", "C", "environment-value"))
+	must(set(e.admin, "environment", "other", "A", "wrong"))
 	must(set(e.alice, "personal", "", "C", "alice-value"))
 	must(set(e.bob, "personal", "", "A", "bob-value"))
 
-	// Even a template's maintainer does not change what others get.
-	for _, err := range []error{set(e.alice, "team", "", "X", "x"), set(e.alice, "template", "myapp", "X", "x"),
+	// Even an environment's maintainer does not change what others get.
+	for _, err := range []error{set(e.alice, "team", "", "X", "x"), set(e.alice, "environment", "myapp", "X", "x"),
 		e.svc.DeleteSecret(ctx, e.alice, SecretReq{Scope: "team", Name: "A"})} {
 		if !errors.Is(err, authz.ErrDenied) {
 			t.Fatalf("member: %v", err)
@@ -55,10 +55,10 @@ func TestSecrets(t *testing.T) {
 		}
 	}
 
-	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Template: "myapp"})
+	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "myapp"})
 	must(err)
 	env := e.svc.sandboxEnv(ctx, e.alice, x)
-	if env["A"] != "team-value" || env["B"] != "template-value" || env["C"] != "alice-value" {
+	if env["A"] != "team-value" || env["B"] != "environment-value" || env["C"] != "alice-value" {
 		t.Fatalf("env: %v", env)
 	}
 	if got := e.svc.redact(env, "x alice-value y"); strings.Contains(got, "alice") {
@@ -84,7 +84,7 @@ func TestSecrets(t *testing.T) {
 	}
 
 	must(e.svc.DeleteSecret(ctx, e.alice, SecretReq{Scope: "personal", Name: "C"}))
-	if env := e.svc.sandboxEnv(ctx, e.alice, x); env["C"] != "template-value" {
+	if env := e.svc.sandboxEnv(ctx, e.alice, x); env["C"] != "environment-value" {
 		t.Fatalf("env: %v", env)
 	}
 	if err := e.svc.DeleteSecret(ctx, e.alice, SecretReq{Scope: "personal", Name: "A"}); !errors.Is(err, store.ErrNotFound) {
@@ -94,7 +94,7 @@ func TestSecrets(t *testing.T) {
 	// With another key they are left out, and reported.
 	good := e.svc.Secrets
 	e.svc.Secrets, _ = seal.New(bytes.Repeat([]byte{1}, 32))
-	if env, bad := e.svc.secretEnv(ctx, e.alice.ID, x.TemplateID); len(env) != 0 || len(bad) != 5 {
+	if env, bad := e.svc.secretEnv(ctx, e.alice.ID, x.EnvironmentID); len(env) != 0 || len(bad) != 5 {
 		t.Fatalf("other key: %v %v", env, bad)
 	}
 	e.svc.Secrets = good
@@ -102,7 +102,7 @@ func TestSecrets(t *testing.T) {
 	if _, err := e.svc.RemoveUser(ctx, e.admin, "bob"); err != nil {
 		t.Fatal(err)
 	}
-	must(e.svc.DeleteTemplate(ctx, e.alice, "other"))
+	must(e.svc.DeleteEnvironment(ctx, e.alice, "other"))
 	if n, _ := e.svc.Store.CountSecrets(ctx); n != 5 {
 		t.Fatalf("%d secrets left", n)
 	}

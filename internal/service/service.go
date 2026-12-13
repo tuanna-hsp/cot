@@ -60,7 +60,7 @@ type Service struct {
 	live     *live
 }
 
-func (s *Service) templateRes(t *store.Template) authz.Resource {
+func (s *Service) environmentRes(t *store.Environment) authz.Resource {
 	return authz.Resource{Maintainers: t.Maintainers}
 }
 
@@ -109,7 +109,7 @@ func (s *Service) ListRunners(ctx context.Context, actor *store.User) ([]*store.
 	return s.Store.ListRunners(ctx)
 }
 
-// Reconcile aligns sandbox and template statuses with the runner after a
+// Reconcile aligns sandbox and environment statuses with the runner after a
 // restart.
 func (s *Service) Reconcile(ctx context.Context) error {
 	insts, err := s.Runner.ListInstances(ctx)
@@ -151,21 +151,21 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			s.endSessions(ctx, x, "Session ended: the sandbox is not running")
 		}
 	}
-	tpls, err := s.Store.ListTemplates(ctx)
+	envs, err := s.Store.ListEnvironments(ctx)
 	if err != nil {
 		return err
 	}
-	for _, t := range tpls {
+	for _, t := range envs {
 		st, ok := seen[t.DriverRef]
 		switch {
 		case !ok:
-			_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateError)
-		case t.Status == store.TemplateCreating:
-			_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateError)
+			_ = s.Store.SetEnvironmentStatus(ctx, t.ID, store.EnvironmentError)
+		case t.Status == store.EnvironmentCreating:
+			_ = s.Store.SetEnvironmentStatus(ctx, t.ID, store.EnvironmentError)
 		case st == "running" || st == "frozen":
-			_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateRunning)
+			_ = s.Store.SetEnvironmentStatus(ctx, t.ID, store.EnvironmentRunning)
 		case st == "stopped":
-			_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateStopped)
+			_ = s.Store.SetEnvironmentStatus(ctx, t.ID, store.EnvironmentStopped)
 		}
 	}
 	return nil
@@ -314,7 +314,7 @@ type OffboardResult struct {
 
 // RemoveUser offboards a user (FR-4.7): access is revoked first, then
 // credentials are hot-detached from their running sandboxes, the sandboxes
-// destroyed, the vault and auth connections wiped. Templates they solely
+// destroyed, the vault and auth connections wiped. Environments they solely
 // maintain must be reassigned first.
 func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) (*OffboardResult, error) {
 	if err := authz.Can(actor, authz.UserManage, authz.Resource{}); err != nil {
@@ -332,7 +332,7 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 			return nil, err
 		}
 	}
-	sole, err := s.Store.SoleMaintainedTemplates(ctx, id)
+	sole, err := s.Store.SoleMaintainedEnvironments(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -377,8 +377,8 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 	if err := s.Store.DeletePersonalSecrets(ctx, id); err != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("delete secrets: %v", err))
 	}
-	tpls, _ := s.Store.ListTemplates(ctx)
-	for _, t := range tpls {
+	envs, _ := s.Store.ListEnvironments(ctx)
+	for _, t := range envs {
 		_ = s.Store.RemoveMaintainer(ctx, t.ID, id)
 	}
 	s.Audit.Record(ctx, actor.ID, "user.offboard.done", "user", id, map[string]any{"sandboxes": res.SandboxesDestroyed, "errors": res.Errors})
@@ -386,21 +386,24 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 }
 
 // ---------------------------------------------------------------------------
-// Templates
+// Environments
 
-// CreateTemplateReq creates a template.
-type CreateTemplateReq struct {
+// CreateEnvironmentReq creates an environment.
+type CreateEnvironmentReq struct {
 	Name  string `json:"name"`
 	Image string `json:"image"`
 	VM    bool   `json:"vm,omitempty"`
+	// Agents are the agent CLIs to install: nil means all, an empty list none.
+	Agents []string `json:"agents"`
 }
 
-// CreateTemplate creates a template; the creator becomes its maintainer.
-func (s *Service) CreateTemplate(ctx context.Context, actor *store.User, req CreateTemplateReq) (*store.Template, error) {
-	if err := authz.Can(actor, authz.TemplateCreate, authz.Resource{}); err != nil {
+// CreateEnvironment creates an environment and its first snapshot; the creator
+// becomes its maintainer.
+func (s *Service) CreateEnvironment(ctx context.Context, actor *store.User, req CreateEnvironmentReq) (*store.Environment, error) {
+	if err := authz.Can(actor, authz.EnvironmentCreate, authz.Resource{}); err != nil {
 		return nil, err
 	}
-	if err := ident.Check("template name", req.Name); err != nil {
+	if err := ident.Check("environment name", req.Name); err != nil {
 		return nil, invalid("%v", err)
 	}
 	if req.Image == "" {
@@ -409,49 +412,67 @@ func (s *Service) CreateTemplate(ctx context.Context, actor *store.User, req Cre
 	if strings.ContainsAny(req.Image, " :") {
 		return nil, invalid("image must be an alias on the image server, e.g. debian/12 or ubuntu/24.04")
 	}
+	agents, err := s.checkAgents(req.Agents)
+	if err != nil {
+		return nil, err
+	}
 	typ := "container"
 	if req.VM {
 		typ = "vm"
 	}
-	t := &store.Template{
+	t := &store.Environment{
 		ID: ident.Random(8), Name: req.Name, OriginRunnerID: s.RunnerID, InstanceType: typ, Image: req.Image,
-		Status: store.TemplateCreating, DriverRef: "tpl-" + req.Name, CreatedByUserID: actor.ID, Maintainers: []string{actor.ID},
+		Status: store.EnvironmentCreating, DriverRef: "env-" + req.Name, CreatedByUserID: actor.ID, Maintainers: []string{actor.ID},
 	}
-	if err := s.Store.CreateTemplate(ctx, t); err != nil {
+	if err := s.Store.CreateEnvironment(ctx, t); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, "template.create", "template", t.Name, map[string]any{"image": req.Image, "type": typ})
-	if err := s.Runner.CreateTemplate(ctx, runner.CreateTemplateReq{Ref: t.DriverRef, Image: req.Image, VM: req.VM}); err != nil {
+	// It takes a while: go on if the user leaves the page.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Minute)
+	defer cancel()
+	s.Audit.Record(ctx, actor.ID, "environment.create", "environment", t.Name, map[string]any{"image": req.Image, "type": typ, "agents": agents})
+	err = s.Runner.CreateEnvironment(ctx, runner.CreateEnvironmentReq{Ref: t.DriverRef, Image: req.Image, VM: req.VM})
+	if err == nil {
+		if err = s.installAgents(ctx, t, agents); err != nil {
+			err = fmt.Errorf("%w\nTry again, or leave that agent out", err)
+		}
+	}
+	if err != nil {
 		_ = s.Runner.Delete(context.WithoutCancel(ctx), t.DriverRef)
-		_ = s.Store.DeleteTemplate(context.WithoutCancel(ctx), t.ID)
-		return nil, fmt.Errorf("create template: %w", err)
+		_ = s.Store.DeleteEnvironment(context.WithoutCancel(ctx), t.ID)
+		return nil, fmt.Errorf("create environment: %w", err)
 	}
-	_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateRunning)
-	return s.Store.GetTemplate(ctx, t.ID)
+	s.touchEnvironment(t.ID)
+	_ = s.Store.SetEnvironmentStatus(ctx, t.ID, store.EnvironmentRunning)
+	// Sessions need a snapshot, so that they can start right away.
+	if _, err := s.CreateSnapshot(ctx, actor, CreateSnapshotReq{Environment: t.Name, Notes: "as created"}); err != nil {
+		return nil, fmt.Errorf("%s was created, but its first snapshot failed. Take one yourself before you start a session: %w", t.Name, err)
+	}
+	return s.Store.GetEnvironment(ctx, t.ID)
 }
 
-// ListTemplates lists templates.
-func (s *Service) ListTemplates(ctx context.Context, actor *store.User) ([]*store.Template, error) {
+// ListEnvironments lists environments.
+func (s *Service) ListEnvironments(ctx context.Context, actor *store.User) ([]*store.Environment, error) {
 	if err := authz.Can(actor, authz.ReadShared, authz.Resource{}); err != nil {
 		return nil, err
 	}
-	return s.Store.ListTemplates(ctx)
+	return s.Store.ListEnvironments(ctx)
 }
 
-// GetTemplate loads a template.
-func (s *Service) GetTemplate(ctx context.Context, actor *store.User, name string) (*store.Template, error) {
+// GetEnvironment loads an environment.
+func (s *Service) GetEnvironment(ctx context.Context, actor *store.User, name string) (*store.Environment, error) {
 	if err := authz.Can(actor, authz.ReadShared, authz.Resource{}); err != nil {
 		return nil, err
 	}
-	return s.Store.GetTemplateByName(ctx, name)
+	return s.Store.GetEnvironmentByName(ctx, name)
 }
 
-func (s *Service) editableTemplate(ctx context.Context, actor *store.User, name string) (*store.Template, error) {
-	t, err := s.Store.GetTemplateByName(ctx, name)
+func (s *Service) editableEnvironment(ctx context.Context, actor *store.User, name string) (*store.Environment, error) {
+	t, err := s.Store.GetEnvironmentByName(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.Can(actor, authz.TemplateEdit, s.templateRes(t)); err != nil {
+	if err := authz.Can(actor, authz.EnvironmentEdit, s.environmentRes(t)); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -459,34 +480,34 @@ func (s *Service) editableTemplate(ctx context.Context, actor *store.User, name 
 
 // requireLock acquires the edit lock for actor if free. It fails if another
 // user holds it.
-func (s *Service) requireLock(ctx context.Context, actor *store.User, t *store.Template) (acquired bool, err error) {
+func (s *Service) requireLock(ctx context.Context, actor *store.User, t *store.Environment) (acquired bool, err error) {
 	if t.LockHolder == actor.ID {
 		return false, nil
 	}
 	if err := s.Store.AcquireLock(ctx, t.ID, actor.ID); err != nil {
 		return false, err
 	}
-	s.Audit.Record(ctx, actor.ID, "template.lock", "template", t.Name, map[string]any{"implicit": true})
+	s.Audit.Record(ctx, actor.ID, "environment.lock", "environment", t.Name, map[string]any{"implicit": true})
 	return true, nil
 }
 
-// LockTemplate takes the edit lock.
-func (s *Service) LockTemplate(ctx context.Context, actor *store.User, name string) (*store.Template, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
+// LockEnvironment takes the edit lock.
+func (s *Service) LockEnvironment(ctx context.Context, actor *store.User, name string) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.Store.AcquireLock(ctx, t.ID, actor.ID); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, "template.lock", "template", name, nil)
-	return s.Store.GetTemplate(ctx, t.ID)
+	s.Audit.Record(ctx, actor.ID, "environment.lock", "environment", name, nil)
+	return s.Store.GetEnvironment(ctx, t.ID)
 }
 
-// UnlockTemplate releases the edit lock. Releasing someone else's lock needs
+// UnlockEnvironment releases the edit lock. Releasing someone else's lock needs
 // force and admin rights.
-func (s *Service) UnlockTemplate(ctx context.Context, actor *store.User, name string, force bool) (*store.Template, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
+func (s *Service) UnlockEnvironment(ctx context.Context, actor *store.User, name string, force bool) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
@@ -497,45 +518,23 @@ func (s *Service) UnlockTemplate(ctx context.Context, actor *store.User, name st
 		if !force {
 			return nil, fmt.Errorf("%w (%s); an admin can break it with --force", store.ErrLocked, t.LockHolder)
 		}
-		if err := authz.Can(actor, authz.TemplateBreak, authz.Resource{}); err != nil {
+		if err := authz.Can(actor, authz.EnvironmentBreak, authz.Resource{}); err != nil {
 			return nil, err
 		}
-		s.Audit.Record(ctx, actor.ID, "template.break_lock", "template", name, map[string]any{"holder": t.LockHolder})
+		s.Audit.Record(ctx, actor.ID, "environment.break_lock", "environment", name, map[string]any{"holder": t.LockHolder})
 	} else {
-		s.Audit.Record(ctx, actor.ID, "template.unlock", "template", name, nil)
+		s.Audit.Record(ctx, actor.ID, "environment.unlock", "environment", name, nil)
 	}
 	if err := s.Store.ReleaseLock(ctx, t.ID); err != nil {
 		return nil, err
 	}
-	return s.Store.GetTemplate(ctx, t.ID)
+	return s.Store.GetEnvironment(ctx, t.ID)
 }
 
-// SetTemplateRunning starts or stops a template.
-func (s *Service) SetTemplateRunning(ctx context.Context, actor *store.User, name string, run bool) (*store.Template, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
-	if err != nil {
-		return nil, err
-	}
-	if run {
-		err = s.Runner.Start(ctx, t.DriverRef)
-	} else {
-		err = s.Runner.Stop(ctx, t.DriverRef)
-	}
-	if err != nil {
-		return nil, err
-	}
-	st := store.TemplateStopped
-	if run {
-		st = store.TemplateRunning
-	}
-	_ = s.Store.SetTemplateStatus(ctx, t.ID, st)
-	return s.Store.GetTemplate(ctx, t.ID)
-}
-
-// DeleteTemplate deletes a template and all its snapshots. Existing sandboxes
+// DeleteEnvironment deletes an environment and all its snapshots. Existing sandboxes
 // are independent copies and keep running.
-func (s *Service) DeleteTemplate(ctx context.Context, actor *store.User, name string) error {
-	t, err := s.editableTemplate(ctx, actor, name)
+func (s *Service) DeleteEnvironment(ctx context.Context, actor *store.User, name string) error {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return err
 	}
@@ -545,16 +544,16 @@ func (s *Service) DeleteTemplate(ctx context.Context, actor *store.User, name st
 	if err := s.Runner.Delete(ctx, t.DriverRef); err != nil {
 		return err
 	}
-	if err := s.Store.DeleteTemplate(ctx, t.ID); err != nil {
+	if err := s.Store.DeleteEnvironment(ctx, t.ID); err != nil {
 		return err
 	}
-	s.Audit.Record(ctx, actor.ID, "template.delete", "template", name, nil)
+	s.Audit.Record(ctx, actor.ID, "environment.delete", "environment", name, nil)
 	return nil
 }
 
 // SetMaintainer adds or removes a maintainer.
-func (s *Service) SetMaintainer(ctx context.Context, actor *store.User, name, userID string, add bool) (*store.Template, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
+func (s *Service) SetMaintainer(ctx context.Context, actor *store.User, name, userID string, add bool) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
@@ -578,12 +577,12 @@ func (s *Service) SetMaintainer(ctx context.Context, actor *store.User, name, us
 			return nil, err
 		}
 	}
-	act := "template.maintainer.remove"
+	act := "environment.maintainer.remove"
 	if add {
-		act = "template.maintainer.add"
+		act = "environment.maintainer.add"
 	}
-	s.Audit.Record(ctx, actor.ID, act, "template", name, map[string]any{"user": userID})
-	return s.Store.GetTemplate(ctx, t.ID)
+	s.Audit.Record(ctx, actor.ID, act, "environment", name, map[string]any{"user": userID})
+	return s.Store.GetEnvironment(ctx, t.ID)
 }
 
 // AttachFunc runs a prepared interactive session on stream and returns the
@@ -591,22 +590,30 @@ func (s *Service) SetMaintainer(ctx context.Context, actor *store.User, name, us
 // normal HTTP responses before it takes over the connection.
 type AttachFunc func(ctx context.Context, stream io.ReadWriter) (int, error)
 
-// TemplateShell prepares a terminal in a template. It takes the edit lock.
-func (s *Service) TemplateShell(ctx context.Context, actor *store.User, name string, req ShellReq) (AttachFunc, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
+// EnvironmentShell prepares a terminal in an environment. It takes the edit lock.
+func (s *Service) EnvironmentShell(ctx context.Context, actor *store.User, name string, req ShellReq) (AttachFunc, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := s.requireLock(ctx, actor, t); err != nil {
 		return nil, err
 	}
-	if err := s.Runner.Start(ctx, t.DriverRef); err != nil {
+	release, err := s.useEnvironment(ctx, t)
+	if err != nil {
 		return nil, err
 	}
-	_ = s.Store.SetTemplateStatus(ctx, t.ID, store.TemplateRunning)
-	s.Audit.Record(ctx, actor.ID, "template.shell", "template", name, map[string]any{"root": req.Root})
-	ar := attachReq(req, nil)
+	release() // for now: the connection may never come
+	s.Audit.Record(ctx, actor.ID, "environment.shell", "environment", name, map[string]any{"root": req.Root})
+	// An empty HISTFILE keeps no shell history: it would end up in every session
+	// and make the credential scan refuse the next snapshot.
+	ar := attachReq(req, map[string]string{"HISTFILE": ""})
 	return func(ctx context.Context, stream io.ReadWriter) (int, error) {
+		release, err := s.useEnvironment(ctx, t)
+		if err != nil {
+			return -1, err
+		}
+		defer release()
 		return s.Runner.Attach(ctx, t.DriverRef, ar, stream)
 	}, nil
 }
@@ -614,11 +621,11 @@ func (s *Service) TemplateShell(ctx context.Context, actor *store.User, name str
 // ---------------------------------------------------------------------------
 // Snapshots
 
-// CreateSnapshotReq snapshots a template.
+// CreateSnapshotReq snapshots an environment.
 type CreateSnapshotReq struct {
-	Template string `json:"template"`
-	Label    string `json:"label,omitempty"`
-	Notes    string `json:"notes,omitempty"`
+	Environment string `json:"environment"`
+	Label       string `json:"label,omitempty"`
+	Notes       string `json:"notes,omitempty"`
 	// AllowPaths overrides credential-scan findings (admin only, audited).
 	AllowPaths []string `json:"allow_paths,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
@@ -631,7 +638,7 @@ func (e ScanFailed) Unwrap() error { return e.ScanError }
 
 // CreateSnapshot takes a credential-scanned snapshot and releases the edit lock.
 func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req CreateSnapshotReq) (*store.Snapshot, error) {
-	t, err := s.editableTemplate(ctx, actor, req.Template)
+	t, err := s.editableEnvironment(ctx, actor, req.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -662,19 +669,25 @@ func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req Cre
 	if _, err := s.requireLock(ctx, actor, t); err != nil {
 		return nil, err
 	}
-	repos := s.templateRepos(ctx, t)
-	res, err := s.Runner.Snapshot(ctx, runner.SnapshotReq{TemplateRef: t.DriverRef, Label: req.Label, AllowPaths: req.AllowPaths})
+	// Only a running environment can say what is in it.
+	release, err := s.useEnvironment(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	repos, agents := s.environmentRepos(ctx, t), s.snapshotAgents(ctx, t)
+	res, err := s.Runner.Snapshot(ctx, runner.SnapshotReq{EnvironmentRef: t.DriverRef, Label: req.Label, AllowPaths: req.AllowPaths})
 	if err != nil {
 		var se *runner.ScanError
 		if errors.As(err, &se) {
-			s.Audit.Record(ctx, actor.ID, "snapshot.scan_blocked", "template", t.Name, map[string]any{"label": req.Label, "findings": se.Findings})
+			s.Audit.Record(ctx, actor.ID, "snapshot.scan_blocked", "environment", t.Name, map[string]any{"label": req.Label, "findings": se.Findings})
 			return nil, ScanFailed{se}
 		}
 		return nil, err
 	}
 	scan, _ := json.Marshal(map[string]any{"ok": true, "overridden": res.Overridden, "scan_ms": res.ScanMS})
-	sn := &store.Snapshot{ID: ident.Random(8), TemplateID: t.ID, OriginRunnerID: s.RunnerID, Label: req.Label,
-		DriverSnapshotRef: res.Ref, ScanResultJSON: string(scan), Notes: req.Notes, Repos: repos, CreatedByUserID: actor.ID}
+	sn := &store.Snapshot{ID: ident.Random(8), EnvironmentID: t.ID, OriginRunnerID: s.RunnerID, Label: req.Label,
+		DriverSnapshotRef: res.Ref, ScanResultJSON: string(scan), Notes: req.Notes, Repos: repos, Agents: agents, CreatedByUserID: actor.ID}
 	if err := s.Store.CreateSnapshot(ctx, sn); err != nil {
 		_ = s.Runner.DeleteSnapshot(context.WithoutCancel(ctx), t.DriverRef, req.Label)
 		return nil, err
@@ -684,11 +697,11 @@ func (s *Service) CreateSnapshot(ctx context.Context, actor *store.User, req Cre
 		details["overridden"] = res.Overridden
 		details["reason"] = req.Reason
 	}
-	s.Audit.Record(ctx, actor.ID, "snapshot.create", "template", t.Name, details)
+	s.Audit.Record(ctx, actor.ID, "snapshot.create", "environment", t.Name, details)
 	if err := s.Store.ReleaseLock(ctx, t.ID); err == nil {
-		s.Audit.Record(ctx, actor.ID, "template.unlock", "template", t.Name, map[string]any{"after_snapshot": req.Label})
+		s.Audit.Record(ctx, actor.ID, "environment.unlock", "environment", t.Name, map[string]any{"after_snapshot": req.Label})
 	}
-	sn.TemplateName = t.Name
+	sn.EnvironmentName = t.Name
 	return sn, nil
 }
 
@@ -701,14 +714,14 @@ func (s *Service) snapshotExists(snaps []*store.Snapshot, label string) bool {
 	return false
 }
 
-// ListSnapshots lists snapshots, optionally of one template.
-func (s *Service) ListSnapshots(ctx context.Context, actor *store.User, template string) ([]*store.Snapshot, error) {
+// ListSnapshots lists snapshots, optionally of one environment.
+func (s *Service) ListSnapshots(ctx context.Context, actor *store.User, environment string) ([]*store.Snapshot, error) {
 	if err := authz.Can(actor, authz.ReadShared, authz.Resource{}); err != nil {
 		return nil, err
 	}
 	id := ""
-	if template != "" {
-		t, err := s.Store.GetTemplateByName(ctx, template)
+	if environment != "" {
+		t, err := s.Store.GetEnvironmentByName(ctx, environment)
 		if err != nil {
 			return nil, err
 		}
@@ -718,8 +731,8 @@ func (s *Service) ListSnapshots(ctx context.Context, actor *store.User, template
 }
 
 // DeleteSnapshot deletes a snapshot. Sandboxes cloned from it are unaffected.
-func (s *Service) DeleteSnapshot(ctx context.Context, actor *store.User, template, label string) error {
-	t, err := s.editableTemplate(ctx, actor, template)
+func (s *Service) DeleteSnapshot(ctx context.Context, actor *store.User, environment, label string) error {
+	t, err := s.editableEnvironment(ctx, actor, environment)
 	if err != nil {
 		return err
 	}
@@ -733,7 +746,7 @@ func (s *Service) DeleteSnapshot(ctx context.Context, actor *store.User, templat
 	if err := s.Store.DeleteSnapshot(ctx, sn.ID); err != nil {
 		return err
 	}
-	s.Audit.Record(ctx, actor.ID, "snapshot.delete", "template", t.Name, map[string]any{"label": label})
+	s.Audit.Record(ctx, actor.ID, "snapshot.delete", "environment", t.Name, map[string]any{"label": label})
 	return nil
 }
 
@@ -742,10 +755,10 @@ func (s *Service) DeleteSnapshot(ctx context.Context, actor *store.User, templat
 
 // CloneReq clones a sandbox from a snapshot.
 type CloneReq struct {
-	Name     string        `json:"name,omitempty"`
-	Template string        `json:"template"`
-	Label    string        `json:"label,omitempty"` // default: latest
-	Limits   runner.Limits `json:"limits,omitempty"`
+	Name        string        `json:"name,omitempty"`
+	Environment string        `json:"environment"`
+	Label       string        `json:"label,omitempty"` // default: latest
+	Limits      runner.Limits `json:"limits,omitempty"`
 
 	managed bool // owned by a session
 }
@@ -768,9 +781,9 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 	if err := authz.Can(actor, authz.SandboxCreate, authz.Resource{}); err != nil {
 		return nil, err
 	}
-	t, err := s.Store.GetTemplateByName(ctx, req.Template)
+	t, err := s.Store.GetEnvironmentByName(ctx, req.Environment)
 	if err != nil {
-		return nil, fmt.Errorf("template %q: %w", req.Template, err)
+		return nil, fmt.Errorf("environment %q: %w", req.Environment, err)
 	}
 	sn, err := s.Store.GetSnapshot(ctx, t.ID, req.Label)
 	if err != nil {
@@ -793,7 +806,7 @@ func (s *Service) CreateSandbox(ctx context.Context, actor *store.User, req Clon
 		lim.DiskSize = req.Limits.DiskSize
 	}
 	limJSON, _ := json.Marshal(lim)
-	x := &store.Sandbox{ID: ident.Random(8), TemplateID: t.ID, SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
+	x := &store.Sandbox{ID: ident.Random(8), EnvironmentID: t.ID, SnapshotID: sn.ID, RunnerID: s.RunnerID, OwnerUserID: actor.ID, Name: req.Name,
 		DriverRef: "sbx-" + ident.Random(6), Status: store.SandboxProvisioning, LimitsJSON: string(limJSON), Managed: req.managed}
 	if err := s.Store.CreateSandbox(ctx, x, actor.MaxRunningSandboxes); err != nil {
 		return nil, err
@@ -924,7 +937,7 @@ func attachReq(req ShellReq, env map[string]string) runner.AttachReq {
 // sandboxEnv builds the owner's in-memory environment for a sandbox: secrets,
 // then (they win) env_token credentials, config-dir pointers and Git identity.
 func (s *Service) sandboxEnv(ctx context.Context, owner *store.User, x *store.Sandbox) map[string]string {
-	env, _ := s.secretEnv(ctx, owner.ID, x.TemplateID)
+	env, _ := s.secretEnv(ctx, owner.ID, x.EnvironmentID)
 	for _, h := range s.Harnesses.List() {
 		switch {
 		case h.Strategy == harness.EnvToken && h.TokenEnv != "":
@@ -1081,7 +1094,7 @@ func (s *Service) SetToken(ctx context.Context, actor *store.User, harnessID, to
 }
 
 // authFailure matches what agents say when their credentials do not work.
-var authFailure = regexp.MustCompile(`(?i)authenticat|unauthorized|invalid api key|oauth token|/login`)
+var authFailure = regexp.MustCompile(`(?i)authenticat|unauthorized|invalid api key|api key not valid|oauth token|/login`)
 
 // credentialUsed records what a finished turn says about the credential of
 // its agent.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Milestone 1 validation (architecture §9): two users' sandboxes cloned from
-# one Template run `docker compose up` on the same ports concurrently, with
+# one Environment run `docker compose up` on the same ports concurrently, with
 # their own credentials, unable to reach each other, the host or the tailnet;
 # a credential scan blocks a dirty snapshot; offboarding revokes everything.
 #
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-TPL=${TPL:-e2e}
+ENV_NAME=${ENV_NAME:-e2e}
 # A fresh state directory per run (not the production /var/lib/cot).
 DATA=${DATA:-/var/lib/cot-e2e}
 SOCK=/run/cot/cotd.sock
@@ -42,7 +42,7 @@ echo "==> starting cotd"
 pkill -x cotd 2>/dev/null || true
 sleep 1
 rm -rf "$DATA"
-incus delete -f "tpl-$TPL" >/dev/null 2>&1 || true
+incus delete -f "env-$ENV_NAME" >/dev/null 2>&1 || true
 cotd --bootstrap-admin root:0 --data-dir "$DATA" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} >"$LOG" 2>&1 &
 for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
 cot whoami
@@ -54,12 +54,12 @@ check "alice authenticates by uid" as alice whoami
 refuse_with "unmapped uid (nobody) is rejected" "not mapped to an active cot user" runuser -u nobody -- cot whoami
 refuse_with "member cannot add users" "permission denied: admin only" as alice user add mallory --unix-uid 2003
 
-echo "==> template $TPL"
-if ! cot template show "$TPL" >/dev/null 2>&1; then
+echo "==> environment $ENV_NAME"
+if ! cot environment show "$ENV_NAME" >/dev/null 2>&1; then
   t0=$(date +%s)
-  cot template create "$TPL" --image debian/12
+  cot environment create "$ENV_NAME" --image debian/12 --agents none
   echo "    created in $(( $(date +%s) - t0 ))s"
-  cot template shell "$TPL" -- bash -euo pipefail -c '
+  cot environment shell "$ENV_NAME" -- bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq && apt-get install -y -qq ca-certificates curl git >/dev/null
     install -m0755 -d /etc/apt/keyrings
@@ -79,18 +79,20 @@ services:
     ports: ["3000:3000"]
 EOC
     cd /srv/app && docker compose pull -q
-    echo template-ready' | tail -1
+    echo environment-ready' | tail -1
 fi
-cot template maintainer add "$TPL" alice >/dev/null
+cot environment maintainer add "$ENV_NAME" alice >/dev/null
 
 echo "==> credential scan"
-cot template shell "$TPL" -- sh -c 'mkdir -p /home/dev/.codex && echo "{\"tokens\":1}" > /home/dev/.codex/auth.json' >/dev/null
-refuse_with "snapshot with ~/.codex/auth.json is blocked" "/home/dev/.codex/auth.json" cot snapshot create "$TPL" --label dirty
-refuse_with "member cannot override the scan" "admin only" as alice snapshot create "$TPL" --label dirty --allow-path /home/dev/.codex/auth.json --reason x
-cot template shell "$TPL" -- rm -rf /home/dev/.codex >/dev/null
-refuse_with "bob (not a maintainer) cannot snapshot" "maintainers" as bob snapshot create "$TPL"
-check "clean snapshot passes and releases the lock" cot snapshot create "$TPL"
-[ -z "$(cot --json template show "$TPL" | sed -n 's/.*"lock_holder": "\(.*\)".*/\1/p')" ] && ok "lock released" || bad "lock released"
+cot environment shell "$ENV_NAME" -- sh -c 'mkdir -p /home/dev/.codex && echo "{\"tokens\":1}" > /home/dev/.codex/auth.json' >/dev/null
+refuse_with "snapshot with ~/.codex/auth.json is blocked" "/home/dev/.codex/auth.json" cot snapshot create "$ENV_NAME" --label dirty
+refuse_with "member cannot override the scan" "admin only" as alice snapshot create "$ENV_NAME" --label dirty --allow-path /home/dev/.codex/auth.json --reason x
+cot environment shell "$ENV_NAME" -- rm -rf /home/dev/.codex >/dev/null
+refuse_with "bob (not a maintainer) cannot snapshot" "maintainers" as bob snapshot create "$ENV_NAME"
+printf 'echo typed\nexit\n' | script -qec "cot environment shell $ENV_NAME" /dev/null >/dev/null 2>&1
+check "using the shell leaves no history" cot environment shell "$ENV_NAME" -- test ! -e /root/.bash_history
+check "clean snapshot passes and releases the lock" cot snapshot create "$ENV_NAME"
+[ -z "$(cot --json environment show "$ENV_NAME" | sed -n 's/.*"lock_holder": "\(.*\)".*/\1/p')" ] && ok "lock released" || bad "lock released"
 
 echo "==> credentials"
 echo ghp_alice_token | as alice auth set-token gh --label alice >/dev/null
@@ -100,7 +102,7 @@ echo "==> clone (alice and bob, same sandbox name)"
 for u in alice bob; do
   as "$u" sandbox rm work >/dev/null 2>&1 || true
   t0=$(date +%s%N)
-  as "$u" sandbox clone "$TPL" --name work >/dev/null
+  as "$u" sandbox clone "$ENV_NAME" --name work >/dev/null
   echo "    $u clone+agent ready in $(( ($(date +%s%N) - t0) / 1000000 ))ms"
 done
 sx() { local u=$1; shift; as "$u" sandbox exec work -- "$@"; }
@@ -149,7 +151,7 @@ cot audit --limit 200 | awk 'NR>1 {print $3}' | sort | uniq -c | sort -rn | head
 
 echo "==> cleanup"
 as bob sandbox rm work
-[ -n "${KEEP:-}" ] || { cot template rm "$TPL"; pkill -x cotd || true; }
+[ -n "${KEEP:-}" ] || { cot environment rm "$ENV_NAME"; pkill -x cotd || true; }
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

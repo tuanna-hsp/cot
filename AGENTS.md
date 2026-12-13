@@ -48,7 +48,7 @@ make desktop                              # the Mac app; run `cargo test` in app
 End-to-end tests need root, Incus and Chromium, and they stop a running `cotd`. They create host users `alice` and `bob`, so run them in the VM, not on someone's machine. Copy the checkout to a writable directory there first, and run `dev-vm.sh sync` afterwards to restore the normal daemon:
 
 ```bash
-sudo make e2e       # templates, isolation, credentials, offboarding
+sudo make e2e       # environments, isolation, credentials, offboarding
 sudo make e2e-ui    # sessions through a real browser
 ```
 
@@ -64,7 +64,7 @@ sudo make e2e-ui    # sessions through a real browser
 
 - Every use case goes through `authz.Can`. Add new actions to the matrix test in `internal/authz`. Changes that matter for security also write an audit event.
 - Sessions, sandboxes and credentials belong to one user. Admins get no exception; others receive 404, not 403.
-- Never log credentials, put them in instance configuration or a command line, or bake them into a template or snapshot.
+- Never log credentials, put them in instance configuration or a command line, or bake them into an environment or snapshot.
 - Sandboxes must not reach the host, each other or the tailnet. Do not loosen the ACL, the nftables guard or port isolation to make something work.
 - The web UI listens on loopback and, through `tsnet`, in the tailnet. Never on the host's other interfaces. Keep its Host, Origin and `X-Cot-Request` checks and the content security policy; load no scripts, styles or fonts from other hosts.
 - Cot tells the agent never to commit to the base branch and never to force-push. Keep that in the commit request.

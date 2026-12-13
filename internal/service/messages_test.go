@@ -150,7 +150,7 @@ func TestImages(t *testing.T) {
 	e, _ := workEnv(t)
 	ctx := context.Background()
 	good := proto.Image{MimeType: "image/png", Data: png}
-	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Template: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "look", Images: []proto.Image{good}})
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "look", Images: []proto.Image{good}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 // Package ident validates the identifiers Cot accepts from clients.
 //
-// Every user, template, snapshot label, sandbox and harness name ends up in an
+// Every user, environment, snapshot label, sandbox and harness name ends up in an
 // Incus instance name, a filesystem path or both, so they are restricted to a
 // conservative hostname-safe alphabet.
 package ident

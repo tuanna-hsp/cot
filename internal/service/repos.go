@@ -157,7 +157,7 @@ func (s *Service) git(ctx context.Context, owner *store.User, x *store.Sandbox, 
 			msg = "…" + msg[len(msg)-2000:]
 		}
 		if res.Exit == 127 && strings.Contains(msg, "git") {
-			msg = "git is not installed in this environment; install it in the template"
+			msg = "git is not installed in this session; install it in the environment and take a new snapshot"
 		}
 		return "", &gitError{Exit: res.Exit, Msg: msg}
 	}
@@ -297,14 +297,11 @@ func (s *Service) listRepos(ctx context.Context, x *store.Sandbox) ([]EnvRepo, e
 	return parseRepos(res.Stdout), nil
 }
 
-// templateRepos lists a running template's repositories for the picker.
-func (s *Service) templateRepos(ctx context.Context, t *store.Template) json.RawMessage {
-	if t.Status != store.TemplateRunning {
-		return nil
-	}
+// environmentRepos lists a running environment's repositories for the picker.
+func (s *Service) environmentRepos(ctx context.Context, t *store.Environment) json.RawMessage {
 	rs, err := s.listRepos(ctx, &store.Sandbox{DriverRef: t.DriverRef})
 	if err != nil {
-		s.Log.Warn("list template repositories", "template", t.Name, "err", err)
+		s.Log.Warn("list environment repositories", "environment", t.Name, "err", err)
 		return nil
 	}
 	b, _ := json.Marshal(rs)

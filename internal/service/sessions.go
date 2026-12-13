@@ -44,6 +44,7 @@ type live struct {
 	locks    map[string]*sync.Mutex        // sandbox id -> lifecycle lock
 	shells   map[string]*shell             // session id -> its terminal
 	attached map[string]int                // sandbox id -> open terminals and running git actions
+	envUsed  map[string]time.Time          // environment id -> last use
 	setups   map[string]context.CancelFunc // session id -> cancels its setup
 	sendNext map[string]string             // session id -> queued message to send when its turn stops
 }
@@ -56,7 +57,7 @@ type pump struct {
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
 		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
-			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}}
+			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, envUsed: map[string]time.Time{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}}
 	})
 	return s.live
 }
@@ -633,6 +634,9 @@ func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *s
 	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner, x),
 		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID,
 		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks}
+	if h.KeyEnv != "" && req.Env[h.KeyEnv] != "" {
+		req.AuthMethod = h.KeyMethod
+	}
 	if err := s.agentDo(ctx, x, "POST", "/v1/sessions", req, nil); err != nil {
 		return err
 	}

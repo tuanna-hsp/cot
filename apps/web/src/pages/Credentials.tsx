@@ -33,7 +33,7 @@ function Row({ h }: { h: AuthStatus }) {
     <Card className="p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-title">{h.display_name}</h2>
-        {h.connection ? <Badge status={h.connection.status} tone={tone[h.connection.status as keyof typeof tone]}>{statusText[h.connection.status]}</Badge> : <Badge status="stopped">Not connected</Badge>}
+        {h.connection ? <Badge status={h.connection.status} tone={tone[h.connection.status as keyof typeof tone]}>{statusText[h.connection.status]}</Badge> : <Badge status="stopped">{h.optional ? "Optional" : "Not connected"}</Badge>}
         <span className="text-caption text-ink-soft">{h.strategy === "env_token" ? "Token" : "Login kept in your vault"}</span>
         <div className="ml-auto flex gap-2">
           {tokenBased && !editing && <Button size="sm" onClick={() => setEditing(true)}>{h.connection ? "Replace token" : "Connect"}</Button>}

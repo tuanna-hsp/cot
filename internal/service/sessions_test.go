@@ -81,8 +81,8 @@ func TestSessionLifecycle(t *testing.T) {
 	e := setup(t)
 	e.echoHarness(t)
 	ctx := context.Background()
-	e.template(t, e.alice, "myapp")
-	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Template: "myapp", Name: "work"})
+	e.environment(t, e.alice, "myapp")
+	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "myapp", Name: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}

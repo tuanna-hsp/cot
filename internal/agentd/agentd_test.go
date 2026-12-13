@@ -3,6 +3,7 @@ package agentd
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sugetek/cot/internal/acp"
 	"github.com/sugetek/cot/internal/acp/echo"
 	"github.com/sugetek/cot/internal/proto"
 )
@@ -23,7 +25,60 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("COT_TEST_KEY_AGENT") == "1" {
+		keyAgent()
+	}
 	os.Exit(m.Run())
+}
+
+// keyAgent is an agent that opens sessions only after it was told to use its key.
+func keyAgent() {
+	authed := false
+	conn := acp.NewConn(os.Stdin, os.Stdout, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case "initialize":
+			return map[string]any{"protocolVersion": acp.ProtocolVersion, "agentCapabilities": map[string]any{"loadSession": true}}, nil
+		case "authenticate":
+			authed = strings.Contains(string(params), `"methodId":"the-key"`)
+			return map[string]any{}, nil
+		}
+		if !authed {
+			return nil, &acp.Error{Code: acp.CodeAuthRequired, Message: "Authentication required"}
+		}
+		return map[string]any{"sessionId": "new"}, nil
+	})
+	<-conn.Done()
+	os.Exit(0)
+}
+
+func TestKeyIsUsedWhenAskedFor(t *testing.T) {
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{Manager: mgr, Token: token}).Handler())
+	defer ts.Close()
+	c := client{t, ts.URL}
+	exe, _ := os.Executable()
+	start := func(id, method, resume string) proto.Event {
+		c.do("POST", "/v1/sessions", proto.StartSessionReq{
+			ID: id, Harness: "x", Command: []string{exe}, Cwd: t.TempDir(), UID: uint32(os.Getuid()),
+			Env: map[string]string{"COT_TEST_KEY_AGENT": "1"}, AuthMethod: method, ProviderSessionID: resume,
+		}, 201)
+		evs := stream(t, ts.URL, id, 0, func(e proto.Event) bool {
+			return e.Kind == proto.KindSessionStarted || e.Kind == proto.KindSystemNotice
+		})
+		return evs[len(evs)-1]
+	}
+	if ev := start("without", "", ""); ev.Kind != proto.KindSystemNotice || !strings.Contains(string(ev.Payload), "needs credentials") {
+		t.Fatalf("without a key: %s %s", ev.Kind, ev.Payload)
+	}
+	if ev := start("with", "the-key", ""); ev.Kind != proto.KindSessionStarted {
+		t.Fatalf("with a key: %s %s", ev.Kind, ev.Payload)
+	}
+	if ev := start("resumed", "the-key", "old"); !strings.Contains(string(ev.Payload), `"old"`) {
+		t.Fatalf("the conversation was not resumed: %s %s", ev.Kind, ev.Payload)
+	}
 }
 
 const token = "secret-token"

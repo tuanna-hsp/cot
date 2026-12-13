@@ -23,16 +23,16 @@ const (
 	maxStartupTimeout = 30 * time.Minute
 )
 
-// StartupReq is a template's startup script. An empty one is none.
+// StartupReq is an environment's startup script. An empty one is none.
 type StartupReq struct {
 	Script  string `json:"script"`
 	Timeout int    `json:"timeout"` // seconds, 0 = 5 minutes
 }
 
-// SetStartup changes a template's startup script. It needs no edit lock or
-// snapshot: the script is not part of the template's disk.
-func (s *Service) SetStartup(ctx context.Context, actor *store.User, name string, req StartupReq) (*store.Template, error) {
-	t, err := s.editableTemplate(ctx, actor, name)
+// SetStartup changes an environment's startup script. It needs no edit lock or
+// snapshot: the script is not part of the environment's disk.
+func (s *Service) SetStartup(ctx context.Context, actor *store.User, name string, req StartupReq) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
@@ -46,11 +46,11 @@ func (s *Service) SetStartup(ctx context.Context, actor *store.User, name string
 	if req.Timeout < 1 || req.Timeout > int(maxStartupTimeout.Seconds()) {
 		return nil, invalid("the time limit must be between 1 second and %d minutes", int(maxStartupTimeout.Minutes()))
 	}
-	if err := s.Store.SetTemplateStartup(ctx, t.ID, script, req.Timeout); err != nil {
+	if err := s.Store.SetEnvironmentStartup(ctx, t.ID, script, req.Timeout); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, "template.startup", "template", name, map[string]any{"set": script != "", "timeout": req.Timeout})
-	return s.Store.GetTemplate(ctx, t.ID)
+	s.Audit.Record(ctx, actor.ID, "environment.startup", "environment", name, map[string]any{"set": script != "", "timeout": req.Timeout})
+	return s.Store.GetEnvironment(ctx, t.ID)
 }
 
 // /dev/shm is emptied when the sandbox stops, so a mark there means "already
@@ -80,14 +80,14 @@ rm -f "$dir/pid"; : >"$dir/done"
 [ $code = 0 ] || tail -c 1500 "$log"
 exit $code`
 
-// runStartup runs the startup script of the sandbox's template, if it has not
+// runStartup runs the startup script of the sandbox's environment, if it has not
 // run since the sandbox booted. A failing script is reported, but the session
 // goes on: the agent may be able to fix it.
 func (s *Service) runStartup(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) error {
-	if x.TemplateID == "" {
+	if x.EnvironmentID == "" {
 		return nil
 	}
-	t, err := s.Store.GetTemplate(ctx, x.TemplateID)
+	t, err := s.Store.GetEnvironment(ctx, x.EnvironmentID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}

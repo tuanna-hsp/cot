@@ -15,8 +15,8 @@ import (
 )
 
 // Secrets are environment variables for sessions (FR-4.3): shared ones, for
-// everyone or for one template, and the user's own, which win. They reach the
-// agent, the startup script and terminals in memory, never a template.
+// everyone or for one environment, and the user's own, which win. They reach the
+// agent, the startup script and terminals in memory, never an environment.
 
 const (
 	maxSecret  = 32 << 10
@@ -30,10 +30,10 @@ var reservedNames = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", 
 
 // SecretReq names a secret, and its new value when setting one.
 type SecretReq struct {
-	Scope    string `json:"scope"`
-	Template string `json:"template,omitempty"`
-	Name     string `json:"name"`
-	Value    string `json:"value"`
+	Scope       string `json:"scope"`
+	Environment string `json:"environment,omitempty"`
+	Name        string `json:"name"`
+	Value       string `json:"value"`
 }
 
 // ListSecrets lists the shared secrets and the actor's own, without values.
@@ -55,17 +55,17 @@ func (s *Service) secretScope(ctx context.Context, actor *store.User, req Secret
 		return actor.ID, authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: actor.ID})
 	case store.SecretTeam:
 		return "", authz.Can(actor, authz.SecretsShared, authz.Resource{})
-	case store.SecretTemplate:
+	case store.SecretEnvironment:
 		if err := authz.Can(actor, authz.SecretsShared, authz.Resource{}); err != nil {
 			return "", err
 		}
-		t, err := s.Store.GetTemplateByName(ctx, req.Template)
+		t, err := s.Store.GetEnvironmentByName(ctx, req.Environment)
 		if err != nil {
 			return "", err
 		}
 		return t.ID, nil
 	}
-	return "", invalid("a secret is for %s, %s or %s", store.SecretTeam, store.SecretTemplate, store.SecretPersonal)
+	return "", invalid("a secret is for %s, %s or %s", store.SecretTeam, store.SecretEnvironment, store.SecretPersonal)
 }
 
 // SetSecret adds or replaces a secret.
@@ -106,8 +106,8 @@ func (s *Service) SetSecret(ctx context.Context, actor *store.User, req SecretRe
 		return nil, invalid("there are already %d secrets here; delete one first", maxSecrets)
 	}
 	x := &store.Secret{Scope: req.Scope, ScopeID: id, Name: req.Name, UpdatedBy: actor.ID}
-	if req.Scope == store.SecretTemplate {
-		x.Template = req.Template
+	if req.Scope == store.SecretEnvironment {
+		x.Environment = req.Environment
 	}
 	if x.Sealed, err = s.Secrets.Seal(sealLabel(x), req.Value); err != nil {
 		if errors.Is(err, seal.ErrNoKey) {
@@ -131,14 +131,14 @@ func (s *Service) DeleteSecret(ctx context.Context, actor *store.User, req Secre
 	if err := s.Store.DeleteSecret(ctx, req.Scope, id, req.Name); err != nil {
 		return err
 	}
-	s.secretChanged(ctx, actor, "secret.delete", &store.Secret{Scope: req.Scope, ScopeID: id, Template: req.Template, Name: req.Name})
+	s.secretChanged(ctx, actor, "secret.delete", &store.Secret{Scope: req.Scope, ScopeID: id, Environment: req.Environment, Name: req.Name})
 	return nil
 }
 
 // secretChanged records the change and restarts idle agents that should see
 // it. Busy ones get it when they next start.
 func (s *Service) secretChanged(ctx context.Context, actor *store.User, action string, x *store.Secret) {
-	s.Audit.Record(ctx, actor.ID, action, "secret", x.Name, map[string]any{"scope": x.Scope, "template": x.Template})
+	s.Audit.Record(ctx, actor.ID, action, "secret", x.Name, map[string]any{"scope": x.Scope, "environment": x.Environment})
 	owners := []*store.User{actor}
 	if x.Scope != store.SecretPersonal {
 		us, err := s.Store.ListUsers(ctx)
@@ -150,7 +150,7 @@ func (s *Service) secretChanged(ctx context.Context, actor *store.User, action s
 	}
 	for _, u := range owners {
 		s.reloadAgentsIf(ctx, u, func(_ *store.Session, sbx *store.Sandbox) bool {
-			return x.Scope != store.SecretTemplate || sbx.TemplateID == x.ScopeID
+			return x.Scope != store.SecretEnvironment || sbx.EnvironmentID == x.ScopeID
 		})
 	}
 }
@@ -159,7 +159,7 @@ func sealLabel(x *store.Secret) string { return x.Scope + "\x00" + x.ScopeID + "
 
 // secretEnv returns the secrets for an owner's sandbox, and the names of those
 // that could not be read.
-func (s *Service) secretEnv(ctx context.Context, ownerID, templateID string) (map[string]string, []string) {
+func (s *Service) secretEnv(ctx context.Context, ownerID, environmentID string) (map[string]string, []string) {
 	env := map[string]string{}
 	all, err := s.Store.ListSecrets(ctx, ownerID)
 	if err != nil {
@@ -168,7 +168,7 @@ func (s *Service) secretEnv(ctx context.Context, ownerID, templateID string) (ma
 	}
 	var bad []string
 	for _, x := range all {
-		if x.Scope == store.SecretTemplate && x.ScopeID != templateID {
+		if x.Scope == store.SecretEnvironment && x.ScopeID != environmentID {
 			continue
 		}
 		v, err := s.Secrets.Open(sealLabel(x), x.Sealed)

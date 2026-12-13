@@ -20,6 +20,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/sugetek/cot/internal/client"
+	"github.com/sugetek/cot/internal/harness"
 	"github.com/sugetek/cot/internal/runner"
 	"github.com/sugetek/cot/internal/service"
 	"github.com/sugetek/cot/internal/store"
@@ -30,12 +31,12 @@ const usage = `cot: drive isolated, replicated dev environments
 Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
-  template  create <name> [--image debian/12] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
-            lock <name> | unlock <name> [--force] | start <name> | stop <name> | rm <name>
+  environment  create <name> [--image debian/12] [--agents claude,codex|none] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
+            agents <name> [--agents claude,codex|all] | lock <name> | unlock <name> [--force] | rm <name>
             maintainer add|rm <name> <user>
-  snapshot  create <template> [--label v3] [--notes ..] [--allow-path P --reason ..] | ls [template]
-            rm <template>@<label>
-  sandbox   clone <template>[@label] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
+  snapshot  create <environment> [--label v3] [--notes ..] [--allow-path P --reason ..] | ls [environment]
+            rm <environment>@<label>
+  sandbox   clone <environment>[@label] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
             show <name> | shell <name> [--root] [-- cmd...] | exec <name> [--root] -- <cmd...>
             start <name> | stop <name> | rm <name>
   auth      ls | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
@@ -82,9 +83,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error: credential scan blocked the snapshot:")
 			for _, f := range findings {
 				m, _ := f.(map[string]any)
-				fmt.Fprintf(os.Stderr, "  %v  (%v)\n", m["Path"], m["Why"])
+				fmt.Fprintf(os.Stderr, "  %v  (%v)\n", m["path"], m["why"])
 			}
-			fmt.Fprintln(os.Stderr, "remove these files from the template (or ask an admin to override with --allow-path ... --reason ...)")
+			fmt.Fprintln(os.Stderr, "remove these files from the environment (or ask an admin to override with --allow-path ... --reason ...)")
 		} else {
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
@@ -158,8 +159,8 @@ func (a *cli) run(args []string) (int, error) {
 			return 1, err
 		}
 		return 0, a.print(u, func(w *tabwriter.Writer) { fmt.Fprintf(w, "%s\t%s\n", u.ID, u.Role) })
-	case "template", "templates", "tpl":
-		return 0, a.template(sub, args)
+	case "environment", "environments", "env":
+		return 0, a.environment(sub, args)
 	case "snapshot", "snapshots", "snap":
 		return 0, a.snapshot(sub, args)
 	case "sandbox", "sandboxes", "sbx":
@@ -218,71 +219,107 @@ func (a *cli) run(args []string) (int, error) {
 
 // ---------------------------------------------------------------------------
 
-func printTemplates(a *cli, ts []store.Template) error {
+func printEnvironments(a *cli, ts []store.Environment) error {
 	return a.print(ts, func(w *tabwriter.Writer) {
 		fmt.Fprintln(w, "NAME\tSTATUS\tIMAGE\tMAINTAINERS\tLOCKED BY")
 		for _, t := range ts {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.Status, t.Image, strings.Join(t.Maintainers, ","), t.LockHolder)
+			status := t.Status
+			if status == store.EnvironmentRunning || status == store.EnvironmentStopped {
+				status = "ready" // Cot starts and stops it as needed
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, status, t.Image, strings.Join(t.Maintainers, ","), t.LockHolder)
 		}
 	})
 }
 
-func (a *cli) template(sub string, args []string) error {
-	fs := flag.NewFlagSet("template", flag.ContinueOnError)
+// agentList reads --agents; nil leaves the choice to the server.
+func agentList(v string) []string {
+	switch v {
+	case "", "all":
+		return nil
+	case "none":
+		return []string{}
+	}
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
+func (a *cli) environment(sub string, args []string) error {
+	fs := flag.NewFlagSet("environment", flag.ContinueOnError)
 	image := fs.String("image", "debian/12", "base image alias")
 	force := fs.Bool("force", false, "break another user's lock (admin)")
 	user := fs.String("user", "root", "shell user: root or dev")
+	agents := fs.String("agents", "", "agents to install: a list such as claude,codex, or all or none")
 	pos, rest, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	base := "/api/v1/templates"
-	var t store.Template
+	base := "/api/v1/environments"
+	var t store.Environment
 	one := func(err error) error {
 		if err != nil {
 			return err
 		}
-		return printTemplates(a, []store.Template{t})
+		return printEnvironments(a, []store.Environment{t})
 	}
 	switch sub {
 	case "create":
-		if err := need(pos, 1, "cot template create <name> [--image debian/12]"); err != nil {
+		if err := need(pos, 1, "cot environment create <name> [--image debian/12] [--agents claude,codex|none]"); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "creating template %s from %s (first use downloads the image)...\n", pos[0], *image)
-		return one(a.do("POST", base, service.CreateTemplateReq{Name: pos[0], Image: *image}, &t))
+		fmt.Fprintf(os.Stderr, "creating environment %s from %s (first use downloads the image)...\n", pos[0], *image)
+		return one(a.do("POST", base, service.CreateEnvironmentReq{Name: pos[0], Image: *image, Agents: agentList(*agents)}, &t))
 	case "ls", "list", "":
-		var ts []store.Template
+		var ts []store.Environment
 		if err := a.do("GET", base, nil, &ts); err != nil {
 			return err
 		}
-		return printTemplates(a, ts)
+		return printEnvironments(a, ts)
 	case "show":
-		if err := need(pos, 1, "cot template show <name>"); err != nil {
+		if err := need(pos, 1, "cot environment show <name>"); err != nil {
 			return err
 		}
 		if err := a.do("GET", base+"/"+pos[0], nil, &t); err != nil {
 			return err
 		}
 		return a.print(t, nil)
-	case "lock", "start", "stop":
-		if err := need(pos, 1, "cot template "+sub+" <name>"); err != nil {
+	case "lock":
+		if err := need(pos, 1, "cot environment lock <name>"); err != nil {
 			return err
 		}
-		return one(a.do("POST", base+"/"+pos[0]+"/"+sub, nil, &t))
+		return one(a.do("POST", base+"/"+pos[0]+"/lock", nil, &t))
+	case "agents":
+		if err := need(pos, 1, "cot environment agents <name> [--agents claude,codex|all]"); err != nil {
+			return err
+		}
+		// Without --agents: the current versions of those that are there.
+		req := service.InstallAgentsReq{Agents: agentList(*agents)}
+		if *agents == "all" {
+			var hs []harness.Harness
+			if err := a.do("GET", "/api/v1/harnesses", nil, &hs); err != nil {
+				return err
+			}
+			req.Agents = []string{}
+			for _, h := range hs {
+				if h.Installable() {
+					req.Agents = append(req.Agents, h.ID)
+				}
+			}
+		}
+		fmt.Fprintf(os.Stderr, "installing the agents in %s (you hold its edit lock; `cot snapshot create %s` releases it and gives them to new sessions)\n", pos[0], pos[0])
+		return one(a.do("POST", base+"/"+pos[0]+"/agents", req, &t))
 	case "unlock":
-		if err := need(pos, 1, "cot template unlock <name> [--force]"); err != nil {
+		if err := need(pos, 1, "cot environment unlock <name> [--force]"); err != nil {
 			return err
 		}
 		return one(a.do("POST", base+"/"+pos[0]+"/unlock?force="+strconv.FormatBool(*force), nil, &t))
 	case "rm", "delete":
-		if err := need(pos, 1, "cot template rm <name>"); err != nil {
+		if err := need(pos, 1, "cot environment rm <name>"); err != nil {
 			return err
 		}
 		return a.do("DELETE", base+"/"+pos[0], nil, nil)
 	case "maintainer", "maintainers":
 		if len(pos) != 3 || (pos[0] != "add" && pos[0] != "rm") {
-			return errors.New("usage: cot template maintainer add|rm <template> <user>")
+			return errors.New("usage: cot environment maintainer add|rm <environment> <user>")
 		}
 		m := "PUT"
 		if pos[0] == "rm" {
@@ -290,14 +327,14 @@ func (a *cli) template(sub string, args []string) error {
 		}
 		return one(a.do(m, base+"/"+pos[1]+"/maintainers/"+pos[2], nil, &t))
 	case "shell":
-		if err := need(pos, 1, "cot template shell <name> [--user dev]"); err != nil {
+		if err := need(pos, 1, "cot environment shell <name> [--user dev]"); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "editing template %s (you hold its edit lock; `cot snapshot create %s` releases it)\n", pos[0], pos[0])
+		fmt.Fprintf(os.Stderr, "editing environment %s (you hold its edit lock; `cot snapshot create %s` releases it)\n", pos[0], pos[0])
 		_, err := a.shell(base+"/"+pos[0]+"/shell", *user != "dev", rest)
 		return err
 	}
-	return fmt.Errorf("unknown template command %q", sub)
+	return fmt.Errorf("unknown environment command %q", sub)
 }
 
 func (a *cli) snapshot(sub string, args []string) error {
@@ -313,20 +350,20 @@ func (a *cli) snapshot(sub string, args []string) error {
 	}
 	switch sub {
 	case "create", "take":
-		if err := need(pos, 1, "cot snapshot create <template> [--label L]"); err != nil {
+		if err := need(pos, 1, "cot snapshot create <environment> [--label L]"); err != nil {
 			return err
 		}
 		var sn store.Snapshot
-		if err := a.do("POST", "/api/v1/snapshots", service.CreateSnapshotReq{Template: pos[0], Label: *label, Notes: *notes, AllowPaths: allow, Reason: *reason}, &sn); err != nil {
+		if err := a.do("POST", "/api/v1/snapshots", service.CreateSnapshotReq{Environment: pos[0], Label: *label, Notes: *notes, AllowPaths: allow, Reason: *reason}, &sn); err != nil {
 			return err
 		}
 		return a.print(sn, func(w *tabwriter.Writer) {
-			fmt.Fprintf(w, "snapshot %s@%s created (credential scan passed; edit lock released)\n", sn.TemplateName, sn.Label)
+			fmt.Fprintf(w, "snapshot %s@%s created (credential scan passed; edit lock released)\n", sn.EnvironmentName, sn.Label)
 		})
 	case "ls", "list", "":
 		q := ""
 		if len(pos) == 1 {
-			q = "?template=" + url.QueryEscape(pos[0])
+			q = "?environment=" + url.QueryEscape(pos[0])
 		}
 		var ss []store.Snapshot
 		if err := a.do("GET", "/api/v1/snapshots"+q, nil, &ss); err != nil {
@@ -335,15 +372,15 @@ func (a *cli) snapshot(sub string, args []string) error {
 		return a.print(ss, func(w *tabwriter.Writer) {
 			fmt.Fprintln(w, "SNAPSHOT\tCREATED BY\tCREATED\tNOTES")
 			for _, s := range ss {
-				fmt.Fprintf(w, "%s@%s\t%s\t%s\t%s\n", s.TemplateName, s.Label, s.CreatedByUserID, s.CreatedAt[:19], s.Notes)
+				fmt.Fprintf(w, "%s@%s\t%s\t%s\t%s\n", s.EnvironmentName, s.Label, s.CreatedByUserID, s.CreatedAt[:19], s.Notes)
 			}
 		})
 	case "rm", "delete":
 		if len(pos) != 1 || !strings.Contains(pos[0], "@") {
-			return errors.New("usage: cot snapshot rm <template>@<label>")
+			return errors.New("usage: cot snapshot rm <environment>@<label>")
 		}
-		tpl, l, _ := strings.Cut(pos[0], "@")
-		return a.do("DELETE", "/api/v1/snapshots/"+tpl+"/"+l, nil, nil)
+		env, l, _ := strings.Cut(pos[0], "@")
+		return a.do("DELETE", "/api/v1/snapshots/"+env+"/"+l, nil, nil)
 	}
 	return fmt.Errorf("unknown snapshot command %q", sub)
 }
@@ -378,11 +415,11 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 	}
 	switch sub {
 	case "clone", "new", "create":
-		if err := need(pos, 1, "cot sandbox clone <template>[@label] [--name N]"); err != nil {
+		if err := need(pos, 1, "cot sandbox clone <environment>[@label] [--name N]"); err != nil {
 			return 2, err
 		}
-		tpl, label, _ := strings.Cut(pos[0], "@")
-		return one(a.do("POST", base, service.CloneReq{Name: *name, Template: tpl, Label: label,
+		env, label, _ := strings.Cut(pos[0], "@")
+		return one(a.do("POST", base, service.CloneReq{Name: *name, Environment: env, Label: label,
 			Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}}, &x))
 	case "ls", "list", "":
 		var xs []store.Sandbox

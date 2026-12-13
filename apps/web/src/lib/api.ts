@@ -14,7 +14,7 @@ export type User = {
   created_at: string;
 };
 
-export type Template = {
+export type Environment = {
   id: string;
   name: string;
   image: string;
@@ -29,8 +29,8 @@ export type Template = {
 };
 
 export type Secret = {
-  scope: "team" | "template" | "personal";
-  template?: string;
+  scope: "team" | "environment" | "personal";
+  environment?: string;
   name: string;
   updated_by: string;
   updated_at: string;
@@ -38,10 +38,11 @@ export type Secret = {
 
 export type Snapshot = {
   id: string;
-  template: string;
+  environment: string;
   label: string;
   notes?: string;
   repos?: EnvRepo[]; // missing for older snapshots
+  agents?: string[]; // harness ids; missing for older snapshots
   created_by_user_id: string;
   created_at: string;
 };
@@ -109,8 +110,11 @@ export type Harness = {
   strategy: string;
   login_hint?: string;
   acp_command?: string[];
-  install_hint?: string;
+  optional?: boolean; // also works without the credential
 };
+
+// Agents that an environment can have or lack. The echo agent is part of Cot.
+export const installable = (h: Harness) => !!h.acp_command?.length && h.strategy !== "none";
 
 export type AuthStatus = Harness & {
   connection?: { status: string; account_label?: string; last_verified_at?: string; updated_at: string };
@@ -124,7 +128,7 @@ export type ImageData = { mime_type: string; data: string }; // base64
 
 export type Session = {
   id: string;
-  environment: string; // "<template>@<snapshot>"
+  environment: string; // "<environment>@<snapshot>"
   workspace_status: string;
   harness: string;
   title: string;
@@ -272,7 +276,7 @@ export function imageURL(session: string, image: string) {
   return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
-export function terminalURL(kind: "sessions" | "templates", name: string, cols: number, rows: number, root = false) {
+export function terminalURL(kind: "sessions" | "environments", name: string, cols: number, rows: number, root = false) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams({ w: String(cols), h: String(rows) });
   if (root) q.set("root", "true");

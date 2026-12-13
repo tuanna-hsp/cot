@@ -8,7 +8,7 @@ import { setThemeChoice, themeChoice, type ThemeChoice } from "./lib/theme";
 import { Button, Chevron, cx, inputCls, Panel, pillSelectCls, Popover, Spinner } from "./components/ui";
 import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
-import { TemplatesPage } from "./pages/Templates";
+import { EnvironmentsPage } from "./pages/Environments";
 import { CredentialsPage } from "./pages/Credentials";
 import { SecretsPage } from "./pages/Secrets";
 import { UsersPage } from "./pages/Users";
@@ -162,7 +162,7 @@ export function App() {
           {(close) => (
             <>
               <nav className="flex flex-col" onClick={close}>
-                <NavItem to="/templates">Templates</NavItem>
+                <NavItem to="/environments">Environments</NavItem>
                 <NavItem to="/credentials">Credentials</NavItem>
                 <NavItem to="/secrets">Secrets</NavItem>
                 {u.role === "admin" && (
@@ -189,7 +189,7 @@ export function App() {
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
           <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
-          <Route path="/templates" element={<TemplatesPage />} />
+          <Route path="/environments" element={<EnvironmentsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
           <Route path="/secrets" element={<SecretsPage />} />
           <Route path="/users" element={<UsersPage />} />

@@ -2,7 +2,7 @@
 // shared Snapshot (FR-1.4).
 //
 // The scan runs on the runner host against the *snapshot's* read-only rootfs,
-// not via exec inside the Template: Incus refuses exec into a frozen instance,
+// not via exec inside the Environment: Incus refuses exec into a frozen instance,
 // and scanning the immutable snapshot removes the race between "scan" and
 // "snapshot" entirely.
 package credscan
@@ -29,6 +29,11 @@ type Rule struct {
 var DefaultRules = []Rule{
 	{Glob: ".claude/.credentials.json", Why: "Claude Code OAuth credentials"},
 	{Glob: ".codex/auth.json", Why: "Codex credentials"},
+	{Glob: ".config/cursor/auth.json", Why: "Cursor credentials"},
+	{Glob: ".gemini/antigravity-cli/antigravity-oauth-token", Why: "Antigravity credentials"},
+	{Glob: ".gemini/oauth_creds.json", Why: "Gemini CLI credentials"},
+	{Glob: ".local/share/opencode/auth.json", Why: "OpenCode credentials"},
+	{Glob: ".local/share/opencode/opencode.db", Why: "OpenCode conversations and logins"},
 	{Glob: ".config/gh/hosts.yml", Contains: []string{"oauth_token"}, Why: "GitHub CLI token"},
 	{Glob: ".ssh/id_*", Why: "SSH private key"},
 	{Glob: ".docker/config.json", Contains: []string{`"auth"`, `"auths": {"`}, Why: "Docker registry auth"},
@@ -43,8 +48,8 @@ var DefaultRules = []Rule{
 
 // Finding is one offending file, relative to the rootfs.
 type Finding struct {
-	Path string
-	Why  string
+	Path string `json:"path"`
+	Why  string `json:"why"`
 }
 
 // Scan inspects /root and every /home/* directory under rootfs.
