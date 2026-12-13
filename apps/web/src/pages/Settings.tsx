@@ -95,7 +95,7 @@ function Row({ label, hint, children }: { label: string; hint?: ReactNode; child
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3.5">
       <div className="min-w-0 flex-1 basis-60">
-        <div className="text-title">{label}</div>
+        <div className="text-label">{label}</div>
         {hint && <p className="mt-0.5 text-caption text-ink-soft">{hint}</p>}
       </div>
       <div className="min-w-0 max-w-full break-words">{children}</div>

@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter/opsz.css"; /* weight and optical size: large text gets the display cut */
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/700.css"; /* bold terminal output */
 @import "@xterm/xterm/css/xterm.css";
@@ -47,15 +47,20 @@
   --color-diff-del-tint: #f08a751f;
 
   --text-display: 34px;
-  --text-display--line-height: 36px;
-  --text-display--letter-spacing: -0.035em;
+  --text-display--line-height: 40px;
+  --text-display--letter-spacing: -0.022em;
+  --text-display--font-weight: 400;
+  --text-heading: 22px;
+  --text-heading--line-height: 28px;
+  --text-heading--letter-spacing: -0.018em;
+  --text-heading--font-weight: 600;
   --text-lead: 21px;
-  --text-lead--line-height: 27px;
+  --text-lead--line-height: 28px;
   --text-lead--letter-spacing: -0.01em;
-  --text-title: 14px;
-  --text-title--line-height: 18px;
-  --text-title--letter-spacing: -0.012em;
-  --text-title--font-weight: 500;
+  --text-title: 15px;
+  --text-title--line-height: 20px;
+  --text-title--letter-spacing: -0.014em;
+  --text-title--font-weight: 600;
   --text-prose: 15px;
   --text-prose--line-height: 24px;
   --text-prose--letter-spacing: -0.005em;
@@ -125,7 +130,7 @@
 
 @layer base {
   html { background: var(--color-canvas); color: var(--color-ink); }
-  body { @apply text-body; -webkit-font-smoothing: antialiased; }
+  body { @apply text-body; -webkit-font-smoothing: antialiased; font-optical-sizing: auto; }
   :is(h1, h2, h3) { text-wrap: balance; }
   /* Scrollbars show only where the pointer or the keyboard is. */
   * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
@@ -156,9 +161,10 @@
   .markdown ul { list-style: disc; padding-left: 1.4em; }
   .markdown ol { list-style: decimal; padding-left: 1.6em; }
   .markdown a { text-decoration: underline; text-underline-offset: 2px; }
-  .markdown :is(h1, h2, h3, h4, strong, th) { font-weight: 500; }
+  .markdown :is(h1, h2, h3, h4) { font-weight: 600; text-wrap: balance; }
+  .markdown :is(strong, th) { font-weight: 600; }
   .markdown :is(h1, h2, h3, h4) { margin: 1em 0 0.3em; }
-  .markdown h1 { @apply text-lead font-medium; }
+  .markdown h1 { @apply text-heading; }
   .markdown blockquote { color: var(--color-ink-soft); border-left: 2px solid var(--color-line); padding-left: 0.9em; }
   .markdown hr { border-color: var(--color-line); margin: 1em 0; }
   .markdown code { @apply font-mono; font-size: 0.87em; letter-spacing: 0; background: var(--color-fill); padding: 0.1em 0.35em; border-radius: 4px; }

@@ -103,7 +103,7 @@ export function Page({ title, subtitle, actions, children }: { title: string; su
       <div className="mx-auto max-w-4xl px-5 py-7 sm:px-7">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl min-w-0 flex-1 basis-72">
-            <h1 className="text-lead">{title}</h1>
+            <h1 className="text-heading">{title}</h1>
             {subtitle && <p className="mt-1 text-ink-soft">{subtitle}</p>}
           </div>
           {actions}
