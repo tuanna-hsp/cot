@@ -7,7 +7,7 @@ PREFIX ?= /usr/local
 # Build output directory (the dev VM builds from a read-only mount).
 BIN ?= bin
 
-.PHONY: build build-dev web web-dev test test-dev vet install desktop e2e e2e-ui clean
+.PHONY: build build-dev web web-dev test test-dev vet install desktop e2e e2e-isolation e2e-sessions clean
 
 # The web UI is embedded into cotd; run `make web` before `make build` to
 # include it (without it cotd serves a placeholder page).
@@ -48,13 +48,14 @@ install:
 desktop:
 	cd apps/desktop && npm ci --no-audit --no-fund && npm run build
 
-# Milestone 1 validation on a prepared host (needs root and Incus).
-e2e: build
-	scripts/e2e/m1.sh
+# End-to-end suites on a prepared host: see e2e/README.md. They need root.
+e2e: e2e-isolation e2e-sessions
 
-# Milestone 2: agent sessions and the web UI (needs root, Incus, Chromium).
-e2e-ui: web build-dev
-	scripts/e2e/m2.sh
+e2e-isolation: build
+	e2e/isolation.sh
+
+e2e-sessions: web build
+	e2e/sessions.sh
 
 clean:
 	rm -rf bin

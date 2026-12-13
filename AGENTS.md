@@ -48,15 +48,16 @@ make desktop                              # the Mac app; run `cargo test` in app
 End-to-end tests need root, Incus and Chromium, and they stop a running `cotd`. They create host users `alice` and `bob`, so run them in the VM, not on someone's machine. Copy the checkout to a writable directory there first, and run `dev-vm.sh sync` afterwards to restore the normal daemon:
 
 ```bash
-sudo make e2e       # environments, isolation, credentials, offboarding
-sudo make e2e-ui    # sessions through a real browser
+sudo make e2e-isolation   # environments, isolation, credentials, offboarding
+sudo make e2e-sessions    # sessions through a real browser
+sudo make e2e             # both
 ```
 
 ## Before you finish
 
 - Go: `gofmt`, `make vet`, `make test`. Add a test for changed behaviour.
 - UI: typecheck, then look at the page in a browser, including the empty, busy and error states, in every theme the UI supports.
-- Run the matching end-to-end suite after changes to sessions, sandboxes, the agent, isolation or the pages it clicks through. `scripts/e2e/ui.mjs` finds controls by their visible text, so update it when labels change.
+- Run the matching end-to-end suite after changes to sessions, sandboxes, the agent, isolation or the pages it clicks through. The browser flows in `e2e/browser/flows` find controls by their visible text, so update them when labels change.
 - Update the README and docs if commands or behaviour changed.
 - Say plainly what you did not test.
 

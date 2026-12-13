@@ -458,7 +458,7 @@ cot/
 ### Milestone 1 — Core Engine, Multi-User Isolation & Spikes (CLI-first MVP)
 *Goal: Prove the "your local, replicated" loop for two users on one box, with isolation enforced from day one.*
 
-> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, environments with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `scripts/e2e/m1.sh` validation. Still open:
+> **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, environments with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `e2e/isolation.sh` suite. Still open:
 >
 > - the Auth Helper's own image, login egress limits and `status_cmd` checks (the sign-in itself works: see §3.1)
 > - per-environment default limits
@@ -479,7 +479,7 @@ cot/
 ### Milestone 2 — `cot-agent` + ACP Multi-Harness Runtime
 *Goal: Drive Claude Code, Codex, and OpenCode inside cloned sandboxes over a unified event-sourced thread.*
 
-> **Status:** first slice implemented and validated by `scripts/e2e/m2.sh`:
+> **Status:** first slice implemented and validated by `e2e/sessions.sh`:
 >
 > - the agent runs ACP harnesses as `dev`, with a durable JSONL outbox (seq/ack, compaction, recovery after an agent restart);
 > - the agent HTTP API needs a per-sandbox token. The token is pushed root-only before first boot and kept out of instance config, which the guest can read via `/dev/incus`. Known limit: `dev` is effectively root through Docker, so the token only keeps other sandboxes and host processes out, not the sandbox's own user;

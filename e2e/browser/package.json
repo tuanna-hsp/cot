@@ -1,0 +1,9 @@
+{
+  "name": "@cot/e2e-browser",
+  "private": true,
+  "type": "module",
+  "description": "Browser flows of the sessions e2e suite. Install with `npm ci` here, or provide Playwright through NODE_PATH.",
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

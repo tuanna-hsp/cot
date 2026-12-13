@@ -132,9 +132,7 @@ Then connect your credentials on the Credentials page:
 
 To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
 
-`sudo scripts/e2e/m1.sh` runs the Milestone 1 validation. It clones Sandboxes for two users and runs `docker compose up` in both on the same ports, then checks credential and network isolation, the credential scan and offboarding.
-
-`sudo scripts/e2e/m2.sh` (after `make web build`) runs the Milestone 2 validation. A real Chromium running as the Unix user `alice` starts an echo session in the UI with a permission approval and a mode switch, and uses the terminal. It also goes from picked repositories to a pull request (against a fake GitHub), and checks the idle pause, the resume, the unsaved-work warning, secrets and the startup script. The script then checks that other users and admins cannot read the session, that the agent token is protected, and that history survives a `cotd` restart. Screenshots go to `/tmp/cot-shots`.
+The end-to-end suites are in [`e2e/`](e2e/README.md). `sudo make e2e-isolation` checks environments, isolation between two users' sandboxes, credentials and offboarding through the CLI. `sudo make e2e-sessions` drives sessions through the web UI in a real browser. `sudo make e2e` runs both.
 
 ## Repository layout
 
@@ -152,4 +150,5 @@ To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tails
 | `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
 | `internal/store` | SQLite schema and queries |
 | `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
-| `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 and 2 validation |
+| `scripts/host-setup` | Host bootstrap |
+| `e2e` | End-to-end suites: isolation (CLI) and sessions (browser) |
