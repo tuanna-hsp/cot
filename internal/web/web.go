@@ -125,6 +125,9 @@ func staticHandler() http.Handler {
 			files.ServeHTTP(w, r2)
 			return
 		}
+		if strings.HasSuffix(p, ".webmanifest") {
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		if strings.HasPrefix(p, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {

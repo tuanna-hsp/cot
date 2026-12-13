@@ -27,9 +27,8 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 ### Current focus (decided 2026-12-12, updated 2026-12-14)
 
-Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app and Tailscale access are built. Still deferred, without being dropped from the design:
+Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app, Tailscale access and phone use (Journey D, the installable PWA of FR-5.1) are built. Still deferred, without being dropped from the design:
 
-- Phone use (Journey D) and the installable PWA (part of FR-5.1)
 - Further CLI work (FR-5.3); the existing admin and setup commands stay
 - Further offboarding work (FR-4.7): grace period and retained transcripts
 - The Auth Helper's own image and egress limits for sign-in (the sign-in works without them)

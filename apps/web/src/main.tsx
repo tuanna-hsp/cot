@@ -21,3 +21,9 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// The service worker makes Cot installable on a phone and says what to check
+// when it cannot be reached. Browsers allow it on HTTPS and localhost only.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
