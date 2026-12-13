@@ -140,12 +140,11 @@ fn open_outside(app: &AppHandle, url: &Url) {
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let (nav, new) = (app.clone(), app.clone());
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-    // Centred on the UI's 52px header row, beside its sidebar and search buttons.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(20.0, 19.0));
+        .traffic_light_position(tauri::LogicalPosition::new(LIGHTS.0, LIGHTS.1));
     builder
         .title("Cot")
         .inner_size(1280.0, 840.0)
@@ -171,9 +170,45 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             let count = title.strip_prefix('(').and_then(|t| t.split_once(')')).and_then(|(n, _)| n.parse::<i64>().ok());
             let _ = window.set_badge_count(count);
             let _ = window.set_title(&title);
+            #[cfg(target_os = "macos")]
+            place_lights(window.as_ref().window());
         })
         .build()?;
     Ok(())
+}
+
+/// Where the window buttons go: centred on the UI's 52px header row, inside
+/// its floating sidebar and beside its sidebar and search buttons.
+#[cfg(target_os = "macos")]
+const LIGHTS: (f64, f64) = (20.0, 19.0);
+
+/// Puts the window buttons back where `LIGHTS` says. AppKit moves them back to
+/// its default place when the window resizes, gains or loses focus, or changes
+/// its title or theme, and the web view keeps tao from noticing every time.
+#[cfg(target_os = "macos")]
+fn place_lights(window: tauri::Window) {
+    use objc2_app_kit::{NSView, NSWindow, NSWindowButton};
+    let Ok(ptr) = window.ns_window() else { return };
+    let ptr = ptr as usize;
+    // Queued, so that it runs after AppKit has laid out the title bar.
+    let _ = window.run_on_main_thread(move || unsafe {
+        let w: &NSWindow = &*(ptr as *const NSWindow);
+        let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
+            .map(|b| w.standardWindowButton(b));
+        let [Some(close), Some(mini), Some(zoom)] = buttons else { return };
+        let Some(bar) = close.superview().and_then(|v| v.superview()) else { return };
+        let (x, y) = LIGHTS;
+        let height = NSView::frame(&close).size.height + y;
+        let mut frame = NSView::frame(&bar);
+        frame.size.height = height;
+        frame.origin.y = w.frame().size.height - height;
+        bar.setFrame(frame);
+        let gap = NSView::frame(&mini).origin.x - NSView::frame(&close).origin.x;
+        for (i, b) in [close, mini, zoom].iter().enumerate() {
+            // The bar is just tall enough, so `y` from the top is 0 from the bottom.
+            b.setFrameOrigin(objc2_foundation::NSPoint::new(x + i as f64 * gap, 0.0));
+        }
+    });
 }
 
 fn show(app: &AppHandle) {
@@ -228,6 +263,10 @@ fn main() {
         .menu(menu)
         .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                place_lights(window.clone());
+            }
             // As usual on a Mac, closing the window keeps the app running, and
             // with it the notifications.
             if let (true, WindowEvent::CloseRequested { api, .. }) = (cfg!(target_os = "macos"), event) {
