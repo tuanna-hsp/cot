@@ -4,6 +4,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -323,6 +324,14 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("DELETE "+v+"/auth/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return nil, svc.RemoveAuth(r.Context(), u, r.PathValue("harness"))
 	}))
+	m.HandleFunc("POST "+v+"/auth/{harness}/login", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		sr := shellReq(r)
+		f, err := svc.Login(r.Context(), u, r.PathValue("harness"), service.LoginReq{Width: sr.Width, Height: sr.Height})
+		if err != nil {
+			return nil, err
+		}
+		return s.upgrade(w, r, f)
+	}))
 	s.sessionRoutes(m, v)
 	s.terminalRoutes(m, v)
 	return m
@@ -357,7 +366,11 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, run service.Att
 	if err := rw.Flush(); err != nil {
 		return hijacked, nil
 	}
-	code, err := run(r.Context(), &rawStream{r: rw.Reader, c: conn})
+	// After a hijack the request context no longer ends with the client: a
+	// failed read does it instead, so that a command stops when the CLI quits.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	code, err := run(ctx, &rawStream{r: rw.Reader, c: conn, gone: cancel})
 	if err != nil {
 		s.Log.Warn("attach ended with error", "err", err)
 	}
@@ -366,9 +379,16 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, run service.Att
 }
 
 type rawStream struct {
-	r *bufio.Reader
-	c interface{ Write([]byte) (int, error) }
+	r    *bufio.Reader
+	c    interface{ Write([]byte) (int, error) }
+	gone context.CancelFunc
 }
 
-func (s *rawStream) Read(p []byte) (int, error)  { return s.r.Read(p) }
+func (s *rawStream) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil {
+		s.gone()
+	}
+	return n, err
+}
 func (s *rawStream) Write(p []byte) (int, error) { return s.c.Write(p) }

@@ -132,7 +132,7 @@ Single lightweight binary running as a `systemd` service (either co-located on y
     | `copy_in_writeback` | Copied in at boot; newest copy written back to vault on stop | Per-sandbox; last writer wins | CLI corrupts or locks shared credential files |
 
     Mounting at a neutral path instead of `$HOME/.claude` etc. means Environment-installed dotfiles are never shadowed. The mount point must not be under `/run` or `/tmp`: systemd mounts a fresh tmpfs there at boot, hiding the device. The PoC verified that `CODEX_HOME`, `GH_CONFIG_DIR`, and `CLAUDE_CONFIG_DIR` are honoured (with `CLAUDE_CONFIG_DIR`, `.claude.json` also lives inside the config dir), and that `CLAUDE_CODE_OAUTH_TOKEN` and `GH_TOKEN` work as `env_token`s. Recommended defaults: Claude Code and `gh` → `env_token`; Codex → `env_token` (`OPENAI_API_KEY`) or `dir_mount_rw` for ChatGPT logins (Codex also writes helper binaries and session data into `CODEX_HOME`). See [`poc/FINDINGS.md`](../poc/FINDINGS.md) §3.4.
-  - **Auth Connections & Self-Service Login:** `cot auth login <harness>` (or **Connect** in the UI) asks the runner to start an **Auth Helper**:
+  - **Auth Connections & Self-Service Login:** `cot auth login <harness>` (or **Sign in** in the UI) starts an **Auth Helper**. Built so far (`internal/service/login.go`): a temporary, managed sandbox cloned from the newest snapshot that has the agent, with the usual isolation and the user's directory credentials; `login_cmd` runs in a PTY for at most 10 minutes; a directory login lands in the mounted vault, and an `env_token` login is read from the terminal output (in memory only) and saved; the sandbox is then deleted. Not built yet: the dedicated image, egress limited to `login_egress`, and `status_cmd` checks. The design:
     - a minimal dedicated image (not an Environment), in the user's isolated uid range;
     - mounting only `vault/<user_id>/<harness>`;
     - egress restricted to the adapter's `login_egress` domains;
@@ -460,7 +460,7 @@ cot/
 
 > **Status:** the core engine is implemented. That covers the store, `authz.Can`, the audit log, Unix-socket identity, the Incus driver with preflight, isolation and limits, environments with locks, scanned snapshots, sandboxes, the per-user vault with `env_token` and `dir_mount_rw` adapters, offboarding, the CLI, `scripts/host-setup/` and the `scripts/e2e/m1.sh` validation. Still open:
 >
-> - the Auth Helper (`cot auth login`); until it lands, tokens are set with `cot auth set-token`, and `dir_mount_rw` logins such as `codex login` are run inside a Sandbox, where they persist to the vault
+> - the Auth Helper's own image, login egress limits and `status_cmd` checks (the sign-in itself works: see §3.1)
 > - per-environment default limits
 > - Op handles and `op_id` idempotency; Runner calls are synchronous for now
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.

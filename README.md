@@ -43,9 +43,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 - Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `cursor`, `opencode`, `gemini`, `openai`, `gh`) or a mounted config dir (`codex`, `antigravity`).
 - Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
 
-Still to come in Milestone 1:
-
-- Auth Helper login flow (`cot auth login`)
+- Agent sign-in: **Sign in** on the Credentials page (or `cot auth login <agent>`) runs the agent's own login in a temporary sandbox. Claude's token, or the Codex or Antigravity login, goes to your vault, and Cot deletes the sandbox.
 
 **Milestone 2 — first slice implemented: agent sessions and the web UI.**
 
@@ -84,7 +82,7 @@ cot whoami
 cot environment create myapp --image debian/12   # with its first snapshot: sessions can start
 cot environment shell myapp                 # install toolchains, Docker, repos... (no logins!)
 cot snapshot create myapp                # after changes: credential scan → snapshot → releases the edit lock
-cot auth set-token claude < token.txt    # your own credentials, kept in your vault
+cot auth login claude                    # your own credentials, kept in your vault
 open http://localhost:7780                   # start a session
 ```
 
@@ -124,13 +122,13 @@ Then connect your credentials on the Credentials page:
 
 | Agent | How to connect |
 | --- | --- |
-| Claude Code | A token from `claude setup-token` |
-| Codex | `codex login --device-auth` in a session's terminal, or an OpenAI API key |
+| Claude Code | **Sign in**, or a token from `claude setup-token` |
+| Codex | **Sign in** with ChatGPT, or an OpenAI API key |
 | Cursor | An API key from the Cursor dashboard |
 | OpenCode | Nothing for its free models; an OpenCode API key, or another provider's key on the Secrets page |
-| Antigravity | `agy login --no-browser` in a session's terminal, or a Gemini API key |
+| Antigravity | **Sign in** with Google, or a Gemini API key |
 
-For Claude, run `claude setup-token` and save the token it prints at the end (`sk-ant-oat...`), not the one-time code from the browser page. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
+**Sign in** opens a terminal that runs the agent's own login in a temporary sandbox: open the link, sign in, and paste the code back if it asks for one. It needs an environment that has the agent, and stops after 10 minutes. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
 
 To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
 

@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +41,21 @@ func (s *Server) terminalRoutes(m *http.ServeMux, v string) {
 		req, resize := wsShellReq(r)
 		f, err := svc.SessionShell(r.Context(), u, r.PathValue("id"), req)
 		if err != nil {
+			return nil, err
+		}
+		return s.serveWS(w, r, f, resize)
+	}))
+	m.HandleFunc("GET "+v+"/auth/{harness}/login", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		req, resize := wsShellReq(r)
+		f, err := svc.Login(r.Context(), u, r.PathValue("harness"), service.LoginReq{Width: req.Width, Height: req.Height, Resize: resize})
+		if errors.Is(err, service.ErrInvalid) {
+			// A browser cannot read why a WebSocket was refused: say it there.
+			msg := strings.TrimPrefix(err.Error(), service.ErrInvalid.Error()+": ")
+			f = func(_ context.Context, w io.ReadWriter) (int, error) {
+				_, _ = io.WriteString(w, strings.ToUpper(msg[:1])+msg[1:]+".\r\n")
+				return 1, nil
+			}
+		} else if err != nil {
 			return nil, err
 		}
 		return s.serveWS(w, r, f, resize)

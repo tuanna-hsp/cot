@@ -39,7 +39,7 @@ Usage: cot [--socket PATH] [--json] <command> ...
   sandbox   clone <environment>[@label] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
             show <name> | shell <name> [--root] [-- cmd...] | exec <name> [--root] -- <cmd...>
             start <name> | stop <name> | rm <name>
-  auth      ls | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
+  auth      ls | login <harness> | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
   harness   ls
   runner    ls
   user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--git-name ..] [--git-email ..]
@@ -491,6 +491,14 @@ func (a *cli) auth(sub string, args []string) error {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Strategy, status, acct, s.LoginHint)
 			}
 		})
+	case "login":
+		if err := need(pos, 1, "cot auth login <harness>"); err != nil {
+			return err
+		}
+		if _, err := a.shell("/api/v1/auth/"+url.PathEscape(pos[0])+"/login", false, nil); err != nil {
+			return err
+		}
+		return nil
 	case "set-token":
 		if err := need(pos, 1, "cot auth set-token <harness> [--label L] < token"); err != nil {
 			return err

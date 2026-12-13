@@ -109,6 +109,7 @@ export type Harness = {
   display_name: string;
   strategy: string;
   login_hint?: string;
+  login_cmd?: string[]; // Cot can run its sign-in
   acp_command?: string[];
   optional?: boolean; // also works without the credential
 };
@@ -276,11 +277,14 @@ export function imageURL(session: string, image: string) {
   return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
-export function terminalURL(kind: "sessions" | "environments", name: string, cols: number, rows: number, root = false) {
+export type TerminalKind = "sessions" | "environments" | "login";
+
+export function terminalURL(kind: TerminalKind, name: string, cols: number, rows: number, root = false) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams({ w: String(cols), h: String(rows) });
   if (root) q.set("root", "true");
   const d = devUser.get();
   if (d) q.set("dev_user", d);
-  return `${proto}//${location.host}/api/v1/${kind}/${encodeURIComponent(name)}/terminal?${q}`;
+  const path = kind === "login" ? `auth/${encodeURIComponent(name)}/login` : `${kind}/${encodeURIComponent(name)}/terminal`;
+  return `${proto}//${location.host}/api/v1/${path}?${q}`;
 }

@@ -1,17 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { terminalURL } from "../lib/api";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { terminalURL, type TerminalKind } from "../lib/api";
 import { onThemeChange, terminalTheme } from "../lib/theme";
 import { Button } from "./ui";
 
+// Links that programs print open in a new tab, web addresses only.
+function openLink(_: MouseEvent, uri: string) {
+  if (/^https?:\/\//i.test(uri)) window.open(uri, "_blank", "noopener,noreferrer");
+}
+
 // A browser terminal over cotd's WebSocket PTY bridge. The shell of a session
-// keeps running when this closes; the next one continues it.
-export function Terminal({ kind, name, root }: { kind: "sessions" | "environments"; name: string; root?: boolean }) {
+// keeps running when this closes; the next one continues it. A sign-in
+// ("login") runs once; onExit gets its exit code.
+export function Terminal({ kind, name, root, onExit }: { kind: TerminalKind; name: string; root?: boolean; onExit?: (code: number) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
   const [gen, setGen] = useState(0);
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
 
   useEffect(() => {
     const term = new XTerm({
@@ -21,9 +30,11 @@ export function Terminal({ kind, name, root }: { kind: "sessions" | "environment
       lineHeight: 1.3,
       theme: terminalTheme(),
       scrollback: 5000,
+      linkHandler: { activate: openLink, allowNonHttpProtocols: false },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon(openLink));
     term.open(el.current!);
     fit.fit();
     // xterm measures the font once: set it when it is there.
@@ -46,12 +57,14 @@ export function Terminal({ kind, name, root }: { kind: "sessions" | "environment
     };
     // A session's terminal first sends its earlier output. Programs may have
     // asked the terminal something in it: do not answer again.
-    let live = kind === "environments";
+    let live = kind !== "sessions";
     ws.onmessage = (e) => term.write(e.data instanceof ArrayBuffer ? new Uint8Array(e.data) : e.data, () => { live = true; });
     ws.onclose = (e) => {
       if (gone) return;
       setState("closed");
       setReason(e.reason || (e.code === 1006 ? "connection lost" : ""));
+      const exit = /^exit (\d+)$/.exec(e.reason);
+      if (exit) onExitRef.current?.(Number(exit[1]));
       term.write("\r\n\x1b[2m[terminal closed]\x1b[0m\r\n");
     };
     const data = term.onData((d) => live && ws.readyState === WebSocket.OPEN && ws.send(enc.encode(d)));
@@ -88,11 +101,13 @@ export function Terminal({ kind, name, root }: { kind: "sessions" | "environment
           ) : (
             <span>disconnected{reason ? ` (${reason})` : ""}</span>
           )}
-          <span className="ml-3">
-            {root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}
-          </span>
+          {kind !== "login" && (
+            <span className="ml-3">
+              {root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}
+            </span>
+          )}
         </span>
-        {state === "closed" && <Button size="sm" onClick={() => setGen((g) => g + 1)}>{reason.startsWith("exit") ? "New terminal" : "Reconnect"}</Button>}
+        {state === "closed" && <Button size="sm" onClick={() => setGen((g) => g + 1)}>{kind === "login" ? "Start again" : reason.startsWith("exit") ? "New terminal" : "Reconnect"}</Button>}
       </div>
       <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-tile bg-terminal shadow-machine" ref={el} data-testid="terminal" />
     </div>

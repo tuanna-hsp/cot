@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, put, type AuthStatus } from "../lib/api";
-import { Badge, Button, Card, ConfirmModal, ErrorText, Inline, inputCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Terminal } from "../components/Terminal";
+import { Badge, Button, Card, ConfirmModal, ErrorText, Inline, inputCls, Page, Panel, Spinner, timeAgo, useToast } from "../components/ui";
 
 const statusText: Record<string, string> = { ok: "Connected", unverified: "Not checked yet", expired: "Expired", error: "Rejected" };
 const tone = { ok: "success", unverified: "neutral", expired: "warning", error: "danger" } as const;
@@ -18,7 +19,7 @@ function history(h: AuthStatus, c: NonNullable<AuthStatus["connection"]>) {
   ].filter(Boolean).map((t) => String(t).replace(/\.$/, "")).join(". ") + ".";
 }
 
-function Row({ h }: { h: AuthStatus }) {
+function Row({ h, signIn }: { h: AuthStatus; signIn: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [token, setToken] = useState("");
@@ -36,7 +37,8 @@ function Row({ h }: { h: AuthStatus }) {
         {h.connection ? <Badge status={h.connection.status} tone={tone[h.connection.status as keyof typeof tone]}>{statusText[h.connection.status]}</Badge> : <Badge status="stopped">{h.optional ? "Optional" : "Not connected"}</Badge>}
         <span className="text-caption text-ink-soft">{h.strategy === "env_token" ? "Token" : "Login kept in your vault"}</span>
         <div className="ml-auto flex gap-2">
-          {tokenBased && !editing && <Button size="sm" onClick={() => setEditing(true)}>{h.connection ? "Replace token" : "Connect"}</Button>}
+          {h.login_cmd && <Button size="sm" variant={h.connection ? "secondary" : "primary"} onClick={signIn}>{h.connection ? "Sign in again" : "Sign in"}</Button>}
+          {tokenBased && !editing && <Button size="sm" onClick={() => setEditing(true)}>{h.login_cmd ? (h.connection ? "Replace token" : "Add token") : h.connection ? "Replace token" : "Connect"}</Button>}
           {h.connection && <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>Disconnect</Button>}
         </div>
       </div>
@@ -60,14 +62,37 @@ function Row({ h }: { h: AuthStatus }) {
   );
 }
 
+// The agent's own sign-in, in a temporary sandbox that Cot deletes after it.
+function SignIn({ h, onClose }: { h: AuthStatus; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  return (
+    <Panel className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center gap-3 px-4 pt-3 pb-1">
+        <h1 className="text-title">Sign in to {h.display_name}</h1>
+        <span className="text-ink-soft">Open the link, sign in, and paste the code back here if it asks for one.</span>
+        <div className="ml-auto"><Button size="sm" variant="ghost" onClick={onClose}>Close</Button></div>
+      </div>
+      <div className="min-h-0 flex-1">
+        <Terminal kind="login" name={h.id} onExit={(code) => {
+          qc.invalidateQueries({ queryKey: ["auth"] });
+          if (code === 0) { toast(`Signed in to ${h.display_name}`); onClose(); }
+        }} />
+      </div>
+    </Panel>
+  );
+}
+
 export function CredentialsPage() {
   const q = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
+  const [signingIn, setSigningIn] = useState<AuthStatus | null>(null);
+  if (signingIn) return <SignIn h={signingIn} onClose={() => setSigningIn(null)} />;
   return (
     <Page title="Credentials" subtitle="Your agent logins and tokens. They are stored in your private vault and only reach your own sessions.">
       <div className="space-y-2.5">
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error} />
-        {q.data?.map((h) => <Row key={h.id} h={h} />)}
+        {q.data?.map((h) => <Row key={h.id} h={h} signIn={() => setSigningIn(h)} />)}
       </div>
     </Page>
   );

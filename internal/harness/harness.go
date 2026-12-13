@@ -64,6 +64,9 @@ type Harness struct {
 	LoginFile string `json:"-"`
 	// LoginHint tells the user how to obtain the credential.
 	LoginHint string `json:"login_hint,omitempty"`
+	// LoginCmd is the CLI's own sign-in, run in a temporary sandbox. For
+	// EnvToken it must print a token that starts with TokenPrefix.
+	LoginCmd []string `json:"login_cmd,omitempty"`
 	// StatusCmd verifies the credential inside a sandbox (Milestone 2).
 	StatusCmd []string `json:"status_cmd,omitempty"`
 	// ACPCommand starts the harness's Agent Client Protocol adapter inside a
@@ -93,7 +96,8 @@ var builtin = []Harness{
 		ID: "claude", DisplayName: "Claude Code", Strategy: EnvToken,
 		TokenEnv:    "CLAUDE_CODE_OAUTH_TOKEN",
 		TokenPrefix: "sk-ant-oat",
-		LoginHint:   "Run `claude setup-token` in a terminal and finish the login in the browser. Then add the token it prints at the end (it starts with `sk-ant-oat`), not the code from the browser page.",
+		LoginHint:   "Sign in with your Claude account. Or run `claude setup-token` yourself and add the token it prints at the end (it starts with `sk-ant-oat`).",
+		LoginCmd:    []string{"claude", "setup-token"},
 		StatusCmd:   []string{"claude", "auth", "status"},
 		ACPCommand:  []string{"claude-agent-acp"},
 	},
@@ -101,7 +105,8 @@ var builtin = []Harness{
 		ID: "codex", DisplayName: "Codex", Strategy: DirMountRW,
 		ConfigDirEnv: "CODEX_HOME",
 		LoginFile:    "auth.json",
-		LoginHint:    "Run `codex login --device-auth` in the terminal of any session. The login is kept in your vault for all your sessions.",
+		LoginHint:    "Sign in with your ChatGPT account. The login is kept in your vault for all your sessions.",
+		LoginCmd:     []string{"codex", "login", "--device-auth"},
 		StatusCmd:    []string{"codex", "login", "status"},
 		ACPCommand:   []string{"codex-acp"},
 	},
@@ -126,7 +131,8 @@ var builtin = []Harness{
 		LoginFile:    "antigravity-oauth-token",
 		KeyEnv:       "GEMINI_API_KEY",
 		KeyMethod:    "gemini-api-key",
-		LoginHint:    "Run `agy login --no-browser` in the terminal of any session, open the link it prints and paste the code back. The login is kept in your vault for all your sessions. Or connect a Gemini API key instead.",
+		LoginHint:    "Sign in with your Google account. The login is kept in your vault for all your sessions. Or connect a Gemini API key instead.",
+		LoginCmd:     []string{"agy", "login", "--no-browser"},
 		StatusCmd:    []string{"agy", "login", "--status"},
 		ACPCommand:   []string{"agy", "acp", "--process-per-session"},
 	},
