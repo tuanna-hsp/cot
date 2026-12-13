@@ -1,8 +1,8 @@
 // Package harness is the registry of agent CLIs Cot knows about and of
 // their Credential Adapters: how a user's credentials reach a Sandbox.
 //
-// Defaults follow poc/FINDINGS.md §3.4: Claude Code and gh use long-lived
-// tokens (env_token); Codex mounts its config dir (dir_mount_rw) so ChatGPT
+// Claude Code and gh use long-lived tokens (env_token): they log in without
+// shared refresh state. Codex mounts its config dir (dir_mount_rw) so ChatGPT
 // logins and refreshes persist in the owner's vault.
 package harness
 

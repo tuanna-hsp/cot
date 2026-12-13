@@ -35,7 +35,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 ## Status
 
-**Milestone 1 — in progress.** The proof of concept in [`poc/`](poc/README.md) validated the core assumptions ([findings](poc/FINDINGS.md)). The Milestone 1 core engine is implemented as a CLI-first MVP:
+**Milestone 1 — in progress.** A proof of concept validated the core assumptions. The Milestone 1 core engine is implemented as a CLI-first MVP:
 
 - `cotd` is the control plane, with an embedded local Incus runner. It provides a SQLite store, `authz.Can` with a full matrix test, an append-only audit log, and preflight checks. Local users are identified by their Unix uid over the API socket.
 - Environments support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
@@ -155,4 +155,3 @@ To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tails
 | `internal/store` | SQLite schema and queries |
 | `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
 | `scripts/host-setup`, `scripts/e2e` | Host bootstrap, Milestone 1 and 2 validation |
-| `poc/` | Proof of concept (separate Go module) |

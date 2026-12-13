@@ -466,14 +466,14 @@ cot/
 - `scripts/dev-vm/` Lima Linux VM with Incus + btrfs + nested Docker verified on macOS.
 - `internal/runner.Runner` interface + runner-aware SQLite schema, backed by the **embedded local Incus driver**.
 - Identity & authorization: `tsnet` WhoIs (+ Unix socket, + dev-user in dev builds), `users` table, `authz.Can` with matrix tests, audit log.
-- Runner preflight (Incus ≥ 6.0.7, real idmapped-mount probe), `scripts/host-setup/` based on `poc/scripts/host-setup.sh`.
+- Runner preflight (Incus ≥ 6.0.7, real idmapped-mount probe), `scripts/host-setup/`.
 - Isolation: `security.idmap.isolated`, dedicated sandbox bridge with ACL + NIC port isolation, host nftables input guard, tailnet/host-deny ACLs, resource limits and per-user caps, storage headroom checks.
 - Agent transport: loopback-only `cot-agent` reached through an Incus proxy-device Unix socket.
 - Environment defaults: trust bundle, registry mirror, first-boot generalization unit.
 - Environments: maintainers, edit lock, pause → credential scan → snapshot, clone generalization.
 - Credentials: per-user vault, runner-derived paths, Credential Adapter registry, `cot auth login/status <harness>` via Auth Helper (CLI PTY), `auth_connections`.
 - CLI: `cot environment create / shell / lock / stop / rm`, `cot snapshot create / ls / rm`, `cot sandbox clone / ls / shell / stop / rm`, `cot auth login / status`, `cot user add / rm`.
-- **Spikes:** ✅ done in [`poc/`](../poc/README.md). Results are in [`poc/RESULTS.md`](../poc/RESULTS.md), and findings and design changes in [`poc/FINDINGS.md`](../poc/FINDINGS.md). Remaining: real OAuth refresh races with real accounts, KVM/vsock, Lima on Apple Silicon.
+- **Spikes:** ✅ done in a proof of concept, since removed from the repository (it is in the Git history). Remaining: real OAuth refresh races with real accounts, KVM/vsock, Lima on Apple Silicon.
 - Validation: two users' sandboxes running `docker compose up` on the same ports (`:3000`, `:5432`) concurrently, unable to reach each other, the tailnet, or each other's credentials.
 
 ### Milestone 2 — `cot-agent` + ACP Multi-Harness Runtime

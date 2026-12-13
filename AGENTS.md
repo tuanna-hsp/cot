@@ -2,7 +2,7 @@
 
 Cot runs coding agents on your own Linux machine. Each session gets its own isolated sandbox (an Incus container), and people use it through a web UI.
 
-The app was called Twinbox until December 2026. `poc/` still uses that name and is a frozen experiment: do not change it.
+The app was called Twinbox until December 2026.
 
 ## Direction
 

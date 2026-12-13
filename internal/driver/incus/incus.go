@@ -1,7 +1,7 @@
 // Package incus is the Milestone 1 compute driver: unprivileged Incus system
 // containers on a btrfs (or ZFS) copy-on-write pool, with nested Docker.
 //
-// The mechanics are those proven in poc/ (see poc/FINDINGS.md):
+// The mechanics are those proven in the proof of concept:
 //   - Sandboxes run with security.idmap.isolated on a dedicated bridge whose
 //     ACL rejects the host's addresses and the tailnet, with NIC port
 //     isolation and a host nftables input guard.
@@ -140,7 +140,8 @@ func New(cfg Config) (*Driver, error) {
 // Preflight & capabilities
 
 // MinIncusVersion is the oldest Incus that detects idmapped mounts correctly
-// on recent kernels (Ubuntu's 6.0.0 does not; see poc/FINDINGS.md §2.1).
+// on recent kernels. Ubuntu's 6.0.0 does not: its vault mounts fail, and
+// every clone falls back to a slow full remap of its files.
 var MinIncusVersion = [3]int{6, 0, 7}
 
 func parseVersion(v string) ([3]int, bool) {
