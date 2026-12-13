@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { ApiError, get, post, put, type Session, type TextFile } from "../lib/api";
+import { tip } from "../lib/keys";
 import { editKey, fileEntries, fileTree, foldersOf, getEdit, setEdit, useEdits, type FileEntry, type Folder } from "../lib/files";
 import { Button, Caution, Chevron, cx, ErrorText, Field, IconButton, inputCls, Modal, Spinner, useToast } from "./ui";
 
@@ -148,7 +149,7 @@ function OpenFile({ s, path, onBack }: { s: Session; path: string; onBack: () =>
         <IconButton label="Back to all files" className="@2xl:hidden" onClick={onBack}><Chevron open={false} className="rotate-180" /></IconButton>
         <span className="min-w-0 flex-1 truncate font-mono text-code-small text-ink-medium @2xl:pl-1.5" title={path}><bdi>{path.startsWith(`${s.cwd}/`) ? path.slice(s.cwd.length + 1) : path}</bdi></span>
         {edit && <span className="text-caption text-ink-soft">Unsaved</span>}
-        <Button size="sm" variant={edit ? "primary" : "secondary"} disabled={!edit || newer || (gone && !!edit)} busy={save.isPending} onClick={doSave} title="Ctrl or ⌘ with S">Save</Button>
+        <Button size="sm" variant={edit ? "primary" : "secondary"} disabled={!edit || newer || (gone && !!edit)} busy={save.isPending} onClick={doSave} {...tip("Save the file", "save")}>Save</Button>
       </div>
       {(newer || (gone && edit)) && (
         <div className="px-2 pb-1.5">

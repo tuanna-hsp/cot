@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
-import { useShortcut } from "../lib/keys";
+import { tip, useShortcut } from "../lib/keys";
 import { Link, useNavigate } from "react-router";
 import { commentsMessage, isOn, lineOf, type Comment } from "../lib/comments";
 import { useDraft } from "../lib/draft";
@@ -83,7 +83,7 @@ function FileDiff({ f, repo, session, review }: { f: DiffFile; repo: string; ses
                     <tr className={cx("group/line", l.t === "add" && "bg-diff-add-tint text-diff-add", l.t === "del" && "bg-diff-del-tint text-diff-del")}>
                       <td className="relative w-10 px-1.5 text-right text-machine-ink-soft tabular-nums select-none">
                         {l.old}
-                        <button type="button" aria-label={`Comment on line ${lineOf(l)}`} title="Comment on this line" onClick={() => setWriting(l)}
+                        <button type="button" aria-label={`Comment on line ${lineOf(l)}`} {...tip("Comment on this line")} onClick={() => setWriting(l)}
                           className="absolute top-0 left-0.5 grid size-4.5 place-items-center rounded-[5px] bg-machine-ink text-machine opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100">
                           <svg className="size-2.5" viewBox="0 0 10 10" fill="none" aria-hidden><path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
                         </button>

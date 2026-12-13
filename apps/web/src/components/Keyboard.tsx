@@ -70,7 +70,7 @@ function Palette({ commands, onClose }: { commands: PaletteCommand[]; onClose: (
   );
 }
 
-const groups: Shortcut["group"][] = ["General", "Session", "Message", "Approval", "Changes"];
+const groups: Shortcut["group"][] = ["General", "Session", "Message", "Approval", "Changes", "Files"];
 
 function Help({ onClose }: { onClose: () => void }) {
   const list: Shortcut[] = Object.values(shortcuts);
@@ -124,6 +124,7 @@ export function Keyboard() {
   const palette = () => setShown((s) => (s === "palette" ? null : "palette"));
   useShortcut("palette", palette);
   useDesktopCommand("palette", palette);
+  useDesktopCommand("help", () => setShown("help"));
   useShortcut("help", () => setShown("help"));
   useShortcut("newSession", () => nav("/"));
   useShortcut("settings", () => nav(settingsLink("general")));

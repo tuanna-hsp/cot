@@ -8,7 +8,7 @@ import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
 import { SidePanel, useSidePanelWidth } from "../components/SidePanel";
-import { ariaKeys, useCommands, useShortcut, withKeys, type ShortcutId } from "../lib/keys";
+import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
 
 export function useSessions() {
@@ -203,8 +203,7 @@ export function SessionPage() {
   const toggle = (path: string, open: boolean, key: ShortcutId, label: string) => ({
     to: `/sessions/${id}${open ? "" : path}`,
     "aria-expanded": open,
-    "aria-keyshortcuts": ariaKeys(key),
-    title: withKeys(open ? `Close ${label}` : label, key),
+    ...tip(open ? `Close ${label}` : `Open ${label}`, key),
     "aria-label": label,
     className: cx(
       "inline-flex h-7 min-w-8 items-center justify-center gap-1.5 rounded-code px-2 transition-colors duration-150",
@@ -221,7 +220,7 @@ export function SessionPage() {
       <header data-tauri-drag-region="deep" className={cx(barCls, "col-start-1 row-start-1")}>
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5">
           <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
-          <Popover label="Session menu" panelClass="top-full left-0 mt-1 w-64 p-1.5"
+          <Popover label="Session menu" tip="Rename, delete and details" panelClass="top-full left-0 mt-1 w-64 p-1.5"
             buttonClass="grid size-6 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
             button={<svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M3 4.5l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
             {(close) => (
@@ -326,7 +325,7 @@ export function SessionList() {
   return (
     <>
       {searchable && (
-        <input ref={box} type="search" aria-label="Search sessions" aria-keyshortcuts={ariaKeys("search")} placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
+        <input ref={box} type="search" aria-label="Search sessions" {...tip("Search sessions", "search")} placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
           onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearch(""); } }} />
       )}
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">

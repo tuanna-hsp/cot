@@ -8,7 +8,7 @@ export function AttachButton({ onFiles }: { onFiles: (f: File[]) => void }) {
   useCommands([{ id: "attach", label: "Attach images…", group: "Message", run: () => input.current?.click() }]);
   return (
     <>
-      <IconButton label="Attach images" title="Attach images. You can also paste or drop them." onClick={() => input.current?.click()}>
+      <IconButton label="Attach images" tip="Attach images. You can also paste or drop them." onClick={() => input.current?.click()}>
         <svg className="size-3.5" viewBox="0 0 14 14" fill="none" aria-hidden><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
       </IconButton>
       <input ref={input} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-testid="image-input"

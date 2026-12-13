@@ -5,7 +5,7 @@ import { useDraft } from "../lib/draft";
 import { loadImages, useImages } from "../lib/images";
 import { AttachButton, Attachments } from "./Attachments";
 import { Button, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
-import { ariaKeys, useCommands, useShortcut, withKeys } from "../lib/keys";
+import { ariaKeys, tip, useCommands, useShortcut } from "../lib/keys";
 
 type Suggestion = { insert: string; label: string; note?: string };
 
@@ -164,7 +164,7 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
           />
           <div className="flex items-center gap-1">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1"><AttachButton onFiles={img.add} />{children}</div>
-            {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} title={running ? withKeys("Stop the agent", "stop") : undefined}>Stop</Button>}
+            {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} {...(running && tip("Stop the agent", "stop"))}>Stop</Button>}
             {(!(running || starting) || (running && !empty)) && (
               <button type="button" aria-label={running ? "Send when the agent is done" : "Send"} onClick={submit} disabled={send.isPending || empty}
                 className="grid size-7 shrink-0 place-items-center rounded-pill bg-ink text-on-ink transition duration-150 enabled:hover:opacity-88 enabled:active:scale-[0.94] disabled:opacity-35">
