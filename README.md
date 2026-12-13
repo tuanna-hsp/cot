@@ -44,6 +44,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 - Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
 
 - Agent sign-in: **Sign in** in Settings → Credentials (or `cot auth login <agent>`) runs the agent's own login in a temporary sandbox. Claude's token, or the Codex or Antigravity login, goes to your vault, and Cot deletes the sandbox.
+- Cot asks GitHub, OpenAI and Google whether a token or key works when you save it, and refuses one they reject. Other credentials are checked by the agent's next turn.
 
 **Milestone 2 — first slice implemented: agent sessions and the web UI.**
 
