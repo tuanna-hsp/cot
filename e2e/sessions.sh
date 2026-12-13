@@ -47,6 +47,7 @@ if browse empty; then ok "a new server asks for an environment"; else bad "a new
 section "environment $ENV_NAME (base image + cot-agent with the echo harness)"
 t0=$(date +%s)
 cot environment create "$ENV_NAME" --image debian/12 --agents none >/dev/null
+environment_proxy "$ENV_NAME"
 cot environment shell "$ENV_NAME" -- sh -c '
 for i in $(seq 30); do getent hosts deb.debian.org >/dev/null && break; sleep 1; done # it may still wait for its network
 apt-get update -qq && apt-get install -y -qq git' >"$ARTIFACTS/apt.log" 2>&1 || { cat "$ARTIFACTS/apt.log" >&2; exit 1; }

@@ -120,3 +120,19 @@ fresh_environment() {
   incus delete -f "env-$1" >/dev/null 2>&1 || true
   [ -n "${KEEP:-}" ] || { at_exit "cot environment rm $1"; at_exit remove_sandboxes; }
 }
+
+# environment_proxy NAME: on a host whose only way out is an HTTP proxy, set
+# E2E_PROXY to a URL the environment can reach (e.g. http://10.77.0.1:3128).
+# The environment then uses it for apt (over HTTPS, as such proxies often
+# only tunnel) and for Docker pulls. Sandboxes cannot reach the host, so they
+# never get out this way.
+environment_proxy() {
+  [ -n "${E2E_PROXY:-}" ] || return 0
+  local i="env-$1"
+  incus config set "$i" environment.http_proxy="$E2E_PROXY" environment.https_proxy="$E2E_PROXY" \
+    environment.no_proxy=localhost,127.0.0.1
+  incus exec "$i" -- sh -c "
+    sed -i 's#http://deb.debian.org#https://deb.debian.org#g' /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+    mkdir -p /etc/systemd/system/docker.service.d
+    printf '[Service]\nEnvironment=HTTPS_PROXY=%s NO_PROXY=localhost,127.0.0.1\n' '$E2E_PROXY' >/etc/systemd/system/docker.service.d/proxy.conf"
+}
