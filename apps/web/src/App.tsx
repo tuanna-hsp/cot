@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useMatch, useParams } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { useAlerts } from "./lib/alerts";
 import { useMe } from "./lib/hooks";
 import { Button, cx, Panel, Spinner } from "./components/ui";
 import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
-import { DevSwitcher, SettingsDialog, useSettings } from "./pages/Settings";
+import { DevSwitcher, rememberPage, SettingsNav, SettingsPage, settingsLink } from "./pages/Settings";
 
 function GearIcon() {
   return (
@@ -25,13 +25,9 @@ function Logo() {
   );
 }
 
-// The pages that moved into Settings keep their old addresses: they open it
-// over the home page, query included.
-function Moved({ section }: { section?: string }) {
-  const p = useParams().section;
-  const q = new URLSearchParams(useLocation().search);
-  q.set("settings", section ?? p ?? "general");
-  return <Navigate to={{ pathname: "/", search: "?" + q.toString().replace(/=(&|$)/g, "$1") }} replace />;
+// The pages that moved into Settings keep their old addresses, query included.
+function Moved({ section }: { section: string }) {
+  return <Navigate to={settingsLink(section) + useLocation().search} replace />;
 }
 
 // Signed in: follow all sessions, whatever page is open.
@@ -43,7 +39,9 @@ function Alerts() {
 
 export function App() {
   const me = useMe();
-  const settings = useSettings();
+  const loc = useLocation();
+  const inSettings = loc.pathname.startsWith("/settings");
+  useEffect(() => { if (!inSettings) rememberPage(loc.pathname + loc.search); }, [inSettings, loc.pathname, loc.search]);
   // Narrow windows show the rail or the page, not both.
   const [rail, setRail] = useState(false);
   const { key } = useLocation();
@@ -82,23 +80,26 @@ export function App() {
       <Alerts />
       <Panel className="flex items-center justify-between px-3 py-2 md:hidden">
         <Logo />
-        <Button size="sm" aria-expanded={rail} onClick={() => setRail(!rail)}>{rail ? "Close" : "Sessions"}</Button>
+        <Button size="sm" aria-expanded={rail} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
       </Panel>
       <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:flex md:w-64 md:flex-none", rail ? "flex" : "hidden")}>
-        <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">
-          <Logo />
-          <Link to="/" className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
-            New session
-          </Link>
-        </div>
-        <SessionList />
-        <button type="button" aria-label="Settings" onClick={() => settings.open()} data-testid="me"
-          className={cx("mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 text-left transition-colors duration-150 hover:bg-fill", settings.section !== null && "bg-fill")}>
+        {inSettings ? <SettingsNav /> : (
+          <>
+            <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">
+              <Logo />
+              <Link to="/" className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
+                New session
+              </Link>
+            </div>
+            <SessionList />
+          </>
+        )}
+        <Link to={settingsLink("general")} aria-label="Settings" data-testid="me"
+          className={cx("mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 transition-colors duration-150 hover:bg-fill", inSettings && "bg-fill")}>
           <span className="min-w-0 flex-1 truncate text-label">{u.display_name || u.id}</span>
           <GearIcon />
-        </button>
+        </Link>
       </aside>
-      {settings.section !== null && <SettingsDialog />}
       <main className={cx("min-h-0 min-w-0 flex-1 md:block", rail && "hidden")}>
         <Routes>
           <Route path="/" element={<NewSessionPage />} />
@@ -106,7 +107,8 @@ export function App() {
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
           <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
-          <Route path="/settings/:section?" element={<Moved />} />
+          <Route path="/settings" element={<Navigate to={settingsLink("general")} replace />} />
+          <Route path="/settings/:section" element={<SettingsPage />} />
           {["environments", "credentials", "secrets", "users", "audit"].map((p) => (
             <Route key={p} path={`/${p}`} element={<Moved section={p} />} />
           ))}

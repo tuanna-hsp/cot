@@ -50,7 +50,7 @@ function SetUpFirst({ envs }: { envs: Environment[] }) {
           ? "Sessions start from an environment: a Linux setup with your agents and your project's tools."
           : `Sessions start from a snapshot, and ${envs.length === 1 ? `${envs[0].name} has` : "your environments have"} none yet. Install what your project needs in its shell, then take one.`}
       </p>
-      <Link to={{ search: none ? "?settings=environments&new" : "?settings=environments" }} className="inline-flex h-8 self-start items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">
+      <Link to={none ? "/settings/environments?new" : "/settings/environments"} className="inline-flex h-8 self-start items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">
         {none ? "New environment" : "Go to Environments"}
       </Link>
     </>

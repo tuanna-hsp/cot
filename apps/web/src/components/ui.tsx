@@ -97,26 +97,7 @@ export function Card({ className, children }: { className?: string; children: Re
 }
 
 // A page other than a session: one scrolling panel.
-// Where a Page is shown: on its own, or as a pane of a dialog (Settings).
-export const PageFrame = createContext<"page" | "pane">("page");
-
 export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
-  if (useContext(PageFrame) === "pane") {
-    return (
-      <div className="h-full overflow-y-auto">
-        <div className="px-5 py-5 sm:px-7">
-          <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-2xl min-w-0 flex-1 basis-72">
-              <h2 className="text-lead">{title}</h2>
-              {subtitle && <p className="mt-1 text-ink-soft">{subtitle}</p>}
-            </div>
-            {actions}
-          </div>
-          {children}
-        </div>
-      </div>
-    );
-  }
   return (
     <Panel className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-5 py-7 sm:px-7">

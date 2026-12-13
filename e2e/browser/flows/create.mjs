@@ -147,12 +147,11 @@ export default async function ({ page, url, shot, step, writeState }) {
   await openSettings(page);
   await shot("06-settings");
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  if (await sections.getByRole("button", { name: "Users" }).count()) throw new Error("a member is offered the Users page");
-  await sections.getByRole("button", { name: "Credentials" }).click();
+  if (await sections.getByRole("link", { name: "Users" }).count()) throw new Error("a member is offered the Users page");
+  await sections.getByRole("link", { name: "Credentials" }).click();
   await page.getByRole("heading", { name: "Credentials" }).waitFor();
   await shot("06-credentials");
-  await page.goBack();
-  await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached" });
-  if (!/\/sessions\//.test(page.url())) throw new Error("closing settings left the session: " + page.url());
-  step("settings open over the session from the user's name, without admin pages for a member; Back closes them");
+  await page.getByRole("link", { name: "Back" }).click();
+  await page.waitForURL(/\/sessions\//);
+  step("settings open from the user's name, without admin pages for a member; Back returns to the session");
 }

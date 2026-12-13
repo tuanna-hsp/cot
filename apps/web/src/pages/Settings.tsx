@@ -1,31 +1,26 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, Navigate, NavLink, useParams } from "react-router";
 import { notifications } from "../lib/alerts";
 import { devUser } from "../lib/api";
 import { useMe, useUIConfig } from "../lib/hooks";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import { Card, CloseIcon, cx, floatCls, IconButton, inputCls, Page, PageFrame, pillSelectCls } from "../components/ui";
+import { Card, cx, inputCls, Page, pillSelectCls } from "../components/ui";
 import { AuditPage } from "./Audit";
 import { CredentialsPage } from "./Credentials";
 import { EnvironmentsPage } from "./Environments";
 import { SecretsPage } from "./Secrets";
 import { UsersPage } from "./Users";
 
-// Settings is a dialog over the page that was open. Its section is in the
-// address (?settings=credentials), so links can open it and Back closes it.
-export function useSettings() {
-  const [params, setParams] = useSearchParams();
-  const section = params.get("settings");
-  return {
-    section,
-    open: (to: string = "general") => setParams((p) => { p.set("settings", to); return p; }, { replace: section !== null }),
-    close: () => setParams((p) => { p.delete("settings"); p.delete("new"); return p; }, { replace: true }),
-  };
-}
+// Settings is a screen of its own: the sidebar lists its sections in place of
+// the sessions, and Back returns to the page that was open before.
+export const settingsLink = (section: string) => `/settings/${section}`;
 
-// The address that opens a section of Settings over the current page.
-export const settingsLink = (section: string) => ({ search: `?settings=${section}` });
+const returnKey = "cot.settings.return";
+// rememberPage keeps the last page outside Settings, for Back (also after a reload).
+export function rememberPage(path: string) {
+  sessionStorage.setItem(returnKey, path);
+}
 
 const icon = (d: ReactNode) => (
   <svg viewBox="0 0 16 16" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
@@ -56,54 +51,43 @@ function sections(admin: boolean): Section[][] {
   ];
 }
 
-export function SettingsDialog() {
-  const { section, open, close } = useSettings();
+function BackIcon() {
+  return icon(<path d="M13 8H3.5M7.5 3.5 3 8l4.5 4.5" />);
+}
+
+// The sidebar while Settings is open.
+export function SettingsNav() {
   const admin = useMe().data?.role === "admin";
-  const groups = sections(admin);
-  const current = groups.flat().find((s) => s.id === section) ?? groups[0][0];
-  const ref = useRef<HTMLDialogElement>(null);
-  // Effects of children run first: a dialog that a section opens at once
-  // (?new) must come after this one, or this one covers it.
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const d = ref.current!;
-    const before = document.activeElement as HTMLElement | null;
-    d.showModal();
-    setShown(true);
-    return () => { d.close(); before?.focus(); };
-  }, []);
   return (
-    <dialog ref={ref} aria-modal="true" aria-label="Settings"
-      className={cx(floatCls, "m-auto flex h-[min(52rem,calc(100%-1.5rem))] w-[calc(100%-1.5rem)] max-w-5xl flex-col overflow-hidden p-0 outline-none backdrop:bg-scrim")}
-      onCancel={(e) => { e.preventDefault(); close(); }}
-      onMouseDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
-      }}>
-      <div className="flex flex-none items-center justify-between gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
-        <h1 className="text-title">Settings</h1>
-        <IconButton label="Close settings" onClick={close}><CloseIcon /></IconButton>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav aria-label="Settings sections" className="flex flex-none gap-1 overflow-x-auto border-b border-line p-2 md:w-56 md:flex-col md:gap-0 md:overflow-y-auto md:border-r md:border-b-0 md:p-3">
-          {groups.map((g, i) => (
-            <div key={i} className={cx("flex gap-1 md:flex-col md:gap-0.5", i > 0 && "md:mt-2 md:border-t md:border-line md:pt-2")}>
-              {g.map((s) => (
-                <button key={s.id} type="button" aria-current={s.id === current.id ? "page" : undefined} onClick={() => open(s.id)}
-                  className={cx("flex shrink-0 items-center gap-2.5 rounded-code px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-fill", s.id === current.id && "bg-fill")}>
-                  {icons[s.id]}{s.label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="min-h-0 min-w-0 flex-1">
-          {shown && <PageFrame.Provider value="pane">{current.page()}</PageFrame.Provider>}
-        </div>
-      </div>
-    </dialog>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Link to={sessionStorage.getItem(returnKey) ?? "/"}
+        className="flex items-center gap-2.5 rounded-code px-2.5 py-1.5 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
+        <BackIcon />Back
+      </Link>
+      <h1 className="mt-4 mb-2 px-2.5 text-title">Settings</h1>
+      <nav aria-label="Settings sections" className="min-h-0 flex-1 overflow-y-auto">
+        {sections(admin).map((g, i) => (
+          <div key={i} className={cx("flex flex-col gap-0.5", i > 0 && "mt-2 border-t border-line pt-2")}>
+            {g.map((s) => (
+              <NavLink key={s.id} to={settingsLink(s.id)}
+                className={({ isActive }) => cx("flex items-center gap-2.5 rounded-code px-2.5 py-1.5 transition-colors duration-150 hover:bg-fill", isActive && "bg-fill")}>
+                {icons[s.id]}{s.label}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+    </div>
   );
+}
+
+// The open section; a member asking for an admin one gets General.
+export function SettingsPage() {
+  const id = useParams().section;
+  const admin = useMe().data?.role === "admin";
+  const s = sections(admin).flat().find((s) => s.id === id);
+  if (!s) return <Navigate to={settingsLink("general")} replace />;
+  return <>{s.page()}</>;
 }
 
 // One setting: what it is on the left, its control on the right.
