@@ -128,7 +128,7 @@ var builtin = []Harness{
 		TokenEnv:   "OPENCODE_API_KEY",
 		LoginHint:  "OpenCode works without this, with its free models. Add an API key from opencode.ai for its paid ones. To use another provider, connect OpenAI or Gemini on this page, or add a key such as `ANTHROPIC_API_KEY` in Settings → Secrets.",
 		ACPCommand: []string{"opencode", "acp"},
-		SkillsDir:  "/home/dev/.config/opencode/skills",
+		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which OpenCode reads too
 	},
 	{
 		// agy has no variable for its directory: the wrapper made by
