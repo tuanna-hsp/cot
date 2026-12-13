@@ -36,7 +36,7 @@ export default async function ({ page, url, shot, step }) {
   await page.getByTestId("context").getByText("50%").click();
   await shot("11-context");
   await page.getByRole("button", { name: "Compact now" }).click();
-  await page.getByTestId("context").waitFor({ state: "detached", timeout: 20000 });
+  await page.getByTestId("context").getByText("50%").waitFor({ state: "detached", timeout: 20000 }); // the meter stays, emptier
   step("context shown and compacted");
 
   await page.getByRole("link", { name: /^Changes/ }).click();

@@ -154,12 +154,19 @@ export function SessionPage() {
     { key: "files", path: "/files", label: "Files", open: files, there: true },
     { key: "terminal", path: "/terminal", label: "Terminal", open: terminal, there: true },
   ] as const;
+  // Closing the panel the focus is in returns it to the message box, once the
+  // panel is gone: navigation can render after the next frame, and focus would
+  // fall to the page when the panel unmounts.
+  const refocus = useRef(false);
   const flip = (p: (typeof panels)[number]) => {
-    // Closing the panel the focus is in returns it to the message box.
-    const back = p.open && !!document.activeElement?.closest("[data-side-panel]");
+    refocus.current = p.open && !!document.activeElement?.closest("[data-side-panel]");
     nav(`/sessions/${id}${p.open ? "" : p.path}`);
-    if (back) requestAnimationFrame(() => document.querySelector<HTMLElement>("textarea[aria-label=Message]")?.focus());
   };
+  useEffect(() => {
+    if (!refocus.current || changes || files || terminal) return;
+    refocus.current = false;
+    document.querySelector<HTMLElement>("textarea[aria-label=Message]")?.focus();
+  }, [changes, files, terminal]);
   useShortcut("changes", () => flip(panels[0]), !!q.data && hasRepos);
   useShortcut("files", () => flip(panels[1]), !!q.data);
   useShortcut("terminal", () => flip(panels[2]), !!q.data);
