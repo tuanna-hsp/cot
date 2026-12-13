@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ariaKeys, dialogOpen, keyCaps, useShortcut, type ShortcutId } from "../lib/keys";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ariaKeys, dialogOpen, keyCaps, keyText, shortcuts, tip as tipProps, useShortcut, type ShortcutId } from "../lib/keys";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -141,12 +142,12 @@ export const floatCls = "rounded-card bg-raised text-ink shadow-float";
 // elsewhere and when its content calls close(). The arrow keys move between
 // its buttons; opened from the keyboard, the chosen one, or else the first,
 // has the focus.
-export function Popover({ button, label, buttonClass, panelClass, title, disabled, testId, shortcut, children }: {
+export function Popover({ button, label, buttonClass, panelClass, tip, disabled, testId, shortcut, children }: {
   button: ReactNode;
   label?: string;
   buttonClass?: string;
   panelClass: string; // position and size
-  title?: string;
+  tip?: string; // the tooltip, with the shortcut's keys
   disabled?: boolean;
   testId?: string;
   shortcut?: ShortcutId; // opens and closes it
@@ -194,12 +195,98 @@ export function Popover({ button, label, buttonClass, panelClass, title, disable
           : (at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length;
         list[next].focus();
       }}>
-      <button ref={trigger} type="button" aria-label={label} aria-expanded={open} title={title} disabled={disabled} className={buttonClass}
-        aria-keyshortcuts={shortcut && ariaKeys(shortcut)}
+      <button ref={trigger} type="button" aria-label={label} aria-expanded={open} disabled={disabled} className={buttonClass}
+        aria-keyshortcuts={shortcut && ariaKeys(shortcut)} {...(tip && !open && tipProps(tip, shortcut))}
         // e.detail is 0 for Enter and Space.
         onClick={(e) => { byKey.current = e.detail === 0; setOpen(!open); }}>{button}</button>
       {open && <div ref={panel} className={cx(floatCls, "absolute z-30", panelClass)}>{children(close)}</div>}
     </div>
+  );
+}
+
+// One tooltip for the whole page: controls ask for it with tip() from
+// lib/keys, which adds the keys of their shortcut. It shows after a short
+// rest of the pointer, at once while another one is shown, and at once for
+// keyboard focus. It floats above everything, so no panel cuts it off.
+const REST = 500; // ms
+const WARM = 400; // ms after one hides, the next shows at once
+
+export function Tooltips() {
+  const [at, setAt] = useState<HTMLElement | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    let warmUntil = 0;
+    let shown: HTMLElement | null = null;
+    const set = (el: HTMLElement | null) => {
+      if (shown && !el) warmUntil = performance.now() + WARM;
+      shown = el;
+      setAt(el);
+    };
+    const target = (e: Event) => (e.target instanceof Element ? e.target.closest<HTMLElement>("[data-tip]") : null);
+    const usable = (el: HTMLElement) => !el.closest("dialog") && !dialogOpen();
+    const over = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      const el = target(e);
+      if (el === shown) return;
+      clearTimeout(timer);
+      if (!el || !usable(el)) return set(null);
+      if (performance.now() < warmUntil || shown) set(el);
+      else { set(null); timer = window.setTimeout(() => set(el), REST); }
+    };
+    const focus = (e: FocusEvent) => {
+      const el = target(e);
+      clearTimeout(timer);
+      // Not for fields, which a click also gives :focus-visible.
+      set(el && usable(el) && el.matches(":focus-visible") && !el.matches("input, textarea, select") ? el : null);
+    };
+    const hide = () => { clearTimeout(timer); set(null); };
+    document.addEventListener("pointerover", over);
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", hide);
+    document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("keydown", hide, true);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointerover", over);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", hide);
+      document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("keydown", hide, true);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("blur", hide);
+    };
+  }, []);
+  // Below the control, or above it where there is no room; always inside the window.
+  useLayoutEffect(() => {
+    if (!at || !box.current) return setPos(null);
+    const r = at.getBoundingClientRect();
+    const b = box.current.getBoundingClientRect();
+    const gap = 6;
+    const margin = 8;
+    const below = r.bottom + gap + b.height + margin <= innerHeight;
+    const left = Math.min(Math.max(margin, r.left + r.width / 2 - b.width / 2), innerWidth - b.width - margin);
+    setPos({ left, top: below ? r.bottom + gap : r.top - gap - b.height });
+  }, [at]);
+  // It may go away under the tooltip, as a panel does that the key closed.
+  useEffect(() => {
+    if (!at) return;
+    const t = setInterval(() => !at.isConnected && setAt(null), 250);
+    return () => clearInterval(t);
+  }, [at]);
+  if (!at) return null;
+  const keys = at.dataset.tipKeys as ShortcutId | undefined;
+  return createPortal(
+    <div ref={box} role="tooltip" aria-hidden
+      className={cx(floatCls, "pointer-events-none fixed z-[70] flex max-w-72 items-center gap-2.5 rounded-code! px-2.5 py-1.5 text-caption", !pos && "invisible")}
+      style={pos ?? { left: 0, top: 0 }}>
+      <span>{at.dataset.tip}</span>
+      {keys && shortcuts[keys] && <span className="shrink-0 tracking-wider whitespace-nowrap text-ink-soft">{keyText(keys)}</span>}
+    </div>,
+    document.body,
   );
 }
 
@@ -290,9 +377,10 @@ export function ConfirmModal({ title, children, action, run, onClose }: { title:
   );
 }
 
-export function IconButton({ label, className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+// Only an icon: its label is its tooltip, unless tip says more.
+export function IconButton({ label, tip, keys, className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; tip?: string; keys?: ShortcutId }) {
   return (
-    <button type="button" aria-label={label} className={cx("grid size-7 shrink-0 place-items-center rounded-pill text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-45", className)} {...rest}>
+    <button type="button" aria-label={label} {...tipProps(tip ?? label, keys)} className={cx("grid size-7 shrink-0 place-items-center rounded-pill text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-45", className)} {...rest}>
       {children}
     </button>
   );

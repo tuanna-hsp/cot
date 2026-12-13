@@ -11,7 +11,7 @@ type Where = "fields" | "terminal";
 export type Shortcut = {
   keys: string; // "mod+k", "shift+?", "g w" (one after the other); mod is ⌘ on a Mac, else Ctrl
   label: string;
-  group: "General" | "Session" | "Message" | "Approval" | "Changes";
+  group: "General" | "Session" | "Message" | "Approval" | "Changes" | "Files";
   // Also while typing in a field, and in the terminal or the file editor.
   in?: Where[];
 };
@@ -38,6 +38,8 @@ export const shortcuts = {
   deny: { keys: "mod+backspace", label: "Deny", group: "Approval", in: ["fields"] },
   nextFile: { keys: "]", label: "Next file", group: "Changes" },
   prevFile: { keys: "[", label: "Previous file", group: "Changes" },
+  // The file editor handles it; listed for the help and the Save button.
+  save: { keys: "mod+s", label: "Save the file", group: "Files" },
 } satisfies Record<string, Shortcut>;
 export type ShortcutId = keyof typeof shortcuts;
 
@@ -137,13 +139,16 @@ const glyph: Record<string, string> = mac
   ? { mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧", enter: "↵", backspace: "⌫", escape: "Esc" }
   : { mod: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift", enter: "↵", backspace: "⌫", escape: "Esc" };
 
+// Modifiers in the order Macs print them: ⌃⌥⇧⌘. Ctrl+Shift elsewhere.
+const order = mac ? ["ctrl", "alt", "shift", "mod"] : ["mod", "ctrl", "alt", "shift"];
+
 // The keys as they are printed on the keyboard, one entry for each step.
 export function keyCaps(combo: string): string[][] {
   return combo.split(" ").map((step) => {
     const parts = step.split("+");
     const key = parts.pop()!;
     // "?" says Shift by itself.
-    const mods = key === "?" ? parts.filter((p) => p !== "shift") : parts;
+    const mods = (key === "?" ? parts.filter((p) => p !== "shift") : parts).sort((a, b) => order.indexOf(a) - order.indexOf(b));
     return [...mods.map((p) => glyph[p]), glyph[key] ?? key.toUpperCase()];
   });
 }
@@ -156,8 +161,14 @@ export function ariaKeys(id: ShortcutId) {
   return all[id].keys.split(" ").map((step) => step.split("+").map((p) => names[p] ?? p.toUpperCase()).join("+")).join(" ");
 }
 
-// "Changes (⌘⇧G)", for a tooltip.
+// "Changes (⌘⇧G)", for text.
 export const withKeys = (text: string, id: ShortcutId) => `${text} (${keyText(id)})`;
+
+// Props for a control's tooltip (see Tooltips in ui.tsx), with its keys.
+export const tip = (label: string, id?: ShortcutId) => ({
+  "data-tip": label,
+  ...(id && { "data-tip-keys": id, "aria-keyshortcuts": ariaKeys(id) }),
+});
 
 // --- commands of the palette
 
@@ -189,7 +200,8 @@ export function usePaletteCommands() {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => snapshot);
 }
 
-// The desktop app's menu asks for these.
+// The desktop app's menu asks for these, and so do buttons of the page.
+export const runCommand = (name: "palette" | "help" | "settings") => window.dispatchEvent(new CustomEvent("cot:command", { detail: name }));
 export function useDesktopCommand(name: string, run: () => void) {
   const ref = useRef(run);
   ref.current = run;

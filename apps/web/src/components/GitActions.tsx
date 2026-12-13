@@ -3,7 +3,7 @@ import { post, type Session } from "../lib/api";
 import { gitActions, gitLabel, gitRequest, hasOpenPR, type GitAction } from "../lib/git";
 import { PRBadge } from "./Changes";
 import { Chevron, cx, floatCls, menuItemCls, Popover, useToast } from "./ui";
-import { useCommands } from "../lib/keys";
+import { tip, useCommands } from "../lib/keys";
 
 // Above the message box when there is work: asks the agent to commit, push or
 // open a pull request.
@@ -25,7 +25,7 @@ export function GitActions({ s }: { s: Session }) {
     <div className={cx("col-start-1 row-start-1 flex flex-wrap-reverse items-center gap-2 whitespace-nowrap *:pointer-events-auto", prs.length < 2 && "@min-[36rem]:flex-nowrap")} data-testid="git-actions">
       {first && (
         <div className={cx(floatCls, "flex rounded-pill!")}>
-          <button type="button" title="Asks the agent to do it" disabled={ask.isPending} onClick={() => ask.mutate(first)}
+          <button type="button" {...tip("Asks the agent to do it")} disabled={ask.isPending} onClick={() => ask.mutate(first)}
             className={cx(part, "rounded-l-pill pl-3.5", others.length ? "pr-2" : "rounded-r-pill pr-3.5")}>{gitLabel(first, repos)}</button>
           {others.length > 0 && (
             <Popover label="More Git actions" disabled={ask.isPending} panelClass="bottom-full left-0 mb-1.5 w-44 p-1.5" buttonClass={cx(part, "rounded-r-pill pr-3 pl-1.5 text-ink-soft")} button={<Chevron open />}>

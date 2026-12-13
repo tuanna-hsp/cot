@@ -5,7 +5,8 @@ import { notifications } from "../lib/alerts";
 import { devUser, get } from "../lib/api";
 import { useMe, useUIConfig } from "../lib/hooks";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import { Card, cx, inputCls, Page, pillSelectCls } from "../components/ui";
+import { Button, Card, cx, inputCls, Kbd, Page, pillSelectCls } from "../components/ui";
+import { runCommand, shortcuts } from "../lib/keys";
 import { AuditPage } from "./Audit";
 import { CredentialsPage } from "./Credentials";
 import { EnvironmentsPage } from "./Environments";
@@ -182,6 +183,9 @@ export function GeneralSettings() {
         <Card className="divide-y divide-line">
           <Row label="Theme" hint="System follows your computer's light or dark mode."><ThemeSelect /></Row>
           <NotifySwitch />
+          <Row label="Keyboard shortcuts" hint={<>Most actions have a key; hover over a button to see it. <Kbd keys={shortcuts.palette.keys} /> finds the rest.</>}>
+            <Button size="sm" onClick={() => runCommand("help")}>Show all</Button>
+          </Row>
         </Card>
         {u && (
           <section>

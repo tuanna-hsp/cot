@@ -113,7 +113,7 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 `cotd` serves the UI on `http://127.0.0.1:7780` (`--web-listen`). It identifies you by the Unix account that owns the browser's connection, the same way as the CLI, so there is no login page. From another machine, use [Tailscale](docs/deploy.md), or tunnel it with `ssh -L 7780:127.0.0.1:7780 you@host` and open `http://localhost:7780`. Use `--web-host name:port` if you reach it under another host name. The UI follows your system's light or dark setting; change it in the menu under your name.
 
-Most actions have a key. **⌘K** (Ctrl+K elsewhere) opens a command palette for every action on the page, sessions and Settings; **?** lists the shortcuts. The side panels open and close with **⌘⇧G** (Changes), **⌘⇧E** (Files) and **Ctrl+`** (Terminal), also from inside the terminal, **⌘/** chooses the model, and **⌘B** (Ctrl+B) shows or hides the sidebar.
+Most actions have a key. **⌘K** (Ctrl+K elsewhere) opens a command palette for every action on the page, sessions and Settings; **?** lists the shortcuts, and so does Settings → General. Hovering over a button shows its key. The side panels open and close with **⌘⇧G** (Changes), **⌘⇧E** (Files) and **Ctrl+`** (Terminal), also from inside the terminal, **⌘/** chooses the model, and **⌘B** (Ctrl+B) shows or hides the sidebar.
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent.
 
