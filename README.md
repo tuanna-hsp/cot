@@ -104,7 +104,7 @@ After code changes run `scripts/dev-vm/dev-vm.sh sync`. Other commands: `shell`,
 
 ### Desktop app
 
-`make desktop` builds a small Mac app (Tauri, in `apps/desktop`) that opens the UI of a Cot server in its own window. It needs Rust, Node 22 and Xcode's command line tools. The app adds system notifications, a count on its Dock icon, a list of servers, and menu items for the command palette (⌘K) and Settings (⌘,). The UI comes from the server, so an upgrade of `cotd` needs no new app. A server's pages can show notifications and nothing else on your computer, and links to other sites open in your browser. The app is not signed by Apple, so build it on the Mac that uses it.
+`make desktop` builds a small Mac app (Tauri, in `apps/desktop`) that opens the UI of a Cot server in its own window. It needs Rust, Node 22 and Xcode's command line tools. The app adds system notifications, a count on its Dock icon, a list of servers, and menu items for the command palette (⌘K) and Settings (⌘,). The UI comes from the server, so an upgrade of `cotd` needs no new app. On a Mac the window has no separate title bar: the session's header sits beside the window buttons and moves the window. A server's pages can show notifications and move the window, and nothing else on your computer, and links to other sites open in your browser. The app is not signed by Apple, so build it on the Mac that uses it.
 
 ### Web UI
 

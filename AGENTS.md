@@ -20,7 +20,7 @@ Read before larger changes: [requirements](docs/requirements.md) ("Current focus
 - `cotd` talks to Incus only through the `runner.Runner` interface. Tests use `internal/runner/fake`.
 - The agent keeps events until `cotd` has stored them. Session history is an append-only event log.
 - `internal/tailnet` joins the tailnet and says who each caller is. `internal/auth` turns that, or a Unix uid, into a user.
-- `apps/desktop` (Tauri) shows the UI of a server. Treat that page as a web site: it may call `notify` and nothing else.
+- `apps/desktop` (Tauri) shows the UI of a server. Treat that page as a web site: it may call `notify` and move the window, nothing else.
 - `internal/proto` is the contract between `cotd` and `cot-agent`. Change both sides together.
 
 ## Commands

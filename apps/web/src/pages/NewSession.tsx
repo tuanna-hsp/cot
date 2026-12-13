@@ -121,7 +121,7 @@ export function NewSessionPage() {
   if (snaps.isLoading || harnesses.isLoading || auth.isLoading || environments.isLoading) return <Panel className="h-full p-7 text-ink-soft"><Spinner /></Panel>;
   return (
     <Panel className="h-full overflow-y-auto">
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
+      <div data-tauri-drag-region className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
         {noSnapshots ? (
           <>
             <ErrorText error={environments.error} />

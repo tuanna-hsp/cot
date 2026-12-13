@@ -62,14 +62,14 @@ export function App() {
 
   if (me.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center text-ink-soft">
+      <div data-tauri-drag-region className="flex h-full items-center justify-center text-ink-soft">
         <Spinner />
       </div>
     );
   }
   if (me.error) {
     return (
-      <div className="flex h-full items-center justify-center p-1.5">
+      <div data-tauri-drag-region className="flex h-full items-center justify-center p-1.5">
         <Panel className="max-w-lg p-7">
           <Logo />
           <h1 className="mt-6 text-display">You are not signed in to this Cot</h1>
@@ -89,19 +89,20 @@ export function App() {
   }
   const u = me.data!;
   return (
-    <div className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row">
+    // The gaps between the panels move the window in the Mac app.
+    <div data-tauri-drag-region data-rail={shown ? "shown" : "hidden"} className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row">
       <Alerts />
       <Keyboard />
-      <Panel className="flex items-center justify-between px-3 py-2 md:hidden">
+      <Panel data-tauri-drag-region="deep" className="flex items-center justify-between px-3 py-2 titlebar:pl-[78px] md:hidden">
         <Logo />
         <Button size="sm" aria-expanded={rail} aria-keyshortcuts={ariaKeys("sidebar")} title={withKeys(rail ? "Close" : "Open", "sidebar")} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
       </Panel>
       <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:w-64 md:flex-none", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
         {inSettings ? <SettingsNav /> : (
           <>
-            <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">
+            <div data-tauri-drag-region="deep" className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2 titlebar:pl-[66px]">
               <Logo />
-              <Link to="/" title={withKeys("New session", "newSession")} aria-keyshortcuts={ariaKeys("newSession")} className="inline-flex h-7 items-center rounded-pill bg-ink px-3 text-label text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
+              <Link to="/" title={withKeys("New session", "newSession")} aria-keyshortcuts={ariaKeys("newSession")} className="inline-flex h-7 shrink-0 items-center rounded-pill bg-ink px-3 text-label whitespace-nowrap text-on-ink transition duration-150 hover:opacity-88 active:scale-[0.97]">
                 New session
               </Link>
             </div>

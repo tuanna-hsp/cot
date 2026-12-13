@@ -102,7 +102,7 @@ export function Page({ title, subtitle, actions, children }: { title: string; su
   return (
     <Panel className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-5 py-7 sm:px-7">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div data-tauri-drag-region="deep" className="mb-6 flex flex-wrap items-start justify-between gap-4 md:edge:pt-5">
           <div className="max-w-2xl min-w-0 flex-1 basis-72">
             <h1 className="text-heading">{title}</h1>
             {subtitle && <p className="mt-1 text-ink-soft">{subtitle}</p>}
@@ -174,7 +174,8 @@ export function Popover({ button, label, buttonClass, panelClass, title, disable
     else { byKey.current = true; setOpen(true); }
   }, !!shortcut && !disabled);
   return (
-    <div ref={root} className="relative min-w-0" data-testid={testId}
+    // Its menu opens inside headers that move the Mac app's window.
+    <div ref={root} className="relative min-w-0" data-testid={testId} data-tauri-drag-region="false"
       onKeyDown={(e) => {
         if (!open) return;
         if (e.key === "Escape") { e.preventDefault(); close(); return; }

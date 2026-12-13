@@ -190,7 +190,7 @@ export function SessionPage() {
   });
   return (
     <div className="flex h-full flex-col gap-1.5">
-      <Panel className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-4">
+      <Panel data-tauri-drag-region="deep" className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-4 md:edge:pl-[84px]">
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
           <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
           <SessionBadge s={s.status} />
