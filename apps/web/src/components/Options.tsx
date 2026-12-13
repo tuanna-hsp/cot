@@ -100,32 +100,30 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
 
 const tokens = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-// How full the agent's context window is, with a way to free it. Shown from
-// the start so the figure is where people expect it; empty until the agent
-// reports one.
+// How full the agent's context window is, with a way to free it. Hidden
+// until the agent reports a figure.
 export function ContextMeter({ usage, onCompact, busy }: { usage?: Usage | null; onCompact?: () => void; busy?: boolean }) {
-  const known = !!usage?.size;
-  const part = known ? Math.min(1, usage!.used / usage!.size) : 0;
+  if (!usage?.size) return null;
+  const part = Math.min(1, usage.used / usage.size);
   const pct = Math.round(part * 100);
   const color = part > 0.85 ? "text-danger-text" : part > 0.65 ? "text-warning-text" : "text-ink-medium";
   const r = 7;
   const len = 2 * Math.PI * r;
   return (
-    <Popover testId="context" label={known ? `Context ${pct}% used` : "Context usage"} panelClass="right-0 bottom-full mb-2 w-72 p-3.5"
+    <Popover testId="context" label={`Context ${pct}% used`} panelClass="right-0 bottom-full mb-2 w-72 p-3.5"
       buttonClass="flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption text-ink-soft tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink"
       button={<>
         <svg viewBox="0 0 18 18" className={cx("size-3.5 -rotate-90", color)} aria-hidden>
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray={`${part * len} ${len}`} />
         </svg>
-        {known ? `${pct}%` : "–"}
+        {pct}%
       </>}>
       {(close) => (
         <>
-          <p className="text-label">{known ? `${tokens(usage!.used)} of ${tokens(usage!.size)} tokens in context` : "Context usage"}</p>
-          {!known && <p className="mt-1 text-ink-soft">The agent reports how full its context is after it replies.</p>}
-          {known && <p className="mt-1 text-ink-soft">When it fills up, the agent summarizes the conversation by itself. You can also do it now, for example before a new task.</p>}
-          {known && onCompact && <Button size="sm" className="mt-3" disabled={busy} onClick={() => { close(); onCompact(); }}>Compact now</Button>}
+          <p className="text-label">{tokens(usage.used)} of {tokens(usage.size)} tokens in context</p>
+          <p className="mt-1 text-ink-soft">When it fills up, the agent summarizes the conversation by itself. You can also do it now, for example before a new task.</p>
+          {onCompact && <Button size="sm" className="mt-3" disabled={busy} onClick={() => { close(); onCompact(); }}>Compact now</Button>}
         </>
       )}
     </Popover>
