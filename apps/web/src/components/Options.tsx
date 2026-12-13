@@ -1,5 +1,6 @@
 import type { ConfigOption, Mode, Usage } from "../lib/api";
 import { Button, Chevron, cx, menuItemCls, pillSelectCls, Popover } from "./ui";
+import { useCommands, withKeys } from "../lib/keys";
 
 // Model, effort, mode: whatever the agent offers.
 
@@ -43,6 +44,13 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
   const others = options.filter((x) => x !== model);
   // Only what differs from the usual: "Default" and "Off" say nothing.
   const summary = [model && modelName(model), ...others.filter((x) => !/^(default|off)$/i.test(x.name)).map((x) => (/^on$/i.test(x.name) ? x.o.name : x.name))].filter(Boolean).join(" · ") || "Options";
+  // Every choice but the current one, model first.
+  useCommands(disabled ? [] : [
+    ...options.flatMap(({ o, value, choices }) => choices.filter((c) => c.value !== value).map((c) => ({
+      id: `${o.id}=${c.value}`, label: `${o === model?.o ? "Model" : o.name}: ${c.name}`, group: "Options", run: () => onConfig(o.id, c.value),
+    }))),
+    ...(modes ?? []).filter((m) => m.id !== mode).map((m) => ({ id: `mode=${m.id}`, label: `Mode: ${m.name}`, group: "Options", run: () => onMode(m.id) })),
+  ]);
   return (
     <>
       {modes && modes.length > 0 && (
@@ -51,7 +59,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
         </select>
       )}
       {options.length > 0 && (
-        <Popover label={`Model and options: ${summary}`} disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
+        <Popover label={`Model and options: ${summary}`} title={withKeys("Model and options", "model")} shortcut="model" disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
           buttonClass="flex h-7 max-w-full items-center gap-1.5 rounded-pill bg-fill px-3 text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60"
           button={<><span className="truncate">{summary}</span><Chevron open={false} className="rotate-90" /></>}>
           {() => (

@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { terminalURL, type TerminalKind } from "../lib/api";
 import { onThemeChange, terminalTheme } from "../lib/theme";
 import { Button } from "./ui";
+import { forCot } from "../lib/keys";
 
 // Links that programs print open in a new tab, web addresses only.
 function openLink(_: MouseEvent, uri: string) {
@@ -36,6 +37,8 @@ export function Terminal({ kind, name, root, onExit }: { kind: TerminalKind; nam
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon(openLink));
     term.open(el.current!);
+    // Cot's own keys go past the shell, to close the panel for example.
+    term.attachCustomKeyEventHandler((e) => !forCot(e));
     fit.fit();
     // xterm measures the font once: set it when it is there.
     let gone = false;

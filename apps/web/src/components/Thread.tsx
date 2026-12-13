@@ -9,6 +9,7 @@ import { Totals } from "./Changes";
 import { GitActions } from "./GitActions";
 import { Composer } from "./Composer";
 import { ContextMeter, OptionSelects } from "./Options";
+import { ariaKeys, keyCaps, mac, shortcuts, useCommands, useShortcut } from "../lib/keys";
 
 // ---------------------------------------------------------------------------
 // Event projection
@@ -341,7 +342,6 @@ function Answered({ item }: { item: Permission }) {
 const rank = (o: PermOption) => (o.kind.startsWith("reject") ? 0 : o.kind === "allow_once" ? 2 : 1);
 const shortName: Record<string, string> = { reject_once: "Deny", reject_always: "Always deny", allow_always: "Always allow", allow_once: "Allow" };
 
-const mac = /mac/i.test(navigator.platform);
 const keyCls = "font-normal opacity-60";
 
 // The request the agent waits for, above the composer.
@@ -361,23 +361,17 @@ function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: 
 
   // Ctrl or Command with Enter or Backspace answers. Not while a message is
   // being written, where the same keys edit, nor right when the request shows up.
-  const answer = useRef(onAnswer);
-  answer.current = onAnswer;
-  useEffect(() => {
-    if (busy) return;
-    const since = performance.now();
-    const k = (e: KeyboardEvent) => {
-      const id = e.key === "Enter" ? allow : e.key === "Backspace" ? deny : undefined;
-      const t = e.target as HTMLElement;
-      const field = t.matches("input, select, textarea, [contenteditable]");
-      const idle = !field || (t.getAttribute("aria-label") === "Message" && !(t as HTMLTextAreaElement).value);
-      if (!id || !(mac ? e.metaKey : e.ctrlKey) || e.repeat || !idle || performance.now() - since < 400 || document.querySelector("[aria-modal=true]")) return;
-      e.preventDefault();
-      answer.current(id);
-    };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [item.requestId, allow, deny, busy]);
+  // Not right when it shows up, when the keys may have been meant for something else.
+  const since = useMemo(() => performance.now(), [item.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const by = (id?: string) => (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    const field = t.matches("input, select, textarea, [contenteditable]");
+    const idle = !field || (t.getAttribute("aria-label") === "Message" && !(t as HTMLTextAreaElement).value);
+    if (!id || !idle || performance.now() - since < 400) return false;
+    onAnswer(id);
+  };
+  useShortcut("allow", by(allow), !busy && !!allow);
+  useShortcut("deny", by(deny), !busy && !!deny);
 
   return (
     <div role="group" aria-label="Approval needed" className="rounded-tile bg-raised p-3 shadow-hairline" data-testid="permission">
@@ -396,13 +390,13 @@ function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: 
       {lasting.map((o) => <p key={o.option_id} className="mt-2 text-caption text-ink-soft [overflow-wrap:anywhere]">{shortName[o.kind]}: {o.name}</p>)}
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         {options.map((o) => {
-          const key = o.option_id === allow ? "Enter" : o.option_id === deny ? "Backspace" : undefined;
+          const key = o.option_id === allow ? "allow" : o.option_id === deny ? "deny" : undefined;
           return (
             <Button key={o.option_id} size="sm" variant={o.kind === "allow_once" ? "primary" : "secondary"} disabled={busy} onClick={() => onAnswer(o.option_id)}
               className={short ? undefined : "h-auto! min-h-7 max-w-full py-1 text-left whitespace-normal!"}
-              title={short ? o.name : undefined} aria-keyshortcuts={key && `${mac ? "Meta" : "Control"}+${key}`}>
+              title={short ? o.name : undefined} aria-keyshortcuts={key && ariaKeys(key)}>
               {short ? shortName[o.kind] : o.name}
-              {key && <span aria-hidden className={keyCls}>{mac ? "⌘" : "Ctrl "}{key === "Enter" ? "↵" : "⌫"}</span>}
+              {key && <span aria-hidden className={keyCls}>{keyCaps(shortcuts[key].keys)[0].join(mac ? "" : " ")}</span>}
             </Button>
           );
         })}
@@ -576,19 +570,17 @@ export function Thread({ id }: { id: string }) {
     onError: (e) => toast((e as Error).message, "error"),
   });
 
-  // Escape stops the agent, unless it closes something.
-  const { mutate: stop } = cancel;
-  useEffect(() => {
-    if (!running) return;
-    const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      const elsewhere = t.matches("input, select, textarea, [contenteditable]") && t.getAttribute("aria-label") !== "Message";
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || elsewhere || document.querySelector("[aria-modal=true]")) return;
-      stop();
-    };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [running, stop]);
+  // Escape stops the agent, unless it closes something or edits another field.
+  useShortcut("stop", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.matches("input, select, textarea, [contenteditable]") && t.getAttribute("aria-label") !== "Message") return false;
+    cancel.mutate();
+  }, running);
+  const canCompact = st.commands.some((c) => c.name === "compact") && !running && status !== "starting";
+  useCommands([
+    ...(running ? [{ id: "stop", label: "Stop the agent", group: "Message", keys: "stop" as const, run: () => cancel.mutate() }] : []),
+    ...(canCompact ? [{ id: "compact", label: "Compact the conversation", group: "Message", run: () => compact.mutate() }] : []),
+  ]);
 
   return (
     <div className="flex h-full flex-col">

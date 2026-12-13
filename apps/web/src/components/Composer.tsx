@@ -5,6 +5,7 @@ import { useDraft } from "../lib/draft";
 import { loadImages, useImages } from "../lib/images";
 import { AttachButton, Attachments } from "./Attachments";
 import { Button, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
+import { ariaKeys, useCommands, useShortcut, withKeys } from "../lib/keys";
 
 type Suggestion = { insert: string; label: string; note?: string };
 
@@ -87,6 +88,9 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
     box.current?.focus();
   };
   const empty = !text.trim() && !img.images.length;
+  const write = () => box.current?.focus();
+  useShortcut("compose", write);
+  useCommands([{ id: "compose", label: "Write a message", group: "Message", keys: "compose", run: write }]);
 
   const tr = closed ? null : trigger(text, at);
   const files = useQuery({ queryKey: ["files", id], queryFn: () => get<string[]>(`/sessions/${id}/files`), enabled: tr?.kind === "@", staleTime: 15_000 });
@@ -127,6 +131,7 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
           <textarea
             ref={box}
             aria-label="Message"
+            aria-keyshortcuts={ariaKeys("compose")}
             className="max-h-60 min-h-9 w-full resize-none px-2 py-1 text-prose outline-none"
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
             placeholder={starting ? "Setting up…" : status === "ended" ? "Send a message to continue…" : running ? "Add a message for when the agent is done" : "Message the agent (@ file, / command)"}
@@ -153,11 +158,13 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
                 e.preventDefault();
                 submit();
               }
+              // While the agent works, Escape stops it instead.
+              if (e.key === "Escape" && !running && !starting) e.currentTarget.blur();
             }}
           />
           <div className="flex items-center gap-1">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1"><AttachButton onFiles={img.add} />{children}</div>
-            {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} title={running ? "Stop the agent (Esc)" : undefined}>Stop</Button>}
+            {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} title={running ? withKeys("Stop the agent", "stop") : undefined}>Stop</Button>}
             {(!(running || starting) || (running && !empty)) && (
               <button type="button" aria-label={running ? "Send when the agent is done" : "Send"} onClick={submit} disabled={send.isPending || empty}
                 className="grid size-7 shrink-0 place-items-center rounded-pill bg-ink text-on-ink transition duration-150 enabled:hover:opacity-88 enabled:active:scale-[0.94] disabled:opacity-35">
