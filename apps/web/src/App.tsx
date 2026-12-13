@@ -1,3 +1,4 @@
+import { AutomationEditor, AutomationsPage } from "./pages/Automations";
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { useAlerts, useCredentialAlerts } from "./lib/alerts";
@@ -32,6 +33,15 @@ function SearchIcon() {
     <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
       <circle cx="7" cy="7" r="4.5" />
       <path d="M10.5 10.5 14 14" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 5v3l2 1.5" />
     </svg>
   );
 }
@@ -145,6 +155,10 @@ export function App() {
               className={cx("mb-2 flex items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill", loc.pathname === "/" && "bg-fill")}>
               <PlusIcon />New session
             </Link>
+            <Link to="/automations"
+              className={cx("-mt-1.5 mb-2 flex items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill", loc.pathname.startsWith("/automations") && "bg-fill")}>
+              <ClockIcon />Automations
+            </Link>
             <SessionList />
           </>
         )}
@@ -161,6 +175,8 @@ export function App() {
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
           <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
+          <Route path="/automations" element={<AutomationsPage />} />
+          <Route path="/automations/:id" element={<AutomationEditor />} />
           <Route path="/settings" element={<Navigate to={settingsLink("general")} replace />} />
           <Route path="/settings/:section" element={<SettingsPage />} />
           {["environments", "credentials", "secrets", "users", "audit"].map((p) => (

@@ -355,6 +355,39 @@ func (s *Server) Handler() http.Handler {
 		q := r.URL.Query()
 		return nil, svc.DeleteMCPServer(r.Context(), u, service.MCPReq{Scope: q.Get("scope"), Name: q.Get("name")})
 	}))
+	m.HandleFunc("GET "+v+"/automations", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListAutomations(r.Context(), u)
+	}))
+	m.HandleFunc("POST "+v+"/automations", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.AutomationReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.CreateAutomation(r.Context(), u, req)
+	}))
+	m.HandleFunc("PUT "+v+"/automations/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.AutomationReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.UpdateAutomation(r.Context(), u, r.PathValue("id"), req)
+	}))
+	m.HandleFunc("DELETE "+v+"/automations/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteAutomation(r.Context(), u, r.PathValue("id"))
+	}))
+	m.HandleFunc("POST "+v+"/automations/{id}/run", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.RunAutomation(r.Context(), u, r.PathValue("id"))
+	}))
+	m.HandleFunc("POST "+v+"/schedule-preview", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Schedule string `json:"schedule"`
+			Timezone string `json:"timezone"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.PreviewSchedule(r.Context(), u, req.Schedule, req.Timezone)
+	}))
 	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListAuth(r.Context(), u)
 	}))

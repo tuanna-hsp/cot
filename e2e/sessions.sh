@@ -3,7 +3,7 @@
 # alice (the UI knows her by the uid owning the loopback connection). Uses the
 # built-in echo agent, so no AI account is needed, and a fake GitHub.
 # Covers starting, approving, queueing, the terminal, repositories and pull
-# requests, files, pause and resume, skills, MCP servers, secrets and startup scripts, the web
+# requests, files, pause and resume, skills, MCP servers, automations, secrets and startup scripts, the web
 # guards, and that bob and the admin cannot see alice's sessions.
 #
 # Usage: sudo e2e/sessions.sh   (see e2e/README.md)
@@ -144,6 +144,27 @@ refuse "the agent does not get bob's MCP server" bash -c "printf '%s' '$MCPGOT' 
 refuse "a server whose secret is missing is left out" bash -c "printf '%s' '$MCPGOT' | grep -q e2e-needs"
 check "the session says why a server is left out" bash -c "runuser -u alice -- curl -sN --max-time 3 'http://$WEB/api/v1/sessions/$SID/events' | grep -q E2E_NOBODY_HAS"
 check "the MCP secret is not in the daemon's log" bash -c "! grep -q mcp-hunter3 $LOG"
+
+section "automations"
+api() { local u=$1; shift; runuser -u "$u" -- curl -s -H 'X-Cot-Request: 1' "$@"; }
+AUTO='{"name":"E2E nightly","schedule":"0 3 * * *","timezone":"Asia/Ho_Chi_Minh","enabled":true,"spec":{"environment":"'"$ENV_NAME"'","harness":"echo","mode_id":"yolo","prompt":"automated hello"}}'
+AID=$(api alice -X POST "http://$WEB/api/v1/automations" -d "$AUTO" | sed -n 's/.*"id": *"\(a[^"]*\)".*/\1/p' | head -1)
+check "alice creates an automation" test -n "$AID"
+check "it is due at 03:00 in its time zone" bash -c "api() { runuser -u alice -- curl -s \"\$@\"; }; api http://$WEB/api/v1/automations | grep -q '\"next_run_at\": *\"[0-9-]*T20:00:00Z\"'"
+check "a schedule more often than every 5 minutes is refused" test "$(api alice -o /dev/null -w '%{http_code}' -X POST "http://$WEB/api/v1/automations" -d "${AUTO/0 3 \* \* \*/* * * * *}")" = 400
+check "bob does not see alice's automation" test "$(api bob "http://$WEB/api/v1/automations")" = "[]"
+http_is "bob cannot run alice's automation" 404 bob -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/automations/$AID/run"
+http_is "an admin cannot run it either" 404 root -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/automations/$AID/run"
+RUN_SID=$(api alice -X POST "http://$WEB/api/v1/automations/$AID/run" | sed -n 's/.*"session_id": *"\([^"]*\)".*/\1/p')
+check "running it now starts a session of alice's" test -n "$RUN_SID"
+run_done() { for _ in $(seq 1 90); do api alice "http://$WEB/api/v1/sessions/$RUN_SID" | grep -q '"status": *"idle"' && return 0; sleep 2; done; return 1; }
+check "the run's agent does the task and finishes" run_done
+check "the session is named after the automation" bash -c "runuser -u alice -- curl -s http://$WEB/api/v1/sessions/$RUN_SID | grep -q '\"title\": *\"E2E nightly\"'"
+check "the run is listed with its session" bash -c "runuser -u alice -- curl -s http://$WEB/api/v1/automations | grep -q '\"session_id\": *\"$RUN_SID\"'"
+http_is "bob cannot read the run's session" 404 bob "http://$WEB/api/v1/sessions/$RUN_SID"
+http_is "alice deletes the automation" 200 alice -X DELETE -H 'X-Cot-Request: 1' "http://$WEB/api/v1/automations/$AID"
+http_is "its run's session stays" 200 alice "http://$WEB/api/v1/sessions/$RUN_SID"
+http_is "alice deletes the run's session" 200 alice -X DELETE -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$RUN_SID?force=true"
 
 section "restart cotd: history is durable and pumps resume"
 stop_cotd

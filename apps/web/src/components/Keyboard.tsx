@@ -136,6 +136,7 @@ export function Keyboard() {
 
   useCommands([
     { id: "new", label: "New session", group: "Go to", keys: "newSession", run: () => nav("/") },
+    { id: "automations", label: "Automations", group: "Go to", run: () => nav("/automations") },
     ...(sessions.some((s) => s.status === "waiting_permission") ? [{ id: "waiting", label: "Next session waiting on you", group: "Go to", keys: "waiting" as const, run: waiting }] : []),
     ...settingsSections(admin).map((s) => ({ id: `settings-${s.id}`, label: `Settings: ${s.label}`, group: "Go to", run: () => nav(settingsLink(s.id)) })),
     { id: "help", label: "Keyboard shortcuts", group: "Help", keys: "help", run: () => setShown("help") },

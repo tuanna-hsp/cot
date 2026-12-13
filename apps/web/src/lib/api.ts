@@ -61,6 +61,38 @@ export type MCPServer = {
   updated_at: string;
 };
 
+export type AutomationSpec = {
+  environment: string;
+  harness: string;
+  repos?: RepoPick[];
+  mode_id?: string;
+  config?: Record<string, string>;
+  prompt: string;
+};
+
+export type AutomationRun = {
+  id: number;
+  automation_id: string;
+  session_id?: string;
+  session_status?: Session["status"]; // missing once the session is deleted
+  trigger: "schedule" | "manual";
+  error?: string;
+  started_at: string;
+};
+
+export type Automation = {
+  id: string;
+  name: string;
+  schedule: string; // cron
+  timezone: string;
+  enabled: boolean;
+  spec: AutomationSpec;
+  next_run_at?: string;
+  runs: AutomationRun[]; // newest first
+  created_at: string;
+  updated_at: string;
+};
+
 export type Snapshot = {
   id: string;
   environment: string;

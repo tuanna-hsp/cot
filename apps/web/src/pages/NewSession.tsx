@@ -26,7 +26,7 @@ function rememberedRepos(env: string): RepoPick[] {
 
 // The agent's own default comes first. It stays "" so that the agent decides,
 // also when its settings change.
-function modeChoices(m: NonNullable<HarnessOptions[string]["modes"]>) {
+export function modeChoices(m: NonNullable<HarnessOptions[string]["modes"]>) {
   const usual = m.availableModes.find((x) => x.id === m.currentModeId);
   return [{ id: "", name: usual ? `${usual.name} (default)` : "Default mode" }, ...m.availableModes.filter((x) => x !== usual)];
 }

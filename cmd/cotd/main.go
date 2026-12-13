@@ -198,6 +198,19 @@ func run(log *slog.Logger, cfg config) error {
 		}
 	}()
 
+	// Start the automations that are due, at the start of each minute.
+	go func() {
+		for {
+			wait := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute + time.Second))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+				svc.RunDueAutomations(ctx)
+			}
+		}
+	}()
+
 	// The socket directory must be traversable by every local user (the agent
 	// socket directory below it stays 0700).
 	if err := os.MkdirAll(filepath.Dir(cfg.socket), 0o755); err != nil {

@@ -382,6 +382,9 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 	if err := s.Store.DeletePersonalSkills(ctx, id); err != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("delete skills: %v", err))
 	}
+	if err := s.Store.DeleteUserAutomations(ctx, id); err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("delete automations: %v", err))
+	}
 	if err := s.Store.DeletePersonalMCPServers(ctx, id); err != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("delete MCP servers: %v", err))
 	}
