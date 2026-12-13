@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { useAlerts } from "./lib/alerts";
-import { ariaKeys, withKeys } from "./lib/keys";
+import { ariaKeys, useCommands, useShortcut, withKeys } from "./lib/keys";
 import { useMe } from "./lib/hooks";
 import { Button, cx, Panel, Spinner } from "./components/ui";
 import { Keyboard } from "./components/Keyboard";
@@ -39,6 +39,9 @@ function Alerts() {
   return null;
 }
 
+const RAIL = "cot.sidebar";
+const WIDE = "(min-width: 48rem)"; // md
+
 export function App() {
   const me = useMe();
   const loc = useLocation();
@@ -48,6 +51,13 @@ export function App() {
   const [rail, setRail] = useState(false);
   const { key } = useLocation();
   useEffect(() => setRail(false), [key]);
+  // Wide windows can hide it, and remember that.
+  const [hidden, setHidden] = useState(() => localStorage.getItem(RAIL) === "hidden");
+  useEffect(() => localStorage.setItem(RAIL, hidden ? "hidden" : "shown"), [hidden]);
+  const sidebar = () => (matchMedia(WIDE).matches ? setHidden(!hidden) : setRail(!rail));
+  const shown = matchMedia(WIDE).matches ? !hidden : rail;
+  useShortcut("sidebar", sidebar, !!me.data);
+  useCommands(me.data ? [{ id: "sidebar", label: shown ? "Hide the sidebar" : "Show the sidebar", group: "Appearance", keys: "sidebar", run: sidebar }] : []);
 
   if (me.isLoading) {
     return (
@@ -83,9 +93,9 @@ export function App() {
       <Keyboard />
       <Panel className="flex items-center justify-between px-3 py-2 md:hidden">
         <Logo />
-        <Button size="sm" aria-expanded={rail} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
+        <Button size="sm" aria-expanded={rail} aria-keyshortcuts={ariaKeys("sidebar")} title={withKeys(rail ? "Close" : "Open", "sidebar")} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
       </Panel>
-      <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:flex md:w-64 md:flex-none", rail ? "flex" : "hidden")}>
+      <aside className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:w-64 md:flex-none", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
         {inSettings ? <SettingsNav /> : (
           <>
             <div className="flex items-center justify-between gap-2 pt-1 pr-1 pb-2 pl-2">

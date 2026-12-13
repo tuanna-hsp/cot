@@ -26,6 +26,8 @@ export const shortcuts = {
   waiting: { keys: "g w", label: "Next session waiting on you", group: "General" },
   settings: { keys: "g s", label: "Settings", group: "General" },
   search: { keys: "/", label: "Search sessions", group: "General" },
+  // Ctrl+B is the shell's on Linux and Windows.
+  sidebar: { keys: "mod+b", label: "Show or hide the sidebar", group: "General", in: mac ? ["fields", "terminal"] : ["fields"] },
   changes: { keys: "mod+shift+g", label: "Open or close Changes", group: "Session", in: ["fields", "terminal"] },
   files: { keys: "mod+shift+e", label: "Open or close Files", group: "Session", in: ["fields", "terminal"] },
   terminal: { keys: "ctrl+`", label: "Open or close Terminal", group: "Session", in: ["fields", "terminal"] },
