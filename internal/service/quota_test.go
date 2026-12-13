@@ -9,7 +9,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/store"
 )
 
-func TestUsageAndQuota(t *testing.T) {
+func TestRunningCap(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.echoHarness(t)
@@ -18,13 +18,6 @@ func TestUsageAndQuota(t *testing.T) {
 	s := startEcho(t, e, e.alice, "")
 	waitStatus(t, e, s.ID, store.SessionIdle)
 
-	u, err := e.svc.GetSessionUsage(ctx, e.alice, s.ID)
-	if err != nil || !u.Running || u.Memory == 0 || u.CPUAllocated == 0 {
-		t.Fatalf("usage of a running session: %+v %v", u, err)
-	}
-	if _, err := e.svc.GetSessionUsage(ctx, e.bob, s.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("bob read alice's usage: %v", err)
-	}
 	if q, err := e.svc.GetQuota(ctx, e.alice); err != nil || q.Running != 1 || q.MaxRunning != 2 {
 		t.Fatalf("quota: %+v %v", q, err)
 	}

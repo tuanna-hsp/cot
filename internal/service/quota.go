@@ -2,38 +2,10 @@ package service
 
 import (
 	"context"
-	"time"
 
 	"github.com/tuanna-hsp/cot/internal/authz"
-	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
-
-// SessionUsage is what a session's sandbox uses now. Running is false while
-// it is paused; the numbers are then zero.
-type SessionUsage struct {
-	Running bool      `json:"running"`
-	At      time.Time `json:"at"` // when it was read; CPU use is the change between two reads
-	runner.Usage
-}
-
-// GetSessionUsage reads the CPU, memory and disk use of a session's sandbox.
-func (s *Service) GetSessionUsage(ctx context.Context, actor *store.User, id string) (*SessionUsage, error) {
-	_, x, err := s.ownSession(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	out := &SessionUsage{At: time.Now().UTC()}
-	if x.Status != store.SandboxRunning {
-		return out, nil
-	}
-	u, err := s.Runner.Usage(ctx, x.DriverRef)
-	if err != nil {
-		return out, nil // it stopped in between
-	}
-	out.Running, out.Usage = true, u
-	return out, nil
-}
 
 // Quota is how many of the actor's sessions run, out of how many may.
 type Quota struct {

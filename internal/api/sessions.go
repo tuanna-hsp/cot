@@ -46,9 +46,6 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	m.HandleFunc("GET "+v+"/github/branches", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GitHubBranches(r.Context(), u, r.URL.Query().Get("repo"))
 	}))
-	m.HandleFunc("GET "+v+"/sessions/{id}/usage", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.GetSessionUsage(r.Context(), u, r.PathValue("id"))
-	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/changes", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionChanges(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("scope"))
 	}))

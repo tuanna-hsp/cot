@@ -333,20 +333,6 @@ func (r *Runner) VaultKeys() []string {
 	return ks
 }
 
-// Usage reports fixed numbers for a running instance.
-func (r *Runner) Usage(_ context.Context, ref string) (runner.Usage, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	i, err := r.get(ref)
-	if err != nil {
-		return runner.Usage{}, err
-	}
-	if i.Status != "running" {
-		return runner.Usage{}, fmt.Errorf("%s is not running", ref)
-	}
-	return runner.Usage{CPUNanos: 3e9, CPUAllocated: 2e9, Memory: 512 << 20, MemoryTotal: 4 << 30, Disk: 3 << 30, DiskTotal: 20 << 30}, nil
-}
-
 func (r *Runner) Exec(_ context.Context, ref string, req runner.ExecReq) (runner.ExecResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

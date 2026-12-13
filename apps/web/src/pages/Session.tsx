@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
-import { SessionUsage } from "../components/Usage";
 import { Badge, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Panel, Popover, Spinner, timeAgo } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
@@ -217,9 +216,6 @@ export function SessionPage() {
                 {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
                 {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
                 <p className="font-mono break-all">{s.cwd}</p>
-              </div>
-              <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
-                <SessionUsage id={s.id} />
               </div>
             </>
           )}

@@ -402,19 +402,6 @@ func (d *Driver) status(ref string) (string, error) {
 	return strings.ToLower(st.Status), nil
 }
 
-// Usage reads the instance's CPU, memory and root disk use.
-func (d *Driver) Usage(_ context.Context, ref string) (runner.Usage, error) {
-	st, _, err := d.c.GetInstanceState(ref)
-	if err != nil {
-		return runner.Usage{}, d.wrapNotFound(err)
-	}
-	u := runner.Usage{CPUNanos: st.CPU.Usage, CPUAllocated: st.CPU.AllocatedTime, Memory: st.Memory.Usage, MemoryTotal: st.Memory.Total}
-	if root, ok := st.Disk["root"]; ok {
-		u.Disk, u.DiskTotal = root.Usage, root.Total
-	}
-	return u, nil
-}
-
 // Start starts an instance (no-op if running) and gives it time to boot.
 func (d *Driver) Start(ctx context.Context, ref string) error {
 	s, err := d.status(ref)
