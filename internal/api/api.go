@@ -341,6 +341,20 @@ func (s *Server) Handler() http.Handler {
 		q := r.URL.Query()
 		return nil, svc.DeleteSkill(r.Context(), u, service.SkillReq{Scope: q.Get("scope"), Name: q.Get("name")})
 	}))
+	m.HandleFunc("GET "+v+"/mcp-servers", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListMCPServers(r.Context(), u)
+	}))
+	m.HandleFunc("PUT "+v+"/mcp-servers", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.MCPReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetMCPServer(r.Context(), u, req)
+	}))
+	m.HandleFunc("DELETE "+v+"/mcp-servers", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		q := r.URL.Query()
+		return nil, svc.DeleteMCPServer(r.Context(), u, service.MCPReq{Scope: q.Get("scope"), Name: q.Get("name")})
+	}))
 	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListAuth(r.Context(), u)
 	}))

@@ -28,13 +28,13 @@ func TestMatrix(t *testing.T) {
 			return admin || r == relMaintainer
 		case SandboxControl, CredentialsManage:
 			return r == relOwner // never admin override
-		case EnvironmentBreak, ScanOverride, SecretsShared, SkillsShared, UserManage, AuditRead:
+		case EnvironmentBreak, ScanOverride, SecretsShared, SkillsShared, MCPShared, UserManage, AuditRead:
 			return admin
 		}
 		return false
 	}
 	actions := []Action{ReadShared, SelfRead, EnvironmentCreate, EnvironmentEdit, EnvironmentBreak, ScanOverride, SnapshotClone,
-		SandboxCreate, SandboxControl, CredentialsManage, SecretsShared, SkillsShared, UserManage, AuditRead}
+		SandboxCreate, SandboxControl, CredentialsManage, SecretsShared, SkillsShared, MCPShared, UserManage, AuditRead}
 	n := 0
 	for _, role := range []string{store.RoleAdmin, store.RoleMember} {
 		for _, status := range []string{store.UserActive, "offboarding", store.UserRemoved} {

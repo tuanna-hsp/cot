@@ -69,6 +69,27 @@ type StartSessionReq struct {
 	// AuthMethod is the ACP method to authenticate with if the harness asks for
 	// it; "" reports that credentials are missing.
 	AuthMethod string `json:"auth_method,omitempty"`
+	// MCPServers are passed to the harness in session/new and session/load.
+	// ${NAME} in an env or header value is filled in from Env.
+	MCPServers []MCPServer `json:"mcp_servers,omitempty"`
+}
+
+// MCPServer is an MCP server that the agent connects to: a program it starts
+// (stdio) or a URL (http).
+type MCPServer struct {
+	Name    string      `json:"name"`
+	Type    string      `json:"type"` // stdio|http
+	Command string      `json:"command,omitempty"`
+	Args    []string    `json:"args,omitempty"`
+	Env     []NameValue `json:"env,omitempty"`
+	URL     string      `json:"url,omitempty"`
+	Headers []NameValue `json:"headers,omitempty"`
+}
+
+// NameValue is an environment variable or HTTP header.
+type NameValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // SessionInfo is the agent's view of a session.

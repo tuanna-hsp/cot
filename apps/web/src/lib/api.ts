@@ -46,6 +46,21 @@ export type Skill = {
   updated_at: string;
 };
 
+export type NameValue = { name: string; value: string };
+
+export type MCPServer = {
+  scope: "global" | "personal";
+  name: string;
+  type: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  env?: NameValue[];
+  url?: string;
+  headers?: NameValue[];
+  updated_by: string;
+  updated_at: string;
+};
+
 export type Snapshot = {
   id: string;
   environment: string;

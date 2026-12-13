@@ -363,7 +363,10 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 	var init struct {
 		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession        bool `json:"loadSession"`
+			LoadSession bool `json:"loadSession"`
+			MCP         struct {
+				HTTP bool `json:"http"`
+			} `json:"mcpCapabilities"`
 			PromptCapabilities struct {
 				Image bool `json:"image"`
 			} `json:"promptCapabilities"`
@@ -394,8 +397,13 @@ func (s *Session) handshake(req proto.StartSessionReq) {
 		Modes     json.RawMessage `json:"modes"`
 		Config    json.RawMessage `json:"configOptions"`
 	}
+	mcp, skipped := mcpServers(req.MCPServers, req.Env, init.AgentCapabilities.MCP.HTTP)
+	if len(skipped) > 0 {
+		s.emit(proto.KindSystemNotice, proto.TextPayload{Level: "warn",
+			Text: "Some MCP servers are left out of this session:\n" + strings.Join(skipped, "\n")}, true)
+	}
 	params := func() map[string]any {
-		p := map[string]any{"cwd": req.Cwd, "mcpServers": []any{}}
+		p := map[string]any{"cwd": req.Cwd, "mcpServers": mcp}
 		if dirs := init.AgentCapabilities.SessionCapabilities.AdditionalDirectories; len(req.AdditionalDirs) > 0 && len(dirs) > 0 && string(dirs) != "null" {
 			p["additionalDirectories"] = req.AdditionalDirs
 		}

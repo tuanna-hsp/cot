@@ -65,7 +65,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 	case "initialize":
 		return map[string]any{
 			"protocolVersion":   acp.ProtocolVersion,
-			"agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}, "quota": map[string]any{}},
+			"agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"additionalDirectories": map[string]any{}}, "quota": map[string]any{}, "mcpCapabilities": map[string]bool{"http": true}},
 			"agentInfo":         map[string]string{"name": "cot-echo", "version": "1"},
 			"authMethods":       []any{},
 		}, nil
@@ -73,9 +73,11 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		return a.quota(), nil
 	case "session/new":
 		var p struct {
-			Cwd string `json:"cwd"`
+			Cwd        string            `json:"cwd"`
+			MCPServers []json.RawMessage `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(params, &p)
+		recordMCP(p.MCPServers)
 		id := fmt.Sprintf("echo-%d", time.Now().UnixNano())
 		a.mu.Lock()
 		s := &session{cwd: p.Cwd, mode: "ask", model: "small", effort: "low"}
@@ -346,4 +348,46 @@ func merge(a, b map[string]any) map[string]any {
 		a[k] = v
 	}
 	return a
+}
+
+// recordMCP writes the MCP servers that the session got to
+// ~/.cot-echo/mcp.json for tests: names only, and whether each value was
+// filled in, never the values.
+func recordMCP(servers []json.RawMessage) {
+	if len(servers) == 0 {
+		return
+	}
+	type pair struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	var out []map[string]any
+	for _, raw := range servers {
+		var m struct {
+			Name    string `json:"name"`
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			URL     string `json:"url"`
+			Env     []pair `json:"env"`
+			Headers []pair `json:"headers"`
+		}
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		filled := map[string]bool{}
+		for _, x := range append(m.Env, m.Headers...) {
+			filled[x.Name] = x.Value != "" && !strings.Contains(x.Value, "${")
+		}
+		if m.Type == "" {
+			m.Type = "stdio"
+		}
+		out = append(out, map[string]any{"name": m.Name, "type": m.Type, "command": m.Command, "url": m.URL, "filled": filled})
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	_ = os.MkdirAll(filepath.Join(home, ".cot-echo"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ".cot-echo", "mcp.json"), b, 0o600)
 }

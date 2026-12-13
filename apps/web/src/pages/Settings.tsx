@@ -10,6 +10,7 @@ import { AuditPage } from "./Audit";
 import { CredentialsPage } from "./Credentials";
 import { EnvironmentsPage } from "./Environments";
 import { SecretsPage } from "./Secrets";
+import { McpServersPage } from "./McpServers";
 import { SkillsPage } from "./Skills";
 import { UsersPage } from "./Users";
 
@@ -31,6 +32,7 @@ const icons: Record<string, ReactNode> = {
   credentials: icon(<><circle cx="5.5" cy="10.5" r="3" /><path d="M7.6 8.4 13.5 2.5M11.5 4.5l1.5 1.5M10 6l1.2 1.2" /></>),
   secrets: icon(<><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>),
   skills: icon(<path d="M8 4.2C6.6 3 4.6 2.6 2.5 2.8v9.5c2.1-.2 4.1.2 5.5 1.4 1.4-1.2 3.4-1.6 5.5-1.4V2.8c-2.1-.2-4.1.2-5.5 1.4zM8 4.2v9.5" />),
+  mcp: icon(<><path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0z" /><path d="M8 11.5v2" /></>),
   environments: icon(<><path d="M8 1.8 13.5 4.8v6.4L8 14.2 2.5 11.2V4.8z" /><path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" /></>),
   users: icon(<><circle cx="6" cy="5.5" r="2.5" /><path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12 9.6a4.2 4.2 0 0 1 2.2 3.9" /></>),
   audit: icon(<><path d="M5.5 4h8M5.5 8h8M5.5 12h8" /><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" strokeWidth="2" /></>),
@@ -45,6 +47,7 @@ function sections(admin: boolean): Section[][] {
       { id: "credentials", label: "Credentials", page: () => <CredentialsPage /> },
       { id: "secrets", label: "Secrets", page: () => <SecretsPage /> },
       { id: "skills", label: "Skills", page: () => <SkillsPage /> },
+      { id: "mcp", label: "MCP servers", page: () => <McpServersPage /> },
     ],
     [{ id: "environments", label: "Environments", page: () => <EnvironmentsPage /> }],
     ...(admin ? [[

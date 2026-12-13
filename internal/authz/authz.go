@@ -44,6 +44,7 @@ const (
 
 	SecretsShared Action = "secrets.shared" // set and delete secrets that others get
 	SkillsShared  Action = "skills.shared"  // set and delete skills that everyone gets
+	MCPShared     Action = "mcp.shared"     // set and delete MCP servers that everyone gets
 
 	UserManage Action = "user.manage"
 	AuditRead  Action = "audit.read"
@@ -89,7 +90,7 @@ func Can(u *store.User, a Action, r Resource) error {
 			return nil
 		}
 		return deny("only the owner may do this")
-	case EnvironmentBreak, ScanOverride, SecretsShared, SkillsShared, UserManage, AuditRead:
+	case EnvironmentBreak, ScanOverride, SecretsShared, SkillsShared, MCPShared, UserManage, AuditRead:
 		if admin {
 			return nil
 		}

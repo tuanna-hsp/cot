@@ -3,7 +3,7 @@
 # alice (the UI knows her by the uid owning the loopback connection). Uses the
 # built-in echo agent, so no AI account is needed, and a fake GitHub.
 # Covers starting, approving, queueing, the terminal, repositories and pull
-# requests, files, pause and resume, skills, secrets and startup scripts, the web
+# requests, files, pause and resume, skills, MCP servers, secrets and startup scripts, the web
 # guards, and that bob and the admin cannot see alice's sessions.
 #
 # Usage: sudo e2e/sessions.sh   (see e2e/README.md)
@@ -91,6 +91,15 @@ printf '{"scope":"personal","archive":"%s"}' "$(base64 -w0 "$ZIPDIR/skill.zip")"
 chmod -R a+rX "$ZIPDIR"
 check "alice uploads a skill with a script as a zip" test "$(runuser -u alice -- curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/skills/archive" --data-binary @"$ZIPDIR/body.json")" = 200
 
+section "MCP servers"
+mcp() { runuser -u "$1" -- curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/mcp-servers" -d "$2"; }
+check "alice saves a secret for an MCP server" test "$(runuser -u alice -- curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'X-Cot-Request: 1' "http://$WEB/api/v1/secrets" -d '{"scope":"personal","name":"E2E_MCP_KEY","value":"mcp-hunter3"}')" = 200
+check "an admin adds MCP servers for everyone" test "$(mcp root '{"scope":"global","name":"e2e-web","type":"http","url":"https://mcp.example/mcp","headers":[{"name":"Authorization","value":"Bearer ${E2E_MCP_KEY}"}]}')$(mcp root '{"scope":"global","name":"e2e-needs","type":"stdio","command":"srv","env":[{"name":"API_KEY","value":"${E2E_NOBODY_HAS}"}]}')" = 200200
+check "a member cannot add one for everyone" test "$(mcp alice '{"scope":"global","name":"x","type":"stdio","command":"x"}')" = 403
+check "a token cannot be saved in the server itself" test "$(mcp alice '{"scope":"personal","name":"x","type":"http","url":"https://x/mcp","headers":[{"name":"Authorization","value":"Bearer abc123"}]}')" = 400
+check "alice adds her own" test "$(mcp alice '{"scope":"personal","name":"e2e-files","type":"stdio","command":"npx","args":["-y","files"],"env":[{"name":"MODE","value":"ro"}]}')" = 200
+check "bob adds his own" test "$(mcp bob '{"scope":"personal","name":"e2e-bob","type":"stdio","command":"bob"}')" = 200
+
 section "browser as alice: start an echo session, approval, terminal"
 if browse create; then ok "UI flow as alice"; else bad "UI flow as alice"; fi
 
@@ -127,6 +136,14 @@ check "the uploaded skill keeps its front matter" bash -c "$(declare -f sk); REF
 check "the uploaded skill's script runs" test "$(incus exec "$REF" -- su dev -c /home/dev/.agents/skills/e2e-zip/scripts/hello.sh)" = "hello from a skill"
 refuse "other agents' folders get nothing" incus exec "$REF" -- test -e /home/dev/.claude/skills/e2e-release
 check "skills belong to dev" test "$(incus exec "$REF" -- stat -c %U /home/dev/.agents/skills/e2e-zip/scripts/hello.sh)" = dev
+# The echo agent records the MCP servers it got: names, and whether each value was filled in.
+MCPGOT=$(incus exec "$REF" -- cat /home/dev/.cot-echo/mcp.json 2>/dev/null || true)
+check "the agent gets the shared MCP server, with alice's secret filled in" bash -c "printf '%s' '$MCPGOT' | python3 -c 'import json,sys; s={m[\"name\"]: m for m in json.load(sys.stdin)}; assert s[\"e2e-web\"][\"type\"]==\"http\" and s[\"e2e-web\"][\"filled\"][\"Authorization\"]'"
+check "the agent gets alice's own MCP server" bash -c "printf '%s' '$MCPGOT' | grep -q '\"e2e-files\"'"
+refuse "the agent does not get bob's MCP server" bash -c "printf '%s' '$MCPGOT' | grep -q e2e-bob"
+refuse "a server whose secret is missing is left out" bash -c "printf '%s' '$MCPGOT' | grep -q e2e-needs"
+check "the session says why a server is left out" bash -c "runuser -u alice -- curl -sN --max-time 3 'http://$WEB/api/v1/sessions/$SID/events' | grep -q E2E_NOBODY_HAS"
+check "the MCP secret is not in the daemon's log" bash -c "! grep -q mcp-hunter3 $LOG"
 
 section "restart cotd: history is durable and pumps resume"
 stop_cotd

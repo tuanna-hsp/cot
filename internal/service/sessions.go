@@ -641,7 +641,7 @@ func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *s
 	}
 	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner, x),
 		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID,
-		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks}
+		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks, MCPServers: s.sessionMCP(ctx, owner.ID)}
 	if h.KeyEnv != "" && req.Env[h.KeyEnv] != "" {
 		req.AuthMethod = h.KeyMethod
 	}
