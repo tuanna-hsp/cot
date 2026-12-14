@@ -164,7 +164,7 @@ export function App() {
           </>
         )}
         <Link to={settingsLink("general")} data-testid="me" title={u.display_name || u.id} {...tip("Settings", "settings")}
-          className={cx("mt-1 flex w-full items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill-hover", !inSettings && "bg-fill")}>
+          className="mt-1 flex w-full items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill">
           <GearIcon />Settings
         </Link>
       </aside>
