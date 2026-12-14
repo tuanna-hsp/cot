@@ -7,7 +7,7 @@ import { useImages } from "../lib/images";
 import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Button, cx, ErrorText, Inline, pillSelectCls, Spinner } from "../components/ui";
+import { Button, cx, ErrorText, Inline, pillSelectCls, quietSelectCls, Spinner } from "../components/ui";
 import { settingsLink } from "./Settings";
 
 const remember = {
@@ -147,13 +147,13 @@ export function NewSessionPage() {
               <div className="relative flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-caption text-ink-soft">
                   Environment
-                  <select className={cx(pillSelectCls, "text-label font-normal")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
+                  <select className={cx(pillSelectCls, "text-label")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
                     {envs.map((t) => <option key={t}>{t}</option>)}
                   </select>
                 </label>
                 <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
               </div>
-              <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
+              <div className="rounded-tile bg-raised p-2 shadow-edge has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />
                 <textarea
                   aria-label="First message"
@@ -174,7 +174,7 @@ export function NewSessionPage() {
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                     <AttachButton onFiles={img.add} />
                     {/* Who works and how: the agent, then its model and mode. */}
-                    <select aria-label="Agent" className={pillSelectCls} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
+                    <select aria-label="Agent" className={quietSelectCls} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
                       {agents.filter((h) => h.strategy !== "none").map(agentOption)}
                       {agents.some((h) => h.strategy === "none") && <optgroup label="For testing">{agents.filter((h) => h.strategy === "none").map(agentOption)}</optgroup>}
                     </select>

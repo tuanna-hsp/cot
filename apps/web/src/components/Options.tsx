@@ -1,5 +1,5 @@
 import type { ConfigOption, Mode, Usage } from "../lib/api";
-import { Button, Chevron, cx, menuItemCls, pillSelectCls, Popover } from "./ui";
+import { Button, Chevron, cx, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
 
 // Model, effort, mode: whatever the agent offers.
@@ -58,7 +58,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
     <>
       {options.length > 0 && (
         <Popover label={`Model and options: ${summary}`} shortcut="model" disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
-          buttonClass="flex h-7 max-w-full items-center gap-1.5 rounded-pill bg-fill px-3 text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60"
+          buttonClass={quietPillCls}
           button={<><span className="truncate">{summary}</span><Chevron open={false} className="rotate-90" /></>}>
           {() => (
             <>
@@ -80,7 +80,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
                   {others.map(({ o, value, choices }) => (
                     <label key={o.id} className="flex items-center justify-between gap-3">
                       {o.name}
-                      <select aria-label={o.name} className={pillSelectCls} disabled={disabled} value={value} onChange={(e) => onConfig(o.id, e.target.value)}>
+                      <select aria-label={o.name} className={quietSelectCls} disabled={disabled} value={value} onChange={(e) => onConfig(o.id, e.target.value)}>
                         {choices.some((c) => c.value === value) || <option value={value}>{value}</option>}
                         {choices.map((c) => <option key={c.value} value={c.value} title={c.description}>{c.name}</option>)}
                       </select>
@@ -93,7 +93,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
         </Popover>
       )}
       {modes && modes.length > 0 && (
-        <select aria-label="Mode" className={pillSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)}>
+        <select aria-label="Mode" className={quietSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)}>
           {modes.map((m) => <option key={m.id} value={m.id} title={m.description}>{m.name}</option>)}
         </select>
       )}

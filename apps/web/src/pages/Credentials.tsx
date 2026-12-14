@@ -91,10 +91,12 @@ function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => 
         <p className="truncate text-caption text-ink-soft">{meta(h, c)}</p>
         <PlanMeters a={h} className="mt-1" />
       </div>
-      <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={h.login_cmd ? signIn : replace}>Reconnect</Button>
+      {/* Only a broken one asks for it; otherwise it waits in the menu. */}
+      {broken(c) && <Button size="sm" variant="primary" onClick={h.login_cmd ? signIn : replace}>Reconnect</Button>}
       <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
         {(close) => (
           <>
+            {!broken(c) && <button className={menuItemCls} onClick={() => { close(); (h.login_cmd ? signIn : replace)(); }}>Reconnect</button>}
             {h.checkable && <button className={menuItemCls} disabled={check.isPending} onClick={() => { close(); check.mutate(); }}>Check again</button>}
             {tokenBased && h.login_cmd && <button className={menuItemCls} onClick={() => { close(); replace(); }}>Replace token</button>}
             <button className={menuItemCls} onClick={() => { close(); setRemoving(true); }}>Disconnect</button>

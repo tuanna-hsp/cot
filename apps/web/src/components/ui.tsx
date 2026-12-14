@@ -18,7 +18,7 @@ export function Button({ variant = "secondary", size = "md", busy, className, ch
   const sizes = { sm: "h-7 px-3", md: "h-8 px-3.5" };
   const variants = {
     primary: "bg-ink text-on-ink enabled:hover:opacity-88",
-    secondary: "bg-fill font-normal text-ink-medium enabled:hover:bg-fill-hover enabled:hover:text-ink",
+    secondary: "bg-raised font-medium text-ink shadow-edge enabled:hover:bg-fill",
     ghost: "font-normal text-ink-soft enabled:hover:bg-fill enabled:hover:text-ink",
     danger: "bg-danger-text text-on-ink enabled:hover:opacity-88",
   };
@@ -130,12 +130,16 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export const inputCls = "w-full rounded-tile bg-raised px-3 py-1.5 text-body text-ink shadow-hairline";
+export const inputCls = "w-full rounded-tile bg-raised px-3 py-1.5 text-body text-ink shadow-edge";
 
 // A select that looks like a quiet pill.
-export const pillSelectCls =
-  // As wide as the chosen option, not the longest one.
-  "h-7 max-w-48 truncate rounded-pill bg-fill px-2.5 [field-sizing:content] text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60";
+// As wide as the chosen option, not the longest one.
+const pillBase = "h-7 max-w-48 truncate rounded-pill px-2.5 [field-sizing:content] text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
+// Outlined, like a secondary button.
+export const pillSelectCls = cx(pillBase, "bg-raised shadow-edge");
+// Inside a box that has its own edge, such as the composer: text and a chevron.
+export const quietSelectCls = cx(pillBase, "bg-transparent");
+export const quietPillCls = "flex h-7 max-w-full items-center gap-1.5 rounded-pill px-2.5 text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
 
 export const floatCls = "rounded-card bg-raised text-ink shadow-float";
 

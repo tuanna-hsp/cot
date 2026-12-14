@@ -22,7 +22,8 @@
   --color-ink-soft: #6b6f6a;
   --color-ink-medium: #474c45;
   --color-on-ink: #f5f5f4;
-  --color-line: #181d161a;
+  --color-line: #181d1626;
+  --color-edge: #181d1633;
   --color-fill: #181d160e;
   --color-fill-hover: #181d161a;
   --color-scrim: #0b0d0a66;
@@ -86,6 +87,7 @@
   --radius-pill: 999px;
 
   --shadow-hairline: inset 0 0 0 1px var(--color-line);
+  --shadow-edge: inset 0 0 0 1px var(--color-edge);
   --shadow-machine: inset 0 0 0 1px var(--color-machine-line);
   --shadow-float: 0 0 0 1px var(--color-line), 0 14px 36px var(--float);
 
@@ -111,7 +113,8 @@
   --color-ink-soft: #9c9a92;
   --color-ink-medium: #c2c0b6;
   --color-on-ink: #1f1e1d;
-  --color-line: #ececea1f;
+  --color-line: #ececea29;
+  --color-edge: #ececea33;
   --color-fill: #ececea12;
   --color-fill-hover: #ececea21;
   --color-scrim: #1a1918b3;

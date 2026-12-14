@@ -10,7 +10,8 @@ colors:
   ink-soft: "#6b6f6a"
   ink-medium: "#474c45"
   on-ink: "#f5f5f4"
-  line: "#181d161a"
+  line: "#181d1626"
+  edge: "#181d1633"
   fill: "#181d160e"
   fill-hover: "#181d161a"
   scrim: "#0b0d0a66"
@@ -113,13 +114,15 @@ components:
     height: 32px
     padding: 0 14px
   button-secondary:
-    backgroundColor: "{colors.fill}"
-    textColor: "{colors.ink-medium}"
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.ink}"
+    typography: "{typography.label}"
+    border: "1px {colors.edge}"
     rounded: "{rounded.pill}"
     height: 32px
     padding: 0 14px
   button-secondary-hover:
-    backgroundColor: "{colors.fill-hover}"
+    backgroundColor: "{colors.fill}"
     textColor: "{colors.ink}"
   button-danger:
     backgroundColor: "{colors.danger-text}"
@@ -167,6 +170,7 @@ components:
   composer:
     backgroundColor: "{colors.raised}"
     textColor: "{colors.ink}"
+    border: "1px {colors.edge}"
     typography: "{typography.body}"
     rounded: "{rounded.tile}"
     padding: 9px 10px
@@ -174,7 +178,7 @@ components:
 
 ## Overview
 
-Cot is where people start coding agents, follow their work, approve actions and review changes. The interface is crisp, quiet and almost monochrome: olive-tinted stone for the app (pale in light, deep in dark), obsidian for machine output. The agent's work is the most colourful thing on screen.
+Cot is where people start coding agents, follow their work, approve actions and review changes. The interface is crisp, quiet and almost monochrome: olive-tinted stone for the app in light, warm near-black (close to Claude's) in dark, obsidian for machine output. The agent's work is the most colourful thing on screen.
 
 People work with sessions. Never show or name the sandbox behind one.
 
@@ -203,7 +207,8 @@ Light is the default token set above. Dark replaces these values and changes not
 | `ink-soft` | `#9c9a92` |
 | `ink-medium` | `#c2c0b6` |
 | `on-ink` | `#1f1e1d` |
-| `line` | `#ececea1f` |
+| `line` | `#ececea29` |
+| `edge` | `#ececea33` |
 | `fill` | `#ececea12` |
 | `fill-hover` | `#ececea21` |
 | `scrim` | `#1a1918b3` |
@@ -265,7 +270,7 @@ Light is the default token set above. Dark replaces these values and changes not
 
 ## Components
 
-- **Buttons:** one primary per view or decision. Everything else is secondary. Use danger only for the confirming button of a destructive action. Pressing scales to 0.97.
+- **Buttons:** one primary per view or decision. Everything else is secondary: `raised` with a 1px `edge` and `ink` text, so it never reads as disabled. Pickers outside a box look the same; inside a box with its own edge, such as the composer, they are only text and a chevron, with a `fill` on hover. Inputs and the composer also take the `edge`. Use danger only for the confirming button of a destructive action. Pressing scales to 0.97.
 - **Focus:** a thin 1px `ink-soft` outline with a 1px offset on every control, `machine-ink` on machine panels. On the composer the line runs along the box's own edge. Never remove it without a replacement.
 - **Session row:** two lines. First the name, with an amber dot while it waits on the user or a pulsing `live` dot while it works. Then the request or the current step in mono, or else the repository ("app +2" with several), and the age. The group heading carries the status in words. A check mark after the name marks a session that finished since the user last looked; it is not a dot, so that it is not mistaken for one that works. The tooltip has the full name and all repositories. The session header shows the name and status only; repositories, branch and folder are in its "⋯" menu. Search appears from eight sessions. A session that just waits for the next message, paused or not, shows no status.
 - **Tool card:** a quiet line on `ground` with a status dot, action and target on the left and counts in mono on the right. Opening it shows the output in a machine tile. Edits and failures start open. Show commands and edits as such, never as raw JSON. Never truncate output without a way to see the rest. Three or more finished steps in a row that only read, search, fetch or run something fold into one line that counts them. Edits and failures never fold.
@@ -276,10 +281,10 @@ Light is the default token set above. Dark replaces these values and changes not
 - **Tooltip:** a small floating label under the control, or above it where there is no room, with the control's keys after it in `ink-soft`, like "Open Files ⇧⌘E". It shows after the pointer rests for half a second, at once while another one is shown, and on keyboard focus. Give one to every icon-only button and every control with a key, through `tip()` in `apps/web/src/lib/keys.ts`; it also sets `aria-keyshortcuts`. Don't use the browser's `title` for these.
 - **Keyboard:** every action can be reached from the keyboard, at least through the command palette (⌘K or Ctrl+K), which offers what the page can do now. Frequent actions get a key of their own in `apps/web/src/lib/keys.ts`, which also feeds the list under **?**. Single keys (`n`, `j`, `k`, `c`) wait while the user types; keys meant to work while typing use ⌘ or Ctrl. The terminal and the file editor keep their keys, apart from the ones that switch panels: ⌘⇧G, ⌘⇧E (Ctrl+Shift elsewhere, which terminals leave to the window) and Ctrl+`. Avoid keys the browser keeps (⌘N, ⌘T, ⌘W, ⌘,). Show a key in the tooltip of its control and in the palette (`Kbd` keycaps); never on the control itself, except in approvals.
 - **Dialog:** it takes the keyboard and gives it back. Focus starts on the first field, or on Cancel when the action is destructive. Never use the browser's own `confirm`.
-- **Composer:** text on top; below it attach, mode and one pill for the model and its options, then a round `ink` send button. Plan usage and context usage sit at the right of the row once the agent reports a figure; until then they are hidden. Messages that wait for the agent are listed directly above it.
+- **Composer:** text on top; below it attach, the agent on a new session, one pill for the model and its options, and the mode, all as quiet pickers (text and a chevron), then a round `ink` send button. Plan usage and context usage sit at the right of the row once the agent reports a figure; until then they are hidden. Messages that wait for the agent are listed directly above it.
 - **Progress:** setup steps show while they happen and leave no trace in the thread. Only problems stay.
 - **Menus:** rare or destructive actions live behind a "⋯" or the user's name, not in the header.
-- **Credentials:** the connected ones in one list, broken first, each on one line: provider mark, name, status, then the account and when it last worked. One button per row; Disconnect is in the "⋯". The rest are chips under "Add". The provider's instructions are in the Connect dialog, not on the page.
+- **Credentials:** the connected ones in one list, broken first, each on one line: provider mark, name, status, then the account and when it last worked. A working one has only the "⋯" (Reconnect, Check again, Disconnect); a broken one also shows Reconnect as the primary button. The rest are chips under "Add". The provider's instructions are in the Connect dialog, not on the page.
 - **Provider marks:** monochrome in `ink` on a `fill` tile, from Simple Icons (CC0) and bundled in `BrandIcon.tsx`. Never brand colours. A provider without a mark gets its initials.
 - **Review comment:** a `raised` note inside the diff, under its line. All comments are sent together.
 - **Empty and error states:** say what happened and what to do next, with one action.
