@@ -92,7 +92,7 @@ export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRe
         <Button type="button" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{value.length ? "+ Add" : "+ Add repositories"}</Button>
       </div>
       {open && (
-        <div role="dialog" aria-label="Repositories" className={cx(floatCls, "absolute top-full left-0 z-30 mt-1.5 w-full max-w-lg p-2")}>
+        <div role="dialog" aria-label="Repositories" className={cx(floatCls, "absolute top-full left-0 z-30 mt-1.5 w-full max-w-[16rem] p-2")}>
           <input
             aria-label="Search repositories" autoFocus className={inputCls} placeholder="Search, or paste an https URL" value={q} onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
