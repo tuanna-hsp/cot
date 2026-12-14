@@ -231,8 +231,8 @@ export function AutomationEditor() {
           </Field>
           {options && (
             <Field label="Model and mode">
-              <div className="flex flex-wrap gap-1">
-                <OptionSelects config={options.config} values={config} modes={options.modes && modeChoices(options.modes)} mode={mode}
+              <div className="flex flex-wrap gap-2">
+                <OptionSelects boxed config={options.config} values={config} modes={options.modes && modeChoices(options.modes)} mode={mode}
                   onConfig={(oid, v) => setConfig((c) => ({ ...c, [oid]: v }))} onMode={setMode} />
               </div>
             </Field>

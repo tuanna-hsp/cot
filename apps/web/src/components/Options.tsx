@@ -1,6 +1,8 @@
 import type { ConfigOption, Mode, Usage } from "../lib/api";
-import { Button, Chevron, cx, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
+import { Button, Chevron, cx, inputCls, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
+
+const boxedPickerCls = "flex items-center gap-1.5 rounded-tile bg-raised px-3 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
 
 // Model, effort, mode: whatever the agent offers.
 
@@ -29,7 +31,9 @@ function aboutModel({ name, description }: Choice) {
 }
 
 // One button for the model and everything else, then the permission mode.
-export function OptionSelects({ config, values, modes, mode, disabled, onConfig, onMode }: {
+// boxed: in a form, they look like its other fields.
+export function OptionSelects({ config, values, modes, mode, disabled, boxed, onConfig, onMode }: {
+  boxed?: boolean;
   config?: ConfigOption[];
   values?: Record<string, string>; // overrides current values
   modes?: Mode[];
@@ -58,7 +62,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
     <>
       {options.length > 0 && (
         <Popover label={`Model and options: ${summary}`} shortcut="model" disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
-          buttonClass={quietPillCls}
+          buttonClass={boxed ? boxedPickerCls : quietPillCls}
           button={<><span className="truncate">{summary}</span><Chevron open={false} className="rotate-90" /></>}>
           {() => (
             <>
@@ -93,7 +97,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
         </Popover>
       )}
       {modes && modes.length > 0 && (
-        <select aria-label="Mode" className={quietSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)}>
+        <select aria-label="Mode" className={boxed ? inputCls.replace("w-full", "w-auto") : quietSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)}>
           {modes.map((m) => <option key={m.id} value={m.id} title={m.description}>{m.name}</option>)}
         </select>
       )}
