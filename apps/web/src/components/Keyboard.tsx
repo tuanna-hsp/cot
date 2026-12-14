@@ -144,7 +144,7 @@ export function Keyboard() {
   useShortcut("nextSession", () => step(1));
   useShortcut("prevSession", () => step(-1));
   useShortcut("waiting", waiting);
-  // Without a search box, the palette searches.
+  // The palette searches sessions.
   useShortcut("search", () => setShown("palette"));
 
   useCommands([

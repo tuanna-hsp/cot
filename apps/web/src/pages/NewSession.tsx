@@ -145,14 +145,14 @@ export function NewSessionPage() {
               }}
             >
               {/* Where it works: the environment, and the repositories in it. */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-caption text-ink-soft">
                   Environment
                   <select className={cx(pillSelectCls, "text-label font-normal")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
                     {envs.map((t) => <option key={t}>{t}</option>)}
                   </select>
                 </label>
-                <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
+                <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
               </div>
               <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />

@@ -357,28 +357,14 @@ const groups: { name: string; has: (s: Session) => boolean }[] = [
 // In the order of the rail.
 export const ordered = (l: Session[]) => groups.flatMap((g) => l.filter(g.has));
 
-const SEARCH_FROM = 8; // sessions; fewer are seen at a glance
-
 export function SessionList() {
   const q = useSessions();
-  const [search, setSearch] = useState("");
-  const all = q.data ?? [];
-  const searchable = all.length >= SEARCH_FROM;
-  const box = useRef<HTMLInputElement>(null);
-  // Hidden in narrow windows; the palette searches there.
-  useShortcut("search", () => { if (!box.current?.offsetParent) return false; box.current.focus(); box.current.select(); }, searchable);
-  const needle = searchable ? search.trim().toLowerCase() : "";
-  const found = needle ? all.filter((s) => `${s.title || "New session"} ${place(s)} ${s.repos?.join(" ") ?? ""}`.toLowerCase().includes(needle)) : all;
+  const found = q.data ?? [];
   return (
     <>
-      {searchable && (
-        <input ref={box} type="search" aria-label="Search sessions" {...tip("Search sessions", "search")} placeholder="Search sessions" className={cx(inputCls, "mx-1 mb-1.5 w-auto! shrink-0")} value={search}
-          onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearch(""); } }} />
-      )}
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">
         <ErrorText error={q.error} />
         {q.data?.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No sessions yet.</p>}
-        {needle && found.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No session matches.</p>}
         {groups.map((g) => {
           const list = found.filter(g.has);
           return list.length > 0 && (

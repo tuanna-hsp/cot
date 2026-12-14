@@ -46,7 +46,9 @@ function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first
 
 // Picks the repositories to work on: the environment's own, the user's on
 // GitHub, or any https URL.
-export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; value: RepoPick[]; onChange: (v: RepoPick[]) => void; github: boolean }) {
+// inRow: the list opens under the whole row the picker sits in (which must be
+// positioned), so it is wide even when the button sits far to the right.
+export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRepo[]; value: RepoPick[]; onChange: (v: RepoPick[]) => void; github: boolean; inRow?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -82,7 +84,7 @@ export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; v
   const head = (t: string) => <div className="px-2.5 pt-2.5 pb-1 text-caption font-medium text-ink-soft">{t}</div>;
 
   return (
-    <div ref={box} className="relative" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <div ref={box} className={inRow ? undefined : "relative"} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
       <div className="flex flex-wrap items-center gap-2">
         {value.map((p, i) => (
           <Chip key={pickKey(p)} pick={p} first={i === 0} many={value.length > 1} onRemove={() => toggle(p)} onChange={(n) => onChange(value.map((v) => (v === p ? n : v)))} />
