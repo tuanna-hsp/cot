@@ -4,6 +4,7 @@ import { tip, useShortcut } from "../lib/keys";
 import { Link, useNavigate } from "react-router";
 import { commentsMessage, isOn, lineOf, type Comment } from "../lib/comments";
 import { useDraft } from "../lib/draft";
+import { PanelBar } from "./SidePanel";
 import { get, post, type Changes, type PullRequest, type RepoChanges, type Session } from "../lib/api";
 import { parsePatch, type DiffFile, type DiffLine } from "../lib/patch";
 import { Badge, Button, Caution, Chevron, CloseIcon, cx, ErrorText, IconButton, inputCls, pillSelectCls, Spinner, useToast } from "./ui";
@@ -127,13 +128,13 @@ export function PRBadge({ pr }: { pr: PullRequest }) {
   );
 }
 
-function Repo({ s, r, only, review }: { s: Session; r: RepoChanges; only: boolean; review: Review }) {
+function Repo({ s, r, review }: { s: Session; r: RepoChanges; review: Review }) {
   const files = useMemo(() => parsePatch(r.patch), [r.patch]);
   // The agent may have changed the line since.
   const lost = review.comments.filter((c) => c.repo === r.path && !files.some((f) => f.path === c.file && f.lines.some((l) => isOn(c, l))));
   const idle = !r.error && files.length === 0 && !r.uncommitted && !r.ahead;
   const [open, setOpen] = useState<boolean | null>(null);
-  const show = open ?? (only || !idle);
+  const show = open ?? !idle;
   return (
     <section className="space-y-2" data-testid="repo-changes">
       <button className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!show)} aria-expanded={show}>
@@ -146,7 +147,6 @@ function Repo({ s, r, only, review }: { s: Session; r: RepoChanges; only: boolea
         <>
           {r.pr && <PRBadge pr={r.pr} />}
           {r.error && <ErrorText error={r.error} />}
-          {only && idle && <p className="py-2 text-ink-soft">No changes yet.</p>}
           {lost.length > 0 && (
             <div className="space-y-2 rounded-tile px-3 py-2 shadow-hairline">
               <p className="text-caption text-ink-soft">These lines have changed since you commented:</p>
@@ -209,9 +209,8 @@ export function ChangesPanel({ s }: { s: Session }) {
   });
   return (
     <div className="flex h-full flex-col" data-testid="changes">
-      <div className="flex items-center gap-2 min-h-11 py-1.5 pr-2 pl-4">
-        <h2 className="text-title">Changes</h2>
-        {q.data && <span className="text-caption text-ink-soft">{q.data.files} file{q.data.files === 1 ? "" : "s"} · <Totals c={q.data} /></span>}
+      <PanelBar title="Changes">
+        {q.data && q.data.files > 0 && <span className="text-caption text-ink-soft">{q.data.files} file{q.data.files === 1 ? "" : "s"} · <Totals c={q.data} /></span>}
         <div className="ml-auto flex items-center gap-1">
           <select aria-label="Compare" className={pillSelectCls} value={scope} onChange={(e) => setScope(e.target.value)}>
             <option value="all">All changes</option>
@@ -223,12 +222,12 @@ export function ChangesPanel({ s }: { s: Session }) {
             )}
           </IconButton>
         </div>
-      </div>
+      </PanelBar>
       <div ref={list} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pt-1 pb-4">
         {q.isLoading && <p className="flex items-center gap-2 text-ink-soft"><Spinner /> {s.workspace_status === "running" ? "Looking for changes…" : "Opening the environment…"}</p>}
         <ErrorText error={q.error} />
         {q.data && repos.length === 0 && <p className="py-2 text-ink-soft">This session has no Git repositories.</p>}
-        {repos.map((r) => <Repo key={r.path} s={s} r={r} only={repos.length === 1} review={review} />)}
+        {repos.map((r) => <Repo key={r.path} s={s} r={r} review={review} />)}
       </div>
       {comments.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5" data-testid="review">

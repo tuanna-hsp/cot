@@ -5,7 +5,7 @@ import { del, get, installable, post, put, type AuthStatus, type Automation, typ
 import { days, defaultPick, describe, fromCron, localZone, runTime, toCron, type Every, type Pick } from "../lib/schedule";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Badge, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, Card, Caution, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
 import { settingsLink } from "./Settings";
 import { modeChoices } from "./NewSession";
 
@@ -80,11 +80,11 @@ export function AutomationsPage() {
   const q = useQuery({ queryKey: ["automations"], queryFn: () => get<Automation[]>("/automations"), refetchInterval: 15000 });
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   return (
-    <Page title="Automations" subtitle="Sessions that start on a schedule with a task you give. Each run is a normal session in your list: if the agent asks for permission it waits for you, and you can take over at any time."
+    <Page title="Automations" subtitle="Sessions that start on a schedule. Each run appears in your session list, where you can take over."
       actions={<Link to="/automations/new" className="inline-flex h-8 items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">New automation</Link>}>
       {q.isLoading && <Spinner />}
       <ErrorText error={q.error} />
-      {q.data?.length === 0 && <Empty title="No automations yet.">Start one to have an agent update dependencies every night, or summarize the week's changes on Fridays.</Empty>}
+      {q.data?.length === 0 && <Empty title="No automations yet.">For example, update dependencies every night or summarize the week's changes on Fridays.</Empty>}
       <div className="space-y-2.5">
         {q.data?.map((a) => <AutomationCard key={a.id} a={a} agents={harnesses.data ?? []} />)}
       </div>
@@ -179,6 +179,9 @@ export function AutomationEditor() {
   const usable = agents.filter(present);
   const agent = usable.find((h) => h.id === agentPick) ?? usable.find((h) => h.id === "claude") ?? usable.find(installable) ?? usable[0];
   const options = agent && known.data?.[agent.id];
+  // Mode names that say the agent goes ahead without asking.
+  const modeName = mode ? options?.modes?.availableModes.find((m) => m.id === mode) : options?.modes?.availableModes.find((m) => m.id === options.modes!.currentModeId);
+  const mayAsk = !!options?.modes && !/bypass|yolo|full.?access|never ask|don.?t ask/i.test(`${modeName?.id ?? ""} ${modeName?.name ?? ""}`);
 
   const save = useMutation({
     mutationFn: () => {
@@ -206,15 +209,17 @@ export function AutomationEditor() {
           <textarea aria-label="Task" className={cx(inputCls, "block min-h-32")} placeholder="Update the dependencies, run the tests, and open a pull request if they pass."
             value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </Field>
-        <Field label="Repositories">
-          <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((x) => x.id === "gh")?.connection} />
-        </Field>
-        <div className="flex flex-wrap gap-4">
+        <div className="flex flex-wrap items-start gap-4">
           <Field label="Environment">
             <select className={boxCls} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
               {envs.map((t) => <option key={t}>{t}</option>)}
             </select>
           </Field>
+          <Field label="Repositories">
+            <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((x) => x.id === "gh")?.connection} />
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-4">
           <Field label="Agent">
             <select className={boxCls} value={agent?.id ?? ""} onChange={(e) => { setAgent(e.target.value); setMode(""); setConfig({}); }}>
               {agents.map((h) => (
@@ -225,7 +230,7 @@ export function AutomationEditor() {
             </select>
           </Field>
           {options && (
-            <Field label="Options">
+            <Field label="Model and mode">
               <div className="flex flex-wrap gap-1">
                 <OptionSelects config={options.config} values={config} modes={options.modes && modeChoices(options.modes)} mode={mode}
                   onConfig={(oid, v) => setConfig((c) => ({ ...c, [oid]: v }))} onMode={setMode} />
@@ -236,12 +241,14 @@ export function AutomationEditor() {
         {agent && !connected(agent) && (
           <p className="text-warning-text">{agent.display_name} is not connected. <Link className="underline underline-offset-2" to={settingsLink("credentials")}>Connect it</Link> first.</p>
         )}
-        <p className="text-caption text-ink-soft">If the agent asks for permission, the run waits until you answer. Choose a mode that does not ask to let runs finish on their own.</p>
+        {mayAsk && <Caution>In this mode the agent may ask for permission, and the run waits until you answer. Choose a mode that does not ask to let runs finish on their own.</Caution>}
         <ScheduleFields pick={pick} onChange={setPick} zone={zone} />
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          Run on this schedule
-        </label>
+        <Field label="Status">
+          <select className={boxCls} value={enabled ? "on" : "paused"} onChange={(e) => setEnabled(e.target.value === "on")}>
+            <option value="on">On: runs on this schedule</option>
+            <option value="paused">Paused</option>
+          </select>
+        </Field>
         <ErrorText error={save.error} />
         <div className="flex gap-2">
           <Button type="submit" variant="primary" busy={save.isPending} disabled={!name.trim() || !prompt.trim() || !env || !agent || !toCron(pick)}>

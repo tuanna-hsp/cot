@@ -181,10 +181,10 @@ export function GeneralSettings() {
   const u = useMe().data;
   const dev = useUIConfig().data?.dev;
   return (
-    <Page title="General" subtitle="How Cot looks and tells you about your sessions, in this browser.">
+    <Page title="General">
       <div className="space-y-6">
         <Card className="divide-y divide-line">
-          <Row label="Theme" hint="System follows your computer's light or dark mode."><ThemeSelect /></Row>
+          <Row label="Theme" hint="In this browser. System follows your computer's light or dark mode."><ThemeSelect /></Row>
           <NotifySwitch />
           <Row label="Keyboard shortcuts" hint={<>Most actions have a key; hover over a button to see it. <Kbd keys={shortcuts.palette.keys} /> finds the rest.</>}>
             <Button size="sm" onClick={() => runCommand("help")}>Show all</Button>

@@ -18,6 +18,17 @@ const fits = (c: PaletteCommand, words: string[]) => {
 // The label starting with the query first.
 const rank = (c: PaletteCommand, q: string) => (c.label.toLowerCase().startsWith(q) ? 0 : 1);
 
+// Before typing: what people come for, which is this page's actions and other
+// sessions. Settings such as the model or the theme wait for a query.
+const quiet = new Set(["Options", "Appearance", "Help"]);
+const first = ["Session", "Git", "Sessions", "Go to", "Message"];
+const RECENT = 8;
+function browse(commands: PaletteCommand[]) {
+  const at = (c: PaletteCommand) => { const i = first.indexOf(c.group); return i < 0 ? first.length : i; };
+  let sessions = 0;
+  return commands.filter((c) => !quiet.has(c.group) && (c.group !== "Sessions" || sessions++ < RECENT)).sort((a, b) => at(a) - at(b));
+}
+
 function Palette({ commands, onClose }: { commands: PaletteCommand[]; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -31,9 +42,9 @@ function Palette({ commands, onClose }: { commands: PaletteCommand[]; onClose: (
   }, []);
   const q = query.trim().toLowerCase();
   const found = useMemo(() => {
+    if (!q) return browse(commands);
     const words = q.split(/\s+/).filter(Boolean);
-    const l = commands.filter((c) => fits(c, words));
-    return q ? l.sort((a, b) => rank(a, q) - rank(b, q)) : l;
+    return commands.filter((c) => fits(c, words)).sort((a, b) => rank(a, q) - rank(b, q));
   }, [commands, q]);
   const sel = Math.min(pick, found.length - 1);
   useEffect(() => { list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [sel]);

@@ -130,7 +130,7 @@ function ServerModal({ scope, server, onClose }: { scope: Scope; server?: MCPSer
             </>
           ) : (
             <>
-              <Field label="URL">
+              <Field label="URL" hint="Reached from inside each session.">
                 <input className={cx(inputCls, "font-mono text-code")} autoComplete="off" spellCheck={false} placeholder="https://mcp.linear.app/mcp" inputMode="url"
                   value={url} onChange={(e) => setUrl(e.target.value)} />
               </Field>
@@ -140,6 +140,7 @@ function ServerModal({ scope, server, onClose }: { scope: Scope; server?: MCPSer
               </Field>
             </>
           )}
+          <p className="text-caption text-ink-soft">Running sessions get the change when their agent next starts.</p>
           <ErrorText error={save.error} />
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" onClick={() => setJson("")}>Paste JSON</Button>
@@ -213,8 +214,7 @@ export function McpServersPage() {
   const of = (scope: Scope) => q.data!.filter((s) => s.scope === scope);
   return (
     <Page title="MCP servers" subtitle={<>
-      Tools for the agent from other services, such as your issue tracker. A session's agent connects to them when it starts:
-      a command runs inside the session, a URL is reached from it. A change reaches a session when its agent next starts.
+      Tools for the agent from other services, such as your issue tracker.
     </>}>
       <div className="space-y-2.5">
         {q.isLoading && <Spinner />}

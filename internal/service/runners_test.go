@@ -100,3 +100,34 @@ func TestRemoteRunner(t *testing.T) {
 		t.Fatalf("runner after removal: %v", err)
 	}
 }
+
+func TestRunnerInvites(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.ListRunnerInvites(ctx, e.alice); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("a member listed invitations: %v", err)
+	}
+	inv, err := e.svc.AddRunner(ctx, e.admin, AddRunnerReq{Name: "gpu", Users: []string{"alice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := e.svc.ListRunnerInvites(ctx, e.admin)
+	if err != nil || len(l) != 1 || l[0].Name != "gpu" || len(l[0].Users) != 1 || l[0].CreatedBy != e.admin.ID {
+		t.Fatalf("invitations: %+v %v", l, err)
+	}
+	if err := e.svc.CancelRunnerInvite(ctx, e.alice, "gpu"); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("a member cancelled an invitation: %v", err)
+	}
+	if err := e.svc.CancelRunnerInvite(ctx, e.admin, "gpu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.CancelRunnerInvite(ctx, e.admin, "gpu"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("cancelled twice: %v", err)
+	}
+	if l, _ := e.svc.ListRunnerInvites(ctx, e.admin); len(l) != 0 {
+		t.Fatalf("still listed: %+v", l)
+	}
+	if _, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: "127.0.0.1:7790"}); err == nil {
+		t.Fatal("a cancelled invitation still works")
+	}
+}

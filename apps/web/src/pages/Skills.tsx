@@ -63,6 +63,7 @@ function SkillModal({ scope, skill, onClose }: { scope: Skill["scope"]; skill?: 
             <p className="mt-1 text-caption text-ink-soft">Saving keeps them. To change them, upload the skill again as a .zip.</p>
           </div>
         )}
+        <p className="text-caption text-ink-soft">Running sessions get the change when their agent next starts.</p>
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -96,7 +97,7 @@ function Group({ title, hint, scope, skills, editable, replaced, empty }: {
           <span className="ml-auto flex gap-1">
             <Button size="sm" variant="ghost" busy={upload.isPending} aria-label={`Upload a skill: ${title}`} title="A .zip with SKILL.md and the files it uses"
               onClick={() => { upload.reset(); input.current?.click(); }}>Upload .zip</Button>
-            <Button size="sm" aria-label={`Add a skill: ${title}`} onClick={() => setEditing({})}>Add</Button>
+            <Button size="sm" aria-label={`Add a skill: ${title}`} onClick={() => setEditing({})}>New skill</Button>
             <input ref={input} type="file" hidden accept=".zip,application/zip" data-testid={`skill-zip-${scope}`}
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload.mutate(f); }} />
           </span>
@@ -152,9 +153,8 @@ export function SkillsPage() {
   const agents = (harnesses.data ?? []).filter((h) => h.skills_dir && installable(h)).map((h) => h.display_name);
   return (
     <Page title="Skills" subtitle={<>
-      Playbooks the agent loads when a task calls for one, such as how to write release notes. Write one here, or upload a
-      .zip of a skill folder with its SKILL.md and the scripts and references it uses.
-      {agents.length > 0 && <> {list(agents)} use them.</>} A change reaches a session when its agent next starts.
+      Playbooks the agent loads when a task calls for one, such as how to write release notes.
+      {agents.length > 0 && <span className="mt-1 block text-caption">Used by {list(agents)}.</span>}
     </>}>
       <div className="space-y-2.5">
         {q.isLoading && <Spinner />}

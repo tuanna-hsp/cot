@@ -413,6 +413,38 @@ func (s *Store) AddRunnerJoin(ctx context.Context, j *RunnerJoin) error {
 	return mapErr(err)
 }
 
+// ListRunnerJoins returns the invitations that have not expired, by name.
+func (s *Store) ListRunnerJoins(ctx context.Context) ([]RunnerJoin, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, users_json, created_by, expires_at FROM runner_joins WHERE expires_at >= ? ORDER BY name`, now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RunnerJoin{}
+	for rows.Next() {
+		var j RunnerJoin
+		var users string
+		if err := rows.Scan(&j.Name, &users, &j.CreatedBy, &j.ExpiresAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(users), &j.Users)
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// DeleteRunnerJoin cancels the invitation for a name.
+func (s *Store) DeleteRunnerJoin(ctx context.Context, name string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM runner_joins WHERE name=?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // TakeRunnerJoin returns and deletes the invitation for a token hash, if it
 // has not expired.
 func (s *Store) TakeRunnerJoin(ctx context.Context, tokenHash string) (*RunnerJoin, error) {

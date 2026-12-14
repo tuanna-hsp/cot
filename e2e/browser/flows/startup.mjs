@@ -21,18 +21,19 @@ export default async function ({ page, url, shot, step, errors, writeState }) {
   step("added a secret");
 
   await page.goto(url + "/settings/environments");
-  await page.getByRole("button", { name: "Snapshot", exact: true }).first().click();
+  await page.getByRole("button", { name: "Take snapshot", exact: true }).first().click();
   const snap = page.getByRole("dialog", { name: /^Snapshot/ });
   await snap.getByRole("button", { name: "Take snapshot" }).click();
   await snap.getByText("/root/.netrc", { exact: true }).waitFor({ timeout: 60000 });
   await shot("22-snapshot-refused");
   await snap.getByRole("button", { name: "Cancel" }).click();
   await page.reload();
+  await page.getByRole("button", { name: /^More for / }).first().click();
   await page.getByRole("button", { name: "Release lock" }).click();
-  await page.getByRole("button", { name: "Release lock" }).waitFor({ state: "detached" });
+  await page.getByText(/^Edited by /).waitFor({ state: "detached" });
   step("a refused snapshot names the file");
-  await page.getByRole("button", { name: "Startup script" }).first().click();
-  const edit = page.getByRole("dialog", { name: /^Startup script of/ });
+  await page.getByRole("button", { name: /^Change startup script of/ }).first().click();
+  const edit = page.getByRole("dialog", { name: /^Startup script for/ });
   await edit.getByLabel("Script").fill('echo "$COT_FIRST_START ${E2E_TEAM%-*} ${E2E_MINE%-*}" >>~/startup.txt\necho "key is $E2E_MINE"\nexit 7');
   await shot("22-startup-script");
   await edit.getByRole("button", { name: "Save" }).click();

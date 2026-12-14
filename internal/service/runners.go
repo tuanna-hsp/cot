@@ -82,6 +82,42 @@ func (s *Service) AddRunner(ctx context.Context, actor *store.User, req AddRunne
 	return inv, nil
 }
 
+// PendingRunner is an invitation that no machine has used yet.
+type PendingRunner struct {
+	Name      string   `json:"name"`
+	Users     []string `json:"users"`
+	CreatedBy string   `json:"created_by"`
+	ExpiresAt string   `json:"expires_at"`
+}
+
+// ListRunnerInvites lists the invitations that can still be used.
+func (s *Service) ListRunnerInvites(ctx context.Context, actor *store.User) ([]PendingRunner, error) {
+	if err := authz.Can(actor, authz.RunnerManage, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	js, err := s.Store.ListRunnerJoins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PendingRunner, 0, len(js))
+	for _, j := range js {
+		out = append(out, PendingRunner{Name: j.Name, Users: j.Users, CreatedBy: j.CreatedBy, ExpiresAt: j.ExpiresAt})
+	}
+	return out, nil
+}
+
+// CancelRunnerInvite makes an invitation's join command stop working.
+func (s *Service) CancelRunnerInvite(ctx context.Context, actor *store.User, name string) error {
+	if err := authz.Can(actor, authz.RunnerManage, authz.Resource{}); err != nil {
+		return err
+	}
+	if err := s.Store.DeleteRunnerJoin(ctx, name); err != nil {
+		return err
+	}
+	s.Audit.Record(ctx, actor.ID, "runner.invite_cancel", "runner", name, nil)
+	return nil
+}
+
 func (s *Service) checkUsers(ctx context.Context, users []string) ([]string, error) {
 	out := []string{}
 	for _, u := range users {

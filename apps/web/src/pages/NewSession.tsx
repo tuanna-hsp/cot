@@ -9,6 +9,7 @@ import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
 import { Button, cx, ErrorText, Inline, pillSelectCls, Spinner } from "../components/ui";
 import { settingsLink } from "./Settings";
+import { tip } from "../lib/keys";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
@@ -28,7 +29,7 @@ function rememberedRepos(env: string): RepoPick[] {
 // also when its settings change.
 export function modeChoices(m: NonNullable<HarnessOptions[string]["modes"]>) {
   const usual = m.availableModes.find((x) => x.id === m.currentModeId);
-  return [{ id: "", name: usual ? `${usual.name} (default)` : "Default mode" }, ...m.availableModes.filter((x) => x !== usual)];
+  return [{ id: "", name: usual ? usual.name : "Default mode" }, ...m.availableModes.filter((x) => x !== usual)];
 }
 
 // Sessions start from an environment's snapshot, so a new server needs both first.
@@ -117,6 +118,11 @@ export function NewSessionPage() {
     },
   });
   const submit = () => ready && !start.isPending && start.mutate();
+  const agentOption = (h: Harness) => (
+    <option key={h.id} value={h.id} disabled={!present(h)}>
+      {h.display_name.replace(/ \(test agent, no AI\)$/, " (no AI)")}{!present(h) ? " (not in this environment)" : connected(h) ? "" : " (not connected)"}
+    </option>
+  );
 
   if (snaps.isLoading || harnesses.isLoading || auth.isLoading || environments.isLoading) return <div className="h-full p-7 text-ink-soft md:railless:pt-14"><Spinner /></div>;
   return (
@@ -129,8 +135,7 @@ export function NewSessionPage() {
           </>
         ) : (
           <>
-            <h1 className="text-display text-balance">What should the agent work on?</h1>
-            <p className="mt-3 mb-7 text-pretty text-ink-soft">Each session gets its own private copy of the environment, so sessions never affect each other.</p>
+            <h1 className="mb-7 text-display text-balance">What should the agent work on?</h1>
             <ErrorText error={snaps.error ?? harnesses.error ?? auth.error} />
             <form
               className="space-y-3"
@@ -139,7 +144,16 @@ export function NewSessionPage() {
                 submit();
               }}
             >
-              <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
+              {/* Where it works: the environment, and the repositories in it. */}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-caption text-ink-soft">
+                  Environment
+                  <select className={cx(pillSelectCls, "text-label font-normal")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
+                    {envs.map((t) => <option key={t}>{t}</option>)}
+                  </select>
+                </label>
+                <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} />
+              </div>
               <div className="rounded-tile bg-raised p-2 shadow-hairline has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />
                 <textarea
@@ -160,6 +174,11 @@ export function NewSessionPage() {
                 <div className="flex items-end gap-2">
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                     <AttachButton onFiles={img.add} />
+                    {/* Who works and how: the agent, then its model and mode. */}
+                    <select aria-label="Agent" className={pillSelectCls} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)} {...tip("Agent")}>
+                      {agents.filter((h) => h.strategy !== "none").map(agentOption)}
+                      {agents.some((h) => h.strategy === "none") && <optgroup label="For testing">{agents.filter((h) => h.strategy === "none").map(agentOption)}</optgroup>}
+                    </select>
                     {options && (
                       <OptionSelects
                         config={options.config}
@@ -175,24 +194,6 @@ export function NewSessionPage() {
                     {start.isPending ? "Preparing…" : "Start session"}
                   </Button>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-1">
-                <label className="flex items-center gap-2 text-ink-soft">
-                  Agent
-                  <select className={cx(pillSelectCls, "text-label font-normal")} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
-                    {agents.map((h) => (
-                      <option key={h.id} value={h.id} disabled={!present(h)}>
-                        {h.display_name}{!present(h) ? " (not in this environment)" : connected(h) ? "" : " (not connected)"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 text-ink-soft">
-                  Environment
-                  <select className={cx(pillSelectCls, "text-label font-normal")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
-                    {envs.map((t) => <option key={t}>{t}</option>)}
-                  </select>
-                </label>
               </div>
               {agent && !connected(agent) && (
                 <p className="px-1 text-warning-text">

@@ -1,19 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment, type Runner } from "../lib/api";
+import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment, type Runner, type Secret } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, Inline, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
 
 // Which agents to install. Cot does not remove agents, so installed ones stay
 // ticked. The caller fills value once the list is known.
-function AgentChoice({ value, onChange, installed = [], disabled }: { value: string[]; onChange: (v: string[]) => void; installed?: string[]; disabled?: boolean }) {
+function AgentChoice({ value, onChange, installed = [], disabled, legend = true }: { value: string[]; onChange: (v: string[]) => void; installed?: string[]; disabled?: boolean; legend?: boolean }) {
   const q = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const agents = (q.data ?? []).filter(installable);
   return (
     <fieldset disabled={disabled}>
-      <legend className="mb-1.5 text-label">Agents</legend>
+      <legend className={legend ? "mb-1.5 text-label" : "sr-only"}>Agents</legend>
       <div className="grid grid-cols-2 gap-x-4 gap-y-2">
         {agents.map((h) => (
           <label key={h.id} className="flex items-center gap-2">
@@ -54,13 +54,13 @@ function AgentsModal({ t, onClose }: { t: Environment; onClose: () => void }) {
   return (
     <Modal title={`Agents in ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); install.mutate(); }}>
-        <p className="text-ink-soft">{q.data?.length ? "Updates the installed agents and adds the ones you select." : "Installs the current version of each agent you select."}</p>
-        {q.isLoading ? <Spinner /> : q.data && <AgentChoice value={value} onChange={setPicked} installed={q.data} disabled={install.isPending} />}
+        <p className="text-ink-soft">{q.data?.length ? "Updates the installed agents to their current versions, and installs the ones you add." : "Installs the current version of each agent you select."}</p>
+        {q.isLoading ? <Spinner /> : q.data && <AgentChoice value={value} onChange={setPicked} installed={q.data} disabled={install.isPending} legend={false} />}
         <ErrorText error={q.error ?? install.error} />
         {install.isPending && <p className="text-ink-soft">This takes a minute or two. You can close this window.</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>{install.isPending ? "Close" : "Cancel"}</Button>
-          <Button type="submit" variant="primary" busy={install.isPending} disabled={!value.length}>Install or update</Button>
+          <Button type="submit" variant="primary" busy={install.isPending} disabled={!value.length}>{q.data && value.every((a) => q.data.includes(a)) ? "Update agents" : "Install and update"}</Button>
         </div>
       </form>
     </Modal>
@@ -187,7 +187,7 @@ function StartupModal({ t, onClose }: { t: Environment; onClose: () => void }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["environments"] }); toast("Startup script saved"); onClose(); },
   });
   return (
-    <Modal title={`Startup script of ${t.name}`} onClose={onClose}>
+    <Modal title={`Startup script for ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <p className="text-ink-soft">Runs in the session's repository before the agent starts, in new sessions and again after a pause. Leave it empty for none.</p>
         <Field label="Script" hint={<>Bash. Use it to start what the project needs. <span className="font-mono">$COT_FIRST_START</span> is 1 in a new session. Everyone can read it: keep passwords in Settings → Secrets.</>}>
@@ -216,7 +216,7 @@ function NetworkModal({ t, onClose }: { t: Environment; onClose: () => void }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["environments"] }); toast("Network access saved"); onClose(); },
   });
   return (
-    <Modal title={`Network access of ${t.name}`} onClose={onClose}>
+    <Modal title={`Network for ${t.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <p className="text-ink-soft">Applies to new sessions, and to paused sessions when they resume. Sessions never reach this machine, the tailnet or each other.</p>
         <fieldset className="space-y-2">
@@ -284,6 +284,24 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
     onError: (e) => toast((e as Error).message, "error"),
   });
   const lockedByMe = t.lock_holder && t.lock_holder === me.data?.id;
+  const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
+  const secrets = useQuery({ queryKey: ["secrets"], queryFn: () => get<Secret[]>("/secrets"), enabled: isMaint });
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const ok = !["creating", "error"].includes(t.status);
+  const lockedOut = !!t.lock_holder && !lockedByMe;
+  const latest = snaps.data?.[snaps.data.length - 1];
+  const agentNames = latest?.agents?.map((id) => harnesses.data?.find((h) => h.id === id)?.display_name ?? id);
+  const secretCount = secrets.data?.filter((x) => x.scope === "environment" && x.environment === t.name).length;
+  const firstLine = t.startup_script.split("\n").find((l) => l.trim() && !l.startsWith("#"));
+  // One line per setting: what it is now, and a way to change it.
+  const setting = (label: string, value: ReactNode, change?: () => void, disabled?: boolean) => (
+    <div className="flex min-h-8 items-center gap-3">
+      <dt className="w-24 shrink-0 text-ink-soft sm:w-28">{label}</dt>
+      <dd className="min-w-0 flex-1 break-words">{value}</dd>
+      {isMaint && change && ok && <Button size="sm" variant="ghost" disabled={disabled} aria-label={`Change ${label.toLowerCase()} of ${t.name}`} onClick={change}>Change</Button>}
+    </div>
+  );
   return (
     <Card className="p-4">
       {agents && <AgentsModal t={t} onClose={() => setAgents(false)} />}
@@ -295,68 +313,85 @@ function EnvironmentCard({ t, onShell, onSnapshot }: { t: Environment; onShell: 
           They may still be working in this environment. Ask them first if you can.
         </ConfirmModal>
       )}
+      {removing && (
+        <ConfirmModal title={`Delete ${t.name}?`} action="Delete environment" onClose={() => setRemoving(false)}
+          run={() => del(`/environments/${t.name}`).then(() => { qc.invalidateQueries({ queryKey: ["environments"] }); qc.invalidateQueries({ queryKey: ["snapshots"] }); })}>
+          This deletes the environment and its snapshots. New sessions can no longer start from it.
+        </ConfirmModal>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-title">{t.name}</h2>
         {t.status === "creating" && <Badge status="creating" />}
         {t.status === "error" && <Badge status="error">Does not work</Badge>}
         <span className="font-mono text-code-small text-ink-soft">{t.image}</span>
-        {t.egress_mode === "allowlist" && <Badge status="allowlist" tone="neutral">Allowlisted network</Badge>}
         {runner && <Badge status={runner.status} tone={runner.status === "online" ? "neutral" : "warning"}>On {runner.name}{runner.status === "online" ? "" : ", offline"}</Badge>}
-        {t.lock_holder && (
-          <Badge status="locked">Edited by {t.lock_holder}</Badge>
-        )}
-        {isMaint && !["creating", "error"].includes(t.status) && (
-          <div className="ml-auto flex flex-wrap gap-1.5">
-            <Button size="sm" onClick={onShell} disabled={!!t.lock_holder && !lockedByMe}>Open shell</Button>
-            <Button size="sm" onClick={onSnapshot} disabled={!!t.lock_holder && !lockedByMe}>Snapshot</Button>
-            <Button size="sm" onClick={() => setStartup(true)}>Startup script</Button>
-            <Button size="sm" onClick={() => setNetwork(true)}>Network</Button>
-            <Button size="sm" onClick={() => navigate(`/settings/secrets#environment-${t.name}`)}>Secrets</Button>
-            <Button size="sm" onClick={() => setAgents(true)} disabled={!!t.lock_holder && !lockedByMe}>Agents</Button>
-            {lockedByMe && <Button size="sm" variant="ghost" onClick={() => unlock.mutate()}>Release lock</Button>}
-            {t.lock_holder && !lockedByMe && me.data?.role === "admin" && (
-              <Button size="sm" variant="ghost" onClick={() => setBreaking(true)}>
-                Break lock
-              </Button>
+        {t.lock_holder && <Badge status="locked">Edited by {t.lock_holder}</Badge>}
+        {isMaint && (
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {ok && <Button size="sm" onClick={onShell} disabled={lockedOut}>Open shell</Button>}
+            {ok && <Button size="sm" onClick={onSnapshot} disabled={lockedOut}>Take snapshot</Button>}
+            {t.status === "error" && <Button size="sm" variant="danger" onClick={() => setRemoving(true)}>Delete</Button>}
+            {t.status !== "error" && (
+              <Popover label={`More for ${t.name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5"
+                buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
+                button={<svg className="size-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden><circle cx="3.5" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="12.5" cy="8" r="1.2" /></svg>}>
+                {(close) => (
+                  <>
+                    {lockedByMe && <button type="button" className={menuItemCls} onClick={() => { close(); unlock.mutate(); }}>Release lock</button>}
+                    {t.lock_holder && !lockedByMe && me.data?.role === "admin" && <button type="button" className={menuItemCls} onClick={() => { close(); setBreaking(true); }}>Break lock…</button>}
+                    <button type="button" className={cx(menuItemCls, "text-danger-text")} disabled={lockedOut} onClick={() => { close(); setRemoving(true); }}>Delete…</button>
+                  </>
+                )}
+              </Popover>
             )}
           </div>
         )}
       </div>
-      {t.status === "error" && <p className="mt-2 text-ink-soft"><Inline text={`Its creation was interrupted or its files are missing. Delete it with \`cot environment rm ${t.name}\` and create it again.`} /></p>}
-      <div className="mt-3 grid gap-4 md:grid-cols-2">
+      {t.status === "error" && <p className="mt-2 text-ink-soft">Its creation was interrupted or its files are missing. Delete it and create it again.</p>}
+      {t.status !== "error" && <div className="mt-3 grid gap-x-6 gap-y-4 md:grid-cols-2">
         <div>
           <div className="mb-1.5 text-label">Snapshots</div>
-          {snaps.data?.length === 0 && <p className="text-caption text-ink-soft">None yet.</p>}
+          {snaps.data?.length === 0 && <p className="text-caption text-ink-soft">None yet. Take one to let sessions start from this environment.</p>}
           <ul className="space-y-1">
             {snaps.data?.slice().reverse().map((s) => (
               <li key={s.id} className="flex items-baseline gap-2">
                 <span className="font-mono">@{s.label}</span>
                 <span className="truncate text-ink-soft">{s.notes}</span>
+                {s === latest && <span className="shrink-0 text-caption text-ink-medium" title="New sessions start from this snapshot">new sessions</span>}
                 <span className="ml-auto shrink-0 text-caption text-ink-soft">{s.created_by_user_id} · {timeAgo(s.created_at)}</span>
               </li>
             ))}
           </ul>
         </div>
-        <div>
-          <div className="mb-1.5 text-label">Maintainers</div>
-          <div className="flex flex-wrap gap-1.5">
-            {t.maintainers.map((m) => (
-              <span key={m} className="inline-flex items-center gap-1 rounded-pill bg-fill px-2.5 py-0.5 text-caption text-ink-medium">
-                {m}
-                {isMaint && t.maintainers.length > 1 && (
-                  <button className="rounded-pill text-ink-soft hover:text-danger-text" onClick={() => maint.mutate({ user: m, add: false })} aria-label={`Remove ${m}`}>✕</button>
-                )}
-              </span>
-            ))}
+        <dl className="text-body">
+          {setting("Network", t.egress_mode === "allowlist" ? `Only ${t.egress_allow.length} host${t.egress_allow.length === 1 ? "" : "s"}` : "Anywhere", () => setNetwork(true))}
+          {setting("Agents", agentNames ? (agentNames.length ? agentNames.join(", ") : "None") : <span className="text-ink-soft">Not recorded in this snapshot</span>, () => setAgents(true), lockedOut)}
+          {setting("Startup script", firstLine ? <span className="font-mono text-code-small">{firstLine}</span> : <span className="text-ink-soft">None</span>, () => setStartup(true))}
+          {isMaint && setting("Secrets", secretCount === undefined ? "" : secretCount === 0 ? <span className="text-ink-soft">None</span> : `${secretCount}`, () => navigate(`/settings/secrets#environment-${t.name}`))}
+          <div className="flex min-h-8 items-start gap-3 pt-1">
+            <dt className="w-24 shrink-0 pt-0.5 text-ink-soft sm:w-28">Maintainers</dt>
+            <dd className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {t.maintainers.map((m) => (
+                <span key={m} className="inline-flex items-center gap-1 rounded-pill bg-fill px-2.5 py-0.5 text-caption text-ink-medium">
+                  {m}
+                  {isMaint && t.maintainers.length > 1 && (
+                    <button className="rounded-pill text-ink-soft hover:text-danger-text" onClick={() => maint.mutate({ user: m, add: false })} aria-label={`Remove ${m}`}>✕</button>
+                  )}
+                </span>
+              ))}
+              {isMaint && (adding ? (
+                <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (addM) maint.mutate({ user: addM, add: true }, { onSuccess: () => setAdding(false) }); }}>
+                  <input autoFocus className={cx(inputCls, "h-7 w-40 py-0")} aria-label="User id" placeholder="User id" value={addM} onChange={(e) => setAddM(e.target.value)}
+                    onKeyDown={(e) => e.key === "Escape" && setAdding(false)} />
+                  <Button size="sm" type="submit">Add</Button>
+                </form>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => setAdding(true)}>Add maintainer</Button>
+              ))}
+            </dd>
           </div>
-          {isMaint && (
-            <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (addM) maint.mutate({ user: addM, add: true }); }}>
-              <input className={cx(inputCls, "h-7 py-0")} placeholder="Add a maintainer by user id" value={addM} onChange={(e) => setAddM(e.target.value)} />
-              <Button size="sm" type="submit">Add</Button>
-            </form>
-          )}
-        </div>
-      </div>
+        </dl>
+      </div>}
     </Card>
   );
 }
@@ -375,9 +410,9 @@ export function EnvironmentsPage() {
       <div className="flex h-full flex-col">
         <div data-tauri-drag-region="deep" className={barCls}>
           <h1 className="text-title">Environment {shell}</h1>
-          <span className="text-ink-soft">You hold the edit lock while this shell is open. Snapshot when you're done.</span>
+          <span className="text-ink-soft">You hold the edit lock while this shell is open. Take a snapshot when you're done.</span>
           <div className="ml-auto flex gap-2">
-            <Button size="sm" onClick={() => setSnap(q.data?.find((t) => t.name === shell) ?? null)}>Snapshot</Button>
+            <Button size="sm" onClick={() => setSnap(q.data?.find((t) => t.name === shell) ?? null)}>Take snapshot</Button>
             <Button size="sm" variant="ghost" onClick={() => { setShell(null); qc.invalidateQueries({ queryKey: ["environments"] }); }}>Close</Button>
           </div>
         </div>
@@ -389,7 +424,7 @@ export function EnvironmentsPage() {
   return (
     <Page
         title="Environments"
-        subtitle="Linux setups with your project's tools, shared by the team. A new session gets a copy of the latest snapshot."
+        subtitle="Linux setups with your project's tools, shared by the team. New sessions start from the latest snapshot."
         actions={<Button variant="primary" onClick={() => setOpen(true)}>New environment</Button>}
       >
       <div className="space-y-2.5">

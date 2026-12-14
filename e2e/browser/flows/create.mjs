@@ -88,7 +88,7 @@ export default async function ({ page, url, shot, step, writeState }) {
   writeState("session-url", sessionURL);
 
   await page.getByRole("link", { name: "Terminal" }).click();
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.type("id && ls ~ && echo TB-$((6*7))\n");
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-42"), null, { timeout: 20000 });
@@ -146,7 +146,7 @@ export default async function ({ page, url, shot, step, writeState }) {
   step("a finished session is marked until it is opened; renamed it");
 
   await page.keyboard.press("Control+Backquote");
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.press("Control+Backquote"); // from inside the shell
   await page.getByTestId("terminal").waitFor({ state: "detached" });

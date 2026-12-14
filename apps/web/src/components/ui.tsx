@@ -134,7 +134,8 @@ export const inputCls = "w-full rounded-tile bg-raised px-3 py-1.5 text-body tex
 
 // A select that looks like a quiet pill.
 export const pillSelectCls =
-  "h-7 max-w-48 truncate rounded-pill bg-fill px-2.5 text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60";
+  // As wide as the chosen option, not the longest one.
+  "h-7 max-w-48 truncate rounded-pill bg-fill px-2.5 [field-sizing:content] text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60";
 
 export const floatCls = "rounded-card bg-raised text-ink shadow-float";
 
@@ -395,9 +396,9 @@ export function ErrorText({ error }: { error: unknown }) {
 // Two-tone: what is the case, then what to do about it.
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="max-w-xl py-4">
-      <p className="text-lead">{title} <span className="text-ink-soft">{children}</span></p>
-      {action && <div className="mt-5">{action}</div>}
+    <div className="max-w-xl py-2">
+      <p>{title} <span className="text-ink-soft">{children}</span></p>
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
 }

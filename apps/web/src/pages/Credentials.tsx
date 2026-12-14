@@ -14,11 +14,11 @@ const broken = (c: Conn) => c.status === "expired" || c.status === "error";
 
 // One line: whose it is and whether it works.
 function meta(h: AuthStatus, c: Conn) {
-  const fix = h.login_cmd ? "Sign in again" : "Replace it";
+  const fix = "Reconnect it";
   const parts = [c.account_label];
   if (c.status === "expired") parts.push(`${fix} to keep using it`);
   else if (c.status === "error") parts.push(`It was rejected the last time it was used. ${fix}`);
-  else if (c.status === "ok" && c.last_verified_at) parts.push(`worked ${timeAgo(c.last_verified_at)}`);
+  else if (c.status === "ok" && c.last_verified_at) parts.push(`last used ${timeAgo(c.last_verified_at)}`);
   else {
     if (c.updated_at) parts.push(`added ${timeAgo(c.updated_at)}`);
     if (c.status === "unverified") parts.push(h.id === "gh" ? "checked when you next pick a repository" : h.checkable ? "" : h.acp_command ? "checked when the agent next uses it" : "checked when a tool next uses it");
@@ -91,9 +91,7 @@ function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => 
         <p className="truncate text-caption text-ink-soft">{meta(h, c)}</p>
         <PlanMeters a={h} className="mt-1" />
       </div>
-      {h.login_cmd
-        ? <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={signIn}>{broken(c) ? "Sign in" : "Sign in again"}</Button>
-        : <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={replace}>Replace</Button>}
+      <Button size="sm" variant={broken(c) ? "primary" : "secondary"} onClick={h.login_cmd ? signIn : replace}>Reconnect</Button>
       <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
         {(close) => (
           <>
@@ -154,22 +152,25 @@ export function CredentialsPage() {
           ))}
         </div>
       )}
-      {rest.length > 0 && (
-        <>
-          <h2 className="mt-6 mb-2 text-label text-ink-soft">{connected.length ? "Add" : "Connect agents and tools"}</h2>
+      {rest.length > 0 && [
+        { name: "Agents", title: connected.length ? "Add an agent" : "Connect an agent", list: rest.filter((h) => h.acp_command) },
+        { name: "Keys and tools", title: connected.length ? "Add a key or tool" : "Connect a key or tool", list: rest.filter((h) => !h.acp_command) },
+      ].map((g) => g.list.length > 0 && (
+        <section key={g.name}>
+          <h2 className="mt-6 mb-2 text-label text-ink-soft">{g.title}</h2>
           <div className="flex flex-wrap gap-2">
-            {rest.map((h) => (
+            {g.list.map((h) => (
               <button key={h.id} type="button" onClick={() => setConnecting({ h })}
                 className="inline-flex items-center gap-2.5 rounded-tile bg-raised py-1.5 pr-3 pl-1.5 text-label shadow-hairline transition-shadow duration-150 hover:shadow-float">
                 <BrandIcon id={h.id} name={h.display_name} size="sm" />
                 {h.display_name}
-                {h.optional && <span className="text-caption font-normal text-ink-soft">optional</span>}
+                {h.optional && <span className="text-caption font-normal text-ink-soft" title={`${h.display_name} also works with the keys above`}>not required</span>}
                 <span aria-hidden className="text-ink-soft">+</span>
               </button>
             ))}
           </div>
-        </>
-      )}
+        </section>
+      ))}
       {connecting && (
         <ConnectModal h={connecting.h} replace={connecting.replace} onClose={() => setConnecting(null)}
           signIn={() => { setSigningIn(connecting.h); setConnecting(null); }} />

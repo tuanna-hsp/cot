@@ -250,6 +250,16 @@ function DiffTotals({ diffs }: { diffs: ToolContent[] }) {
 const stepCls =
   "-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-code px-2 py-1 text-left text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:cursor-default";
 
+// Some agents title a step only by its kind ("read"): name the file too.
+function toolTitle(t: Tool) {
+  const title = t.title || t.kind || "Tool call";
+  const v = (typeof t.raw_input === "object" && t.raw_input ? t.raw_input : {}) as Record<string, unknown>;
+  const path = [v.file_path, v.filePath, v.path].find((x): x is string => typeof x === "string" && x !== "");
+  const bare = /^[a-z_]+$/i.test(title);
+  const word = bare ? title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, " ") : title;
+  return bare && path ? `${word} ${path}` : word;
+}
+
 // A quiet line while closed; its output is a machine panel.
 function ToolCard({ tool }: { tool: Tool }) {
   const diffs = useMemo(() => tool.content?.filter((c) => c.type === "diff") ?? [], [tool.content]);
@@ -263,7 +273,7 @@ function ToolCard({ tool }: { tool: Tool }) {
         aria-expanded={isOpen} disabled={empty} onClick={() => setOpen(!isOpen)}
       >
         <StatusDot status={tool.status} />
-        <span className="min-w-0 truncate">{tool.title || tool.kind || "Tool call"}</span>
+        <span className="min-w-0 truncate">{toolTitle(tool)}</span>
         {!empty && <Chevron open={isOpen} />}
         <span className="ml-auto shrink-0 pl-2 text-caption">
           {tool.status && statusWord[tool.status]} {diffs.length > 0 && <DiffTotals diffs={diffs} />}
@@ -300,7 +310,11 @@ function toRows(items: Item[]): Row[] {
     for (let j = i; isRoutine(items[i]) && j < items.length && (isRoutine(items[j]) || isFiller(items[j])); j++) {
       if (isRoutine(items[j])) { n++; end = j; }
     }
+    const last = rows[rows.length - 1];
     if (n >= FOLD) rows.push({ at: i, steps: items.slice(i, end + 1) });
+    // One thought after another reads as one.
+    else if (items[i].t === "thought" && last && "item" in last && last.item.t === "thought")
+      last.item = { ...last.item, text: `${last.item.text}\n\n${(items[i] as Extract<Item, { t: "thought" }>).text}` };
     else rows.push({ at: i, item: items[i] });
     if (n >= FOLD) i = end;
   }
@@ -321,7 +335,8 @@ function Steps({ items }: { items: Item[] }) {
       </button>
       {open && (
         <div className="mt-1 ml-0.75 flex flex-col gap-1 border-l border-line pl-4">
-          {items.map((it) => it.t === "tool" ? <ToolCard key={it.key} tool={it.tool} /> : it.t === "thought" ? <Thought key={it.key} text={it.text} /> : null)}
+          {/* Thoughts between looking-around steps only interrupt them. */}
+          {items.map((it) => it.t === "tool" ? <ToolCard key={it.key} tool={it.tool} /> : null)}
         </div>
       )}
     </div>

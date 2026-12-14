@@ -141,6 +141,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListRunners(r.Context(), u)
 	}))
+	m.HandleFunc("GET "+v+"/runner-invites", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.ListRunnerInvites(r.Context(), u)
+	}))
+	m.HandleFunc("DELETE "+v+"/runner-invites/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.CancelRunnerInvite(r.Context(), u, r.PathValue("name"))
+	}))
 	m.HandleFunc("POST "+v+"/runners", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req service.AddRunnerReq
 		if err := decode(r, &req); err != nil {

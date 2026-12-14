@@ -18,7 +18,7 @@ export default async function ({ page, url, shot, step, readState }) {
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=agent-message]").length >= 5, null, { timeout: 30000 });
   step("a message resumed the paused session");
   await page.getByRole("link", { name: "Terminal" }).click();
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.type("cd && git init -q wip && echo x > wip/f && ls && echo TB-$((6*7))\n");
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-42"), null, { timeout: 20000 });

@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { terminalURL, type TerminalKind } from "../lib/api";
 import { onThemeChange, terminalTheme } from "../lib/theme";
 import { Button } from "./ui";
+import { PanelBar } from "./SidePanel";
 import { forCot } from "../lib/keys";
 
 // Links that programs print open in a new tab, web addresses only.
@@ -15,7 +16,8 @@ function openLink(_: MouseEvent, uri: string) {
 // A browser terminal over cotd's WebSocket PTY bridge. The shell of a session
 // keeps running when this closes; the next one continues it. A sign-in
 // ("login") runs once; onExit gets its exit code.
-export function Terminal({ kind, name, root, onExit }: { kind: TerminalKind; name: string; root?: boolean; onExit?: (code: number) => void }) {
+// With a title it is a side panel, which says only what is wrong.
+export function Terminal({ kind, name, root, title, onExit }: { kind: TerminalKind; name: string; root?: boolean; title?: string; onExit?: (code: number) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
@@ -93,26 +95,25 @@ export function Terminal({ kind, name, root, onExit }: { kind: TerminalKind; nam
     };
   }, [kind, name, root, gen]);
 
+  const status = state === "open" ? null : state === "connecting" ? "Connecting…" : `Disconnected${reason ? ` (${reason})` : ""}`;
+  const again = state === "closed" && <Button size="sm" className="ml-auto" onClick={() => setGen((g) => g + 1)}>{kind === "login" ? "Start again" : reason.startsWith("exit") ? "New terminal" : "Reconnect"}</Button>;
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between min-h-11 gap-3 py-1.5 pr-2 pl-4 text-caption text-ink-soft">
-        <span>
-          {state === "open" ? (
-            <><span className="text-live" aria-hidden>●</span> connected</>
-          ) : state === "connecting" ? (
-            "connecting…"
-          ) : (
-            <span>disconnected{reason ? ` (${reason})` : ""}</span>
-          )}
-          {kind !== "login" && (
-            <span className="ml-3">
-              {root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}
-            </span>
-          )}
-        </span>
-        {state === "closed" && <Button size="sm" onClick={() => setGen((g) => g + 1)}>{kind === "login" ? "Start again" : reason.startsWith("exit") ? "New terminal" : "Reconnect"}</Button>}
-      </div>
-      <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-tile bg-terminal shadow-machine" ref={el} data-testid="terminal" />
+      {title ? (
+        <PanelBar title={title}>
+          {status && <span className="text-caption text-ink-soft">{status}</span>}
+          {again}
+        </PanelBar>
+      ) : (
+        <div className="flex min-h-11 items-center gap-3 py-1.5 pr-2 pl-4 text-caption text-ink-soft">
+          <span>
+            {status ?? <><span className="text-live" aria-hidden>●</span> Connected</>}
+            {kind !== "login" && <span className="ml-3">{root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}</span>}
+          </span>
+          {again}
+        </div>
+      )}
+      <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-tile bg-terminal shadow-machine" ref={el} data-testid="terminal" data-state={state} />
     </div>
   );
 }

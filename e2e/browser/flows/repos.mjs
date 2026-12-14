@@ -79,7 +79,7 @@ export default async function ({ page, url, shot, step }) {
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\nmine");
   await page.getByRole("link", { name: "Terminal" }).click();
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.type("cat ~/app/echo-1.txt; echo theirs > ~/app/echo-1.txt; echo TB-$((6*7))\n");
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-42"), null, { timeout: 20000 });
@@ -111,7 +111,7 @@ export default async function ({ page, url, shot, step }) {
   await shot("13-asked-the-agent");
   // So do what a real agent does, in the terminal.
   await page.getByRole("link", { name: "Terminal" }).click();
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.type("clear; cd ~/app && git add -A && git commit -qm 'Add a file' && git push -q -u origin HEAD; git branch --show-current; echo TB-$((6*8))\n");
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-48"), null, { timeout: 30000 });

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { del, get, post, put, type Runner, type RunnerInvite, type User } from "../lib/api";
+import { del, get, post, put, type PendingRunner, type Runner, type RunnerInvite, type User } from "../lib/api";
 import { Badge, Button, Card, ConfirmModal, CopyButton, Empty, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
 // Who may use a runner: everyone, or the users ticked.
@@ -35,7 +35,7 @@ function AddRunnerModal({ onClose }: { onClose: () => void }) {
   const [users, setUsers] = useState<string[]>([]);
   const add = useMutation({
     mutationFn: () => post<RunnerInvite>("/runners", { name, users }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["runners"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["runners"] }); qc.invalidateQueries({ queryKey: ["runner-invites"] }); },
   });
   const inv = add.data;
   if (inv) {
@@ -104,6 +104,8 @@ export function RunnersPage() {
   const [access, setAccess] = useState<Runner | null>(null);
   const [removing, setRemoving] = useState<Runner | null>(null);
   const remote = q.data?.filter((r) => r.mode === "remote") ?? [];
+  const pending = useQuery({ queryKey: ["runner-invites"], queryFn: () => get<PendingRunner[]>("/runner-invites"), refetchInterval: 10_000 });
+  const [cancelling, setCancelling] = useState<string | null>(null);
   return (
     <Page title="Runners" subtitle="The machines that run sessions." actions={<Button variant="primary" onClick={() => setAdding(true)}>Add runner</Button>}>
       {q.isLoading && <Spinner />}
@@ -133,7 +135,31 @@ export function RunnersPage() {
           ))}
         </Card>
       )}
-      {q.data && remote.length === 0 && (
+      {!!pending.data?.length && (
+        <section className="mt-6">
+          <h2 className="mb-2 text-title">Waiting to join</h2>
+          <Card className="divide-y divide-line">
+            {pending.data.map((p) => (
+              <div key={p.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-60">
+                  <span className="text-label">{p.name}</span>
+                  <p className="mt-0.5 text-caption text-ink-soft">
+                    {[`invited by ${p.created_by}`, p.users?.length ? `for ${p.users.join(", ")}` : "for everyone", `the join command works until ${new Date(p.expires_at).toLocaleString()}`].join(" · ")}
+                  </p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => setCancelling(p.name)}>Cancel invitation</Button>
+              </div>
+            ))}
+          </Card>
+        </section>
+      )}
+      {cancelling && (
+        <ConfirmModal title={`Cancel the invitation for ${cancelling}?`} action="Cancel invitation" onClose={() => setCancelling(null)}
+          run={() => del(`/runner-invites/${cancelling}`).then(() => qc.invalidateQueries({ queryKey: ["runner-invites"] }))}>
+          Its join command stops working. You can invite the machine again.
+        </ConfirmModal>
+      )}
+      {q.data && remote.length === 0 && !pending.data?.length && (
         <div className="mt-4">
           <Empty title="No other machines yet">
             Add a runner to run sessions on another Linux machine in your tailnet, such as one with more memory or a GPU.

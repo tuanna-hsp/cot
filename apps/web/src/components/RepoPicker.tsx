@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { get, type EnvRepo, type GitHubRepo, type RepoPick } from "../lib/api";
-import { Button, CloseIcon, cx, floatCls, IconButton, inputCls, Spinner, timeAgo } from "./ui";
+import { Button, CloseIcon, cx, floatCls, IconButton, inputCls, Spinner } from "./ui";
 import { settingsLink } from "../pages/Settings";
 
 const ghName = (url?: string) => url?.match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
@@ -65,7 +65,7 @@ export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; v
   const envRows = env.map((r) => ({ pick: envPick(r), note: ghName(r.remote) ? r.path.replace("/home/dev/", "~/") : r.branch ?? "" }));
   const inEnv = new Set(envRows.map((r) => pickKey(r.pick)));
   const hubRows = (repos.data ?? [])
-    .map((r) => ({ pick: { repo: r.full_name } as RepoPick, note: [r.private && "private", r.pushed_at && timeAgo(r.pushed_at)].filter(Boolean).join(" · ") }))
+    .map((r) => ({ pick: { repo: r.full_name } as RepoPick, note: "" }))
     .filter((r) => !inEnv.has(pickKey(r.pick)));
   const match = (r: { pick: RepoPick; note: string }) => !needle || label(r.pick).toLowerCase().includes(needle) || r.note.toLowerCase().includes(needle);
   const typed = q.trim();
@@ -76,7 +76,7 @@ export function RepoPicker({ env, value, onChange, github }: { env: EnvRepo[]; v
     <label key={pickKey(r.pick)} className="flex cursor-pointer items-center gap-2.5 rounded-code px-2.5 py-1.5 hover:bg-fill">
       <input type="checkbox" checked={picked.has(pickKey(r.pick))} onChange={() => toggle(r.pick)} />
       <span className="min-w-0 flex-1 truncate">{label(r.pick)}</span>
-      <span className="shrink-0 text-caption text-ink-soft">{r.note}</span>
+      {r.note && <span className="shrink-0 text-caption text-ink-soft">{r.note}</span>}
     </label>
   );
   const head = (t: string) => <div className="px-2.5 pt-2.5 pb-1 text-caption font-medium text-ink-soft">{t}</div>;

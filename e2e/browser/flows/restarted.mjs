@@ -9,7 +9,7 @@ export default async function ({ page, url, step, readState }) {
   await page.getByLabel("Message", { exact: true }).press("Enter");
   await page.waitForFunction((n) => document.querySelectorAll("[data-testid=agent-message]").length > n, before, { timeout: 90000 });
   await page.getByRole("link", { name: "Terminal" }).click();
-  await page.getByText("● connected").waitFor({ timeout: 30000 });
+  await page.locator("[data-testid=terminal][data-state=open]").waitFor({ timeout: 30000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.type("clear; tr '\\n' ',' <~/startup.txt; echo TB-$((6*9))\n");
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal]")?.innerText.includes("TB-54"), null, { timeout: 20000 });

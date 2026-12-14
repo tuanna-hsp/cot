@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, post, put, type User } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, Button, Card, ConfirmModal, ErrorText, Field, inputCls, Modal, Page, Spinner, useToast } from "../components/ui";
+import { Badge, Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, menuItemCls, Modal, Page, Popover, Spinner, useToast } from "../components/ui";
 
 function AddUserModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -108,34 +108,35 @@ export function UsersPage() {
           <table className="w-full">
             <thead className="text-left text-caption text-ink-soft">
               <tr className="border-b border-line">
-                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Unix uid</th><th className="px-4 py-2 font-medium">Tailscale</th><th className="px-4 py-2 font-medium">Running at once</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Status</th><th />
+                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Tailscale login</th><th className="px-4 py-2 font-medium whitespace-nowrap">Sessions at once</th><th />
               </tr>
             </thead>
             <tbody>
               {q.data?.map((u) => (
                 <tr key={u.id} className="border-b border-line last:border-0">
-                  <td className="px-4 py-2"><div>{u.display_name || u.id}</div><div className="text-caption text-ink-soft">{u.id}{u.git_email ? ` · ${u.git_email}` : ""}</div></td>
-                  <td className="px-4 py-2 font-mono text-ink-medium">{u.unix_uid ?? "—"}</td>
-                  <td className="px-4 py-2 text-ink-medium">
-                    {u.tailscale_login}
-                    {u.status === "active" && <Button size="sm" variant="ghost" aria-label={`Set the Tailscale login of ${u.id}`} onClick={() => setTailscale(u)}>{u.tailscale_login ? "Edit" : "Set"}</Button>}
-                  </td>
-                  <td className="px-4 py-2 text-ink-medium">
-                    {u.max_running_sandboxes || "No limit"}
-                    {u.status === "active" && <Button size="sm" variant="ghost" aria-label={`Set how many sessions ${u.id} may run`} onClick={() => setCap(u)}>Edit</Button>}
+                  <td className="px-4 py-2">
+                    <div className="flex items-center gap-2">{u.display_name || u.id}{u.status !== "active" && <Badge status={u.status} tone="neutral">{u.status.charAt(0).toUpperCase() + u.status.slice(1)}</Badge>}</div>
+                    <div className="text-caption text-ink-soft">{[u.id, u.unix_uid != null && `uid ${u.unix_uid}`, u.git_email].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td className="px-4 py-2"><Badge status={u.role} /></td>
-                  <td className="px-4 py-2 text-ink-soft">{u.status}</td>
-                  <td className="px-4 py-2 text-right">
-                    {u.status === "active" && u.id !== me.data?.id && (
-                      <div className="flex justify-end gap-1.5">
-                        <Button size="sm" variant="ghost" onClick={() => role.mutate({ id: u.id, role: u.role === "admin" ? "member" : "admin" })}>
-                          Make {u.role === "admin" ? "member" : "admin"}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setLeaving(u.id)}>
-                          Offboard
-                        </Button>
-                      </div>
+                  <td className="px-4 py-2">{u.tailscale_login || <span className="text-ink-soft">Not set</span>}</td>
+                  <td className="px-4 py-2 tabular-nums">{u.max_running_sandboxes || <span className="text-ink-soft">No limit</span>}</td>
+                  <td className="px-2 py-2 text-right">
+                    {u.status === "active" && (
+                      <Popover label={`Change ${u.id}`} panelClass="top-full right-0 mt-1 w-52 p-1.5"
+                        buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
+                        button={<svg className="size-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden><circle cx="3.5" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="12.5" cy="8" r="1.2" /></svg>}>
+                        {(close) => (
+                          <>
+                            <button type="button" className={menuItemCls} onClick={() => { close(); setTailscale(u); }}>Set Tailscale login…</button>
+                            <button type="button" className={menuItemCls} onClick={() => { close(); setCap(u); }}>Set session limit…</button>
+                            {u.id !== me.data?.id && <>
+                              <button type="button" className={menuItemCls} onClick={() => { close(); role.mutate({ id: u.id, role: u.role === "admin" ? "member" : "admin" }); }}>Make {u.role === "admin" ? "member" : "admin"}</button>
+                              <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setLeaving(u.id); }}>Offboard…</button>
+                            </>}
+                          </>
+                        )}
+                      </Popover>
                     )}
                   </td>
                 </tr>

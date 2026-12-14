@@ -53,3 +53,14 @@ export function SidePanel({ width, change, className, children }: {
     </section>
   );
 }
+
+// The top row of a panel: its name, then its own controls. On wide screens it
+// leaves room on the right for the page's panel buttons, which sit over it.
+export function PanelBar({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center gap-2 py-1.5 pr-2 pl-4 xl:pr-[calc(var(--panel-buttons,7rem)+1.25rem)]">
+      <h2 className="shrink-0 text-title">{title}</h2>
+      {children}
+    </div>
+  );
+}

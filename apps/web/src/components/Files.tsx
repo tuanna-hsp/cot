@@ -1,3 +1,4 @@
+import { PanelBar } from "./SidePanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
@@ -65,7 +66,6 @@ function NewFileModal({ s, onClose, onMade }: { s: Session; onClose: () => void;
 }
 
 function FileList({ s, current, onOpen }: { s: Session; current: string; onOpen: (path: string) => void }) {
-  const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["tree", s.id],
     // A paused session has no files to list: resume it.
@@ -75,7 +75,6 @@ function FileList({ s, current, onOpen }: { s: Session; current: string; onOpen:
   const entries = useMemo(() => (q.data ? fileEntries(q.data.list, q.data.cwd) : []), [q.data]);
   const tree = useMemo(() => fileTree(entries), [entries]);
   const [find, setFind] = useState("");
-  const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const label = entries.find((e) => e.path === current)?.label;
   useEffect(() => { if (label) setOpen((o) => new Set([...o, ...foldersOf(label)])); }, [label]);
@@ -89,13 +88,12 @@ function FileList({ s, current, onOpen }: { s: Session; current: string; onOpen:
   const row = { session: s.id, current, onOpen };
   return (
     <div className="flex h-full flex-col">
-      <div className="flex min-h-11 items-center gap-1.5 px-2 py-1.5">
-        <input type="search" aria-label="Find a file" placeholder="Find a file" className={cx(inputCls, "min-w-0 flex-1 py-1!")} value={find} onChange={(e) => setFind(e.target.value)}
+      <div className="px-2 pb-1.5">
+        <input type="search" aria-label="Find a file" placeholder="Find a file" className={cx(inputCls, "py-1!")} value={find} onChange={(e) => setFind(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && found[0]) onOpen(found[0].path);
             if (e.key === "Escape") { e.preventDefault(); setFind(""); }
           }} />
-        <Button size="sm" disabled={!q.data} onClick={() => setCreating(true)}>New…</Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-0.5 pb-2" data-testid="file-list">
         {q.isLoading && <p className="flex items-center gap-2 px-1.5 py-1 text-ink-soft"><Spinner /> {s.workspace_status === "running" ? "Looking for files…" : "Opening the environment…"}</p>}
@@ -110,7 +108,6 @@ function FileList({ s, current, onOpen }: { s: Session; current: string; onOpen:
         ) : <Tree f={tree} depth={0} open={open} toggle={toggle} {...row} />}
         {!needle && entries.length >= LISTED && <p className="px-1.5 py-1 text-caption text-ink-soft">Cot lists the first {LISTED} files of a repository. Open others in the terminal.</p>}
       </div>
-      {creating && <NewFileModal s={s} onClose={() => setCreating(false)} onMade={(p) => { qc.invalidateQueries({ queryKey: ["tree", s.id] }); onOpen(p); }} />}
     </div>
   );
 }
@@ -186,12 +183,18 @@ function OpenFile({ s, path, onBack }: { s: Session; path: string; onBack: () =>
 // Browse and edit the files of a session. A wide panel shows the list next to
 // the file, a narrow one shows one of them.
 export function FilesPanel({ s }: { s: Session }) {
+  const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const file = params.get("file") ?? "";
   const open = (path: string) => setParams(path ? { file: path } : {});
+  const [creating, setCreating] = useState(false);
   return (
-    <div className="@container h-full" data-testid="files">
-      <div className="flex h-full">
+    <div className="@container flex h-full flex-col" data-testid="files">
+      <PanelBar title="Files">
+        <Button size="sm" className="ml-auto" onClick={() => setCreating(true)}>New file…</Button>
+      </PanelBar>
+      {creating && <NewFileModal s={s} onClose={() => setCreating(false)} onMade={(p) => { qc.invalidateQueries({ queryKey: ["tree", s.id] }); open(p); }} />}
+      <div className="flex min-h-0 flex-1">
         <div className={cx("min-w-0 flex-1 @2xl:block @2xl:w-60 @2xl:flex-none", file && "hidden")}><FileList s={s} current={file} onOpen={open} /></div>
         {file ? <div className="min-w-0 flex-1"><OpenFile key={file} s={s} path={file} onBack={() => open("")} /></div>
           : <p className="hidden flex-1 px-4 py-3 text-ink-soft @2xl:block">Choose a file to read or edit it.</p>}

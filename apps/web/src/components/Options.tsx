@@ -10,8 +10,11 @@ export const choosable = (config?: ConfigOption[]) =>
 
 type Choice = { value: string; name: string; description?: string };
 
+// Agents name the top effort "Xhigh".
+const plain = (c: Choice): Choice => (/^xhigh$/i.test(c.name) ? { ...c, name: "Extra high" } : c);
+
 function flat(o: ConfigOption): Choice[] {
-  return (o.options ?? []).flatMap((x) => ("options" in x ? x.options : [x]));
+  return (o.options ?? []).flatMap((x) => ("options" in x ? x.options : [x])).map(plain);
 }
 
 // "Default (recommended)" does not say which model it is; its description does.
@@ -25,7 +28,7 @@ function aboutModel({ name, description }: Choice) {
   return description?.split(" · ").filter((part, i) => i > 0 || part.trim().toLowerCase() !== name.trim().toLowerCase()).join(" · ");
 }
 
-// The permission mode, and one button for the model and everything else.
+// One button for the model and everything else, then the permission mode.
 export function OptionSelects({ config, values, modes, mode, disabled, onConfig, onMode }: {
   config?: ConfigOption[];
   values?: Record<string, string>; // overrides current values
@@ -53,11 +56,6 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
   ]);
   return (
     <>
-      {modes && modes.length > 0 && (
-        <select aria-label="Mode" className={pillSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)} {...tip("Permission mode")}>
-          {modes.map((m) => <option key={m.id} value={m.id} title={m.description}>{m.name}</option>)}
-        </select>
-      )}
       {options.length > 0 && (
         <Popover label={`Model and options: ${summary}`} tip="Model and options" shortcut="model" disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
           buttonClass="flex h-7 max-w-full items-center gap-1.5 rounded-pill bg-fill px-3 text-caption text-ink-medium transition-colors duration-150 enabled:hover:bg-fill-hover enabled:hover:text-ink disabled:opacity-60"
@@ -94,6 +92,11 @@ export function OptionSelects({ config, values, modes, mode, disabled, onConfig,
           )}
         </Popover>
       )}
+      {modes && modes.length > 0 && (
+        <select aria-label="Mode" className={pillSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)} {...tip("Permission mode")}>
+          {modes.map((m) => <option key={m.id} value={m.id} title={m.description}>{m.name}</option>)}
+        </select>
+      )}
     </>
   );
 }
@@ -117,7 +120,7 @@ export function ContextMeter({ usage, onCompact, busy }: { usage?: Usage | null;
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray={`${part * len} ${len}`} />
         </svg>
-        {pct}%
+        {pct}%<span className="hidden sm:inline"> context</span>
       </>}>
       {(close) => (
         <>

@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
-import { del, get, post, type Session, type Work } from "../lib/api";
+import { del, get, post, type Harness, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
-import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo } from "../components/ui";
+import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { SessionBadge, Thread } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
-import { SidePanel, useSidePanelWidth } from "../components/SidePanel";
+import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
 
@@ -109,9 +109,11 @@ function SessionTerminal({ id }: { id: string }) {
   });
   const { mutate } = resume;
   useEffect(() => mutate(), [mutate, id]);
-  if (resume.isSuccess) return <Terminal kind="sessions" name={id} />;
+  if (resume.isSuccess) return <Terminal kind="sessions" name={id} title="Terminal" />;
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-ink-soft">
+    <div className="flex h-full flex-col">
+    <PanelBar title="Terminal" />
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-ink-soft">
       {resume.error ? (
         <>
           <ErrorText error={resume.error} />
@@ -120,6 +122,7 @@ function SessionTerminal({ id }: { id: string }) {
       ) : (
         <span className="flex items-center gap-2"><Spinner /> Opening the environment…</span>
       )}
+    </div>
     </div>
   );
 }
@@ -138,7 +141,34 @@ function TerminalIcon() {
   return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
 }
 
+// The agent's name as Cot shows it elsewhere.
+function useAgentName() {
+  const q = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses"), staleTime: 60_000 });
+  return (id: string) => q.data?.find((h) => h.id === id)?.display_name ?? id;
+}
+
+// Under the title: where the agent works, and the branch to copy.
+function Where({ s }: { s: Session }) {
+  const toast = useToast();
+  const repo = s.repos?.[0];
+  const branch = s.changes?.branch;
+  if (!repo && !branch) return null;
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-caption text-ink-soft" data-testid="where">
+      {repo && <span className="truncate" title={s.repos!.join("\n")}>{repo}{s.repos!.length > 1 && ` +${s.repos!.length - 1}`}</span>}
+      {repo && branch && <span aria-hidden>·</span>}
+      {branch && (
+        <button type="button" className="min-w-0 truncate font-mono text-code-small transition-colors duration-150 hover:text-ink" {...tip("Copy the branch name")}
+          onClick={() => navigator.clipboard?.writeText(branch).then(() => toast("Branch name copied"), () => toast("Could not copy the branch name", "error"))}>
+          {branch}
+        </button>
+      )}
+    </p>
+  );
+}
+
 export function SessionPage() {
+  const agentName = useAgentName();
   const { id = "" } = useParams();
   const loc = useLocation();
   const terminal = loc.pathname.endsWith("/terminal");
@@ -162,6 +192,17 @@ export function SessionPage() {
   }, [unread, id, qc]);
 
   const side = useSidePanelWidth();
+  // Panel bars leave room for the buttons that sit over them, however wide
+  // the change totals make them.
+  const navRef = useRef<HTMLElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const nav = navRef.current, grid = gridRef.current;
+    if (!nav || !grid) return;
+    const ro = new ResizeObserver(() => grid.style.setProperty("--panel-buttons", `${nav.offsetWidth}px`));
+    ro.observe(nav);
+    return () => ro.disconnect();
+  });
   // Side panels: the same key opens and closes one.
   const hasRepos = !!q.data?.changes?.repo_count || !!q.data?.changes?.files || changes;
   const panels = [
@@ -214,31 +255,37 @@ export function SessionPage() {
   // A grid, so that the side panel can take the full height beside the header
   // and the thread, or cover the thread under the header where there is no room.
   return (
-    <div className={cx("grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]")}
+    <div ref={gridRef} className={cx("relative grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]")}
       style={{ "--side": side.column } as React.CSSProperties}>
       {/* Part of the page, not a panel: in the Mac app it is the title bar. */}
-      <header data-tauri-drag-region="deep" className={cx(barCls, "col-start-1 row-start-1")}>
-        <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5">
-          <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
-          <Popover label="Session menu" tip="Rename, delete and details" panelClass="top-full left-0 mt-1 w-64 p-1.5"
-            buttonClass="grid size-6 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
-            button={<svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M3 4.5l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
-            {(close) => (
-              <>
-                <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
-                <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
-                <div className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-caption text-ink-soft">
-                  <p>{s.harness} in {s.environment.split("@")[0] || "a deleted environment"}</p>
-                  {s.repos?.map((r) => <p key={r} className="break-all">{r}</p>)}
-                  {s.changes?.branch && <p className="font-mono break-all">{s.changes.branch}</p>}
-                  <p className="font-mono break-all">{s.cwd}</p>
-                </div>
-              </>
-            )}
-          </Popover>
-          <span className="ml-1"><SessionBadge s={s.status} /></span>
+      <header data-tauri-drag-region="deep" className={cx(barCls.replace("flex-wrap", "flex-nowrap"), "col-start-1 row-start-1")}>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
+            <Popover label="Session menu" tip="Rename, delete and details" panelClass="top-full left-0 mt-1 w-72 p-1.5"
+              buttonClass="grid size-6 shrink-0 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
+              button={<svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M3 4.5l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
+              {(close) => (
+                <>
+                  <button type="button" className={menuItemCls} onClick={() => { close(); setDialog("rename"); }}>Rename…</button>
+                  <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
+                  <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-line px-2.5 pt-2 pb-1 text-caption">
+                    <dt className="text-ink-soft">Agent</dt><dd>{agentName(s.harness)}</dd>
+                    <dt className="text-ink-soft">Environment</dt><dd className="break-all">{s.environment.split("@")[0] || "Deleted"}</dd>
+                    {!!s.repos?.length && <><dt className="text-ink-soft">{s.repos.length > 1 ? "Repositories" : "Repository"}</dt><dd className="break-all">{s.repos.join(", ")}</dd></>}
+                    {s.changes?.branch && <><dt className="text-ink-soft">Branch</dt><dd className="font-mono break-all">{s.changes.branch}</dd></>}
+                    <dt className="text-ink-soft">Folder</dt><dd className="font-mono break-all">{s.cwd}</dd>
+                  </dl>
+                </>
+              )}
+            </Popover>
+            <span className="ml-1 shrink-0"><SessionBadge s={s.status} /></span>
+          </div>
+          <Where s={s} />
         </div>
-        <nav aria-label="Side panel" className="flex gap-0.5">
+        {/* Beside a wide side panel the buttons stay in the top-right corner,
+            where they are when it is closed. */}
+        <nav ref={navRef} aria-label="Side panel" className={cx("mt-1 flex shrink-0 gap-0.5 self-start", panelOpen && "xl:absolute xl:top-3 xl:right-3 xl:z-10 xl:mt-0")}>
           {hasRepos && (
             <Link {...toggle("/changes", changes, "changes", "Changes")}>
               <ChangesIcon />{s.changes && s.changes.files > 0 && <Totals c={s.changes} />}

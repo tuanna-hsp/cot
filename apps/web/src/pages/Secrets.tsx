@@ -39,6 +39,7 @@ function SecretModal({ at, replace, onClose }: { at: Where; replace?: Secret; on
             <textarea className={cx(inputCls, "block min-h-16 font-mono text-code")} autoCapitalize="off" spellCheck={false} placeholder="api.stripe.com" value={hosts} onChange={(e) => setHosts(e.target.value)} />
           </Field>
         )}
+        <p className="text-caption text-ink-soft">Running sessions get the change when their agent next starts.</p>
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -49,17 +50,19 @@ function SecretModal({ at, replace, onClose }: { at: Where; replace?: Secret; on
   );
 }
 
-function Group({ title, hint, at, secrets, editable, id }: { title: string; hint: string; at: Where; secrets: Secret[]; editable: boolean; id?: string }) {
+function Group({ title, hint, at, secrets, editable, id, bare }: { title: string; hint?: string; at: Where; secrets: Secret[]; editable: boolean; id?: string; bare?: boolean }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<{ replace?: Secret } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const Box = bare ? "section" : Card;
   return (
-    <Card className="p-4">
+    <Box className={bare ? "px-4 py-2.5" : "p-4"}>
       <div id={id} className="flex scroll-mt-4 items-center gap-2">
-        <h2 className="text-title">{title}</h2>
+        {bare ? <h3 className="font-mono text-code">{title}</h3> : <h2 className="text-title">{title}</h2>}
         {editable && <Button size="sm" className="ml-auto" aria-label={`Add a secret: ${title}`} onClick={() => setEditing({})}>Add</Button>}
       </div>
-      <p className="mt-1 text-ink-soft">{hint}</p>
+      {hint && <p className="mt-1 text-ink-soft">{hint}</p>}
+      {secrets.length === 0 && <p className={cx(bare ? "mt-0.5" : "mt-2", "text-caption text-ink-soft")}>None yet.</p>}
       {secrets.length > 0 && (
         <ul className="mt-3 space-y-1.5">
           {secrets.map((s) => (
@@ -84,7 +87,7 @@ function Group({ title, hint, at, secrets, editable, id }: { title: string; hint
           Sessions no longer get it when they next start. Cot cannot bring the value back.
         </ConfirmModal>
       )}
-    </Card>
+    </Box>
   );
 }
 
@@ -101,7 +104,7 @@ export function SecretsPage() {
   }, [q.data, hash]);
   const of = (scope: Secret["scope"], environment = "") => q.data!.filter((s) => s.scope === scope && (s.environment ?? "") === environment);
   return (
-    <Page title="Secrets" subtitle="Environment variables for sessions, such as API keys and database passwords. A change reaches a running session when its agent next starts.">
+    <Page title="Secrets" subtitle="Environment variables for sessions, such as API keys and database passwords.">
       <div className="space-y-2.5">
         {q.isLoading && <Spinner />}
         <ErrorText error={q.error ?? envs.error} />
@@ -109,9 +112,19 @@ export function SecretsPage() {
           <>
             <Group title="Yours" hint="Only in your sessions. They win over shared ones with the same name." at={{ scope: "personal" }} secrets={of("personal")} editable />
             {(admin || of("team").length > 0) && <Group title="Everyone" hint="In every session of every user." at={{ scope: "team" }} secrets={of("team")} editable={admin} />}
-            {envs.data?.filter((t) => maintains(t) || of("environment", t.name).length > 0).map((t) => (
-              <Group key={t.id} id={`environment-${t.name}`} title={`Environment ${t.name}`} hint="In every session that starts from this environment. Its maintainers manage them." at={{ scope: "environment", environment: t.name }} secrets={of("environment", t.name)} editable={maintains(t)} />
-            ))}
+            {!!envs.data?.some((t) => maintains(t) || of("environment", t.name).length > 0) && (
+              <Card>
+                <div className="px-4 pt-4">
+                  <h2 className="text-title">Environments</h2>
+                  <p className="mt-1 text-ink-soft">In every session that starts from the environment. Its maintainers manage them.</p>
+                </div>
+                <div className="divide-y divide-line">
+                  {envs.data.filter((t) => maintains(t) || of("environment", t.name).length > 0).map((t) => (
+                    <Group key={t.id} bare id={`environment-${t.name}`} title={t.name} at={{ scope: "environment", environment: t.name }} secrets={of("environment", t.name)} editable={maintains(t)} />
+                  ))}
+                </div>
+              </Card>
+            )}
             {!admin && <p className="px-1 text-caption text-ink-soft">Admins manage the secrets for everyone, and maintainers those of their environments.</p>}
           </>
         )}

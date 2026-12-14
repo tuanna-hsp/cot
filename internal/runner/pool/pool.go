@@ -446,4 +446,3 @@ func (p *Pool) log() *slog.Logger {
 	}
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
-
