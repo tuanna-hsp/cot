@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	_ "time/tzdata" // time zones also on hosts without them
@@ -40,15 +41,22 @@ type AutomationSpec struct {
 // AutomationReq creates or changes an automation.
 type AutomationReq struct {
 	Name     string         `json:"name"`
-	Schedule string         `json:"schedule"`
+	Trigger  string         `json:"trigger"`  // schedule (default), github or slack
+	Schedule string         `json:"schedule"` // for schedule
 	Timezone string         `json:"timezone"`
-	Enabled  bool           `json:"enabled"`
-	Spec     AutomationSpec `json:"spec"`
+	GitHub   *GitHubTrigger `json:"github,omitempty"`
+	Slack    *SlackTrigger  `json:"slack,omitempty"`
+	// Slack's secrets: empty keeps the saved ones.
+	SlackSigningSecret string         `json:"slack_signing_secret,omitempty"`
+	SlackBotToken      string         `json:"slack_bot_token,omitempty"`
+	Enabled            bool           `json:"enabled"`
+	Spec               AutomationSpec `json:"spec"`
 }
 
 // AutomationView is an automation with its latest runs.
 type AutomationView struct {
 	*store.Automation
+	Hook *HookView `json:"hook,omitempty"`
 	Runs []RunView `json:"runs"`
 }
 
@@ -114,6 +122,9 @@ func (s *Service) PreviewSchedule(ctx context.Context, actor *store.User, expr, 
 }
 
 func nextRun(a *store.Automation, after time.Time) string {
+	if a.Trigger != "" && a.Trigger != TriggerSchedule {
+		return ""
+	}
 	sched, loc, err := loadSchedule(a.Schedule, a.Timezone)
 	if err != nil || !a.Enabled {
 		return ""
@@ -149,7 +160,7 @@ func (s *Service) checkAutomation(ctx context.Context, actor *store.User, req *A
 	if req.Name == "" || len(req.Name) > 100 || strings.ContainsAny(req.Name, "\r\n") {
 		return invalid("give the automation a name of up to 100 characters, such as Nightly dependency update")
 	}
-	if _, _, err := loadSchedule(req.Schedule, req.Timezone); err != nil {
+	if err := checkTrigger(req); err != nil {
 		return err
 	}
 	sp := &req.Spec
@@ -223,7 +234,15 @@ func (s *Service) saveAutomation(ctx context.Context, actor *store.User, a *stor
 	if err != nil {
 		return nil, err
 	}
+	tc, err := json.Marshal(triggerConfig{GitHub: req.GitHub, Slack: req.Slack})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.saveHook(a, req); err != nil {
+		return nil, err
+	}
 	a.Name, a.Schedule, a.Timezone, a.Enabled, a.Spec = req.Name, strings.TrimSpace(req.Schedule), req.Timezone, req.Enabled, spec
+	a.Trigger, a.TriggerConfig = req.Trigger, tc
 	if a.Timezone == "" {
 		a.Timezone = "UTC"
 	}
@@ -231,7 +250,7 @@ func (s *Service) saveAutomation(ctx context.Context, actor *store.User, a *stor
 	if err := s.Store.PutAutomation(ctx, a); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, action, "automation", a.ID, map[string]any{"schedule": a.Schedule, "enabled": a.Enabled, "harness": req.Spec.Harness})
+	s.Audit.Record(ctx, actor.ID, action, "automation", a.ID, map[string]any{"trigger": a.Trigger, "schedule": a.Schedule, "enabled": a.Enabled, "harness": req.Spec.Harness})
 	return s.automationView(ctx, a), nil
 }
 
@@ -264,7 +283,7 @@ func (s *Service) ListAutomations(ctx context.Context, actor *store.User) ([]*Au
 }
 
 func (s *Service) automationView(ctx context.Context, a *store.Automation) *AutomationView {
-	v := &AutomationView{Automation: a, Runs: []RunView{}}
+	v := &AutomationView{Automation: a, Hook: s.hookView(a), Runs: []RunView{}}
 	runs, err := s.Store.ListAutomationRuns(ctx, a.ID, runsShown)
 	if err != nil {
 		s.Log.Warn("list automation runs", "automation", a.ID, "err", err)
@@ -287,7 +306,7 @@ func (s *Service) RunAutomation(ctx context.Context, actor *store.User, id strin
 	if err != nil {
 		return nil, err
 	}
-	return s.runAutomation(ctx, a, "manual"), nil
+	return s.runAutomation(ctx, a, "manual", nil), nil
 }
 
 // RunDueAutomations starts the runs whose time has come. cotd calls it every
@@ -312,26 +331,51 @@ func (s *Service) RunDueAutomations(ctx context.Context) {
 				Error: "Skipped: Cot was not running at " + at.Format("2006-01-02 15:04 MST") + "."})
 			continue
 		}
-		go s.runAutomation(context.WithoutCancel(ctx), a, "schedule")
+		go s.runAutomation(context.WithoutCancel(ctx), a, "schedule", nil)
 	}
 }
 
-func (s *Service) runAutomation(ctx context.Context, a *store.Automation, trigger string) *store.AutomationRun {
+// runAutomation starts a run. ev is the event that started it, if any.
+func (s *Service) runAutomation(ctx context.Context, a *store.Automation, trigger string, ev *hookEvent) *store.AutomationRun {
 	run := &store.AutomationRun{AutomationID: a.ID, Trigger: trigger}
+	if ev != nil {
+		run.Detail = ev.Detail
+	}
 	defer func() {
 		if err := s.Store.AddAutomationRun(ctx, run); err != nil {
 			s.Log.Warn("record automation run", "automation", a.ID, "err", err)
 		}
-		s.Audit.Record(ctx, a.OwnerID, "automation.run", "automation", a.ID, map[string]any{"trigger": trigger, "session": run.SessionID, "error": run.Error})
+		s.Audit.Record(ctx, a.OwnerID, "automation.run", "automation", a.ID, map[string]any{"trigger": trigger, "detail": run.Detail, "session": run.SessionID, "error": run.Error})
+		if ev != nil && ev.reply != nil {
+			ev.reply(ctx, run)
+		}
 	}()
-	// Runs do not pile up behind one that waits for its owner.
-	if last, err := s.Store.ListAutomationRuns(ctx, a.ID, 1); err == nil && len(last) == 1 && last[0].SessionID != "" {
-		if e, err := s.Store.GetSession(ctx, last[0].SessionID); err == nil {
-			switch e.Status {
-			case store.SessionStarting, store.SessionRunning, store.SessionWaiting:
-				run.Error = "Skipped: the last run is still going. Open it to see whether it waits for you."
-				return run
+	// Runs do not pile up behind ones that wait for their owner. Events may
+	// come in bursts, such as several pull requests, so they may overlap a
+	// little.
+	limit := 1
+	if ev != nil {
+		limit = hookRunsAtOnce
+	}
+	if last, err := s.Store.ListAutomationRuns(ctx, a.ID, limit); err == nil && len(last) == limit {
+		going := 0
+		for _, r := range last {
+			if r.SessionID == "" {
+				continue
 			}
+			if e, err := s.Store.GetSession(ctx, r.SessionID); err == nil {
+				switch e.Status {
+				case store.SessionStarting, store.SessionRunning, store.SessionWaiting:
+					going++
+				}
+			}
+		}
+		if going == limit {
+			run.Error = "Skipped: the last run is still going. Open it to see whether it waits for you."
+			if limit > 1 {
+				run.Error = fmt.Sprintf("Skipped: the last %d runs are still going. Open them to see whether they wait for you.", limit)
+			}
+			return run
 		}
 	}
 	owner, err := s.Store.GetUser(ctx, a.OwnerID)
@@ -344,8 +388,15 @@ func (s *Service) runAutomation(ctx context.Context, a *store.Automation, trigge
 		run.Error = "The automation cannot be read: " + err.Error()
 		return run
 	}
+	prompt, repos := sp.Prompt, sp.Repos
+	if ev != nil {
+		prompt += "\n\n---\n\n" + ev.Text
+		if len(repos) == 0 && ev.Repo != nil {
+			repos = []RepoPick{*ev.Repo}
+		}
+	}
 	e, err := s.StartSession(ctx, owner, StartSessionReq{Environment: sp.Environment, Harness: sp.Harness, Title: a.Name,
-		Repos: sp.Repos, ModeID: sp.ModeID, Config: sp.Config, Prompt: sp.Prompt})
+		Repos: repos, ModeID: sp.ModeID, Config: sp.Config, Prompt: prompt})
 	if err != nil {
 		run.Error = strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
 		if errors.Is(err, authz.ErrDenied) {

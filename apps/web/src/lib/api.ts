@@ -97,15 +97,36 @@ export type AutomationRun = {
   automation_id: string;
   session_id?: string;
   session_status?: Session["status"]; // missing once the session is deleted
-  trigger: "schedule" | "manual";
+  trigger: "schedule" | "manual" | "github" | "slack";
+  detail?: string; // the event, such as "Pull request #12 opened by octocat"
   error?: string;
   started_at: string;
+};
+
+export type Trigger = "schedule" | "github" | "slack";
+
+export type GitHubTrigger = {
+  events: string[]; // "<event>.<action>", see githubEvents
+  repo?: string;
+  label?: string;
+  branch?: string;
+  phrase?: string;
+};
+
+export type SlackTrigger = {
+  channels?: string[];
+  users?: string[];
 };
 
 export type Automation = {
   id: string;
   name: string;
-  schedule: string; // cron
+  trigger: Trigger;
+  trigger_config: { github?: GitHubTrigger; slack?: SlackTrigger };
+  // Where GitHub or Slack sends events; url is empty while Cot has no public
+  // address.
+  hook?: { url: string; has_secret: boolean; has_bot_token?: boolean };
+  schedule: string; // cron; empty for event triggers
   timezone: string;
   enabled: boolean;
   spec: AutomationSpec;

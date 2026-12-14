@@ -35,6 +35,8 @@ type Config struct {
 	// Hosts are the accepted Host header values besides loopback names on
 	// the listener's port (e.g. "devbox:7780" for an SSH tunnel alias).
 	Hosts []string
+	// Hooks serves /hooks/, if set.
+	Hooks http.Handler
 	// Port is the loopback listener's port. Empty: no loopback Host names.
 	Port string
 }
@@ -52,6 +54,14 @@ func Handler(cfg Config) http.Handler {
 	}
 	static := staticHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// GitHub and Slack post events here from their own hosts. The
+		// requests carry no identity, so the browser checks below have
+		// nothing to protect; their signatures are checked instead.
+		if strings.HasPrefix(r.URL.Path, "/hooks/") && cfg.Hooks != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			cfg.Hooks.ServeHTTP(w, r)
+			return
+		}
 		host := strings.ToLower(r.Host)
 		if !allowed[host] {
 			http.Error(w, "unknown host "+r.Host+" (add it with cotd --web-host)", http.StatusMisdirectedRequest)

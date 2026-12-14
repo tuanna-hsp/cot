@@ -39,7 +39,14 @@ type Config struct {
 	// OnUp is called once the node is up, with its URL and a way to dial
 	// other nodes through it.
 	OnUp func(url string, dial func(ctx context.Context, network, addr string) (net.Conn, error))
+	// Funnel, if set, is served to the internet through Tailscale Funnel on
+	// port 8443, and OnFunnel gets its URL.
+	Funnel   http.Handler
+	OnFunnel func(url string)
 }
+
+// FunnelPort is where Funnel serves. Not 443, which the tailnet uses.
+const FunnelPort = "8443"
 
 // Serve joins the tailnet and serves until ctx ends. The first time, it logs a
 // link where an admin of the tailnet adds the device.
@@ -106,6 +113,23 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	if err := serve(":80", plain, (*http.Server).Serve); err != nil {
 		return err
+	}
+	if cfg.Funnel != nil {
+		if cert == nil {
+			cfg.Log.Error("Funnel needs HTTPS certificates; turn on MagicDNS and HTTPS certificates in the Tailscale admin console and restart cotd")
+		} else if ln, err := ts.ListenFunnel("tcp", ":"+FunnelPort, tsnet.FunnelOnly()); err != nil {
+			// The rest of Cot works without it.
+			cfg.Log.Error("Funnel is not available; allow it for this device in the tailnet policy file (nodeAttrs with \"funnel\")", "err", err)
+		} else {
+			srv := &http.Server{Handler: cfg.Funnel, ReadHeaderTimeout: 10 * time.Second}
+			servers = append(servers, srv)
+			go func() { errs <- srv.Serve(ln) }()
+			url := "https://" + name + ":" + FunnelPort
+			cfg.Log.Info("serving hooks to the internet through Funnel", "url", url+"/hooks/")
+			if cfg.OnFunnel != nil {
+				cfg.OnFunnel(url)
+			}
+		}
 	}
 	if cfg.ready != nil {
 		cfg.ready(ts)

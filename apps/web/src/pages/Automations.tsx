@@ -1,22 +1,59 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { del, get, installable, post, put, type AuthStatus, type Automation, type AutomationRun, type AutomationSpec, type Harness, type HarnessOptions, type RepoPick, type Snapshot } from "../lib/api";
+import { del, get, installable, post, put, type AuthStatus, type Automation, type AutomationRun, type AutomationSpec, type GitHubTrigger, type Harness, type HarnessOptions, type RepoPick, type SlackTrigger, type Snapshot, type Trigger } from "../lib/api";
 import { days, defaultPick, describe, fromCron, localZone, runTime, toCron, type Every, type Pick } from "../lib/schedule";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Badge, Button, Card, Caution, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, textareaCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, Card, Caution, ConfirmModal, CopyButton, cx, Empty, ErrorText, Field, inputCls, textareaCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
 import { settingsLink } from "./Settings";
 import { modeChoices } from "./NewSession";
 
-type Req = { name: string; schedule: string; timezone: string; enabled: boolean; spec: AutomationSpec };
+type Req = {
+  name: string; trigger: Trigger; schedule: string; timezone: string; enabled: boolean; spec: AutomationSpec;
+  github?: GitHubTrigger; slack?: SlackTrigger;
+  // Empty keeps the saved ones.
+  slack_signing_secret?: string; slack_bot_token?: string;
+};
 // For controls that are as wide as their content.
 const boxCls = inputCls.replace("w-full", "w-auto");
 
-const reqOf = (a: Automation, enabled = a.enabled): Req => ({ name: a.name, schedule: a.schedule, timezone: a.timezone, enabled, spec: a.spec });
+const reqOf = (a: Automation, enabled = a.enabled): Req => ({
+  name: a.name, trigger: a.trigger, schedule: a.schedule, timezone: a.timezone, enabled, spec: a.spec,
+  github: a.trigger_config.github, slack: a.trigger_config.slack,
+});
+
+// The GitHub events a trigger can start on, in the order shown.
+const githubEvents: [string, string][] = [
+  ["pull_request.opened", "Pull request opened"],
+  ["pull_request.labeled", "Pull request labeled"],
+  ["pull_request_review.submitted", "Pull request review submitted"],
+  ["issues.opened", "Issue opened"],
+  ["issues.labeled", "Issue labeled"],
+  ["issue_comment.created", "Comment on an issue or pull request"],
+  ["push", "Push to a branch"],
+  ["workflow_run.failed", "Workflow run failed"],
+];
+// What GitHub's webhook form calls them.
+const githubNames: Record<string, string> = {
+  pull_request: "Pull requests", pull_request_review: "Pull request reviews", issues: "Issues",
+  issue_comment: "Issue comments", push: "Pushes", workflow_run: "Workflow runs",
+};
+
+function triggerText(a: Automation) {
+  if (a.trigger === "github") {
+    const g = a.trigger_config.github;
+    const names = (g?.events ?? []).map((e) => githubEvents.find(([k]) => k === e)?.[1] ?? e);
+    return `On GitHub: ${names.join(", ").toLowerCase()}${g?.repo ? ` in ${g.repo}` : ""}`;
+  }
+  if (a.trigger === "slack") return "When someone mentions the Slack app or uses its command";
+  return describe(a.schedule);
+}
+
+const ids = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
 function RunLine({ run }: { run: AutomationRun }) {
-  const when = <span className="text-ink-soft">{timeAgo(run.started_at)}{run.trigger === "manual" && " · by hand"}</span>;
+  const when = <span className="text-ink-soft">{timeAgo(run.started_at)}{run.trigger === "manual" && " · by hand"}{run.detail && ` · ${run.detail}`}</span>;
   if (!run.session_id) {
     return <li className="flex flex-wrap gap-x-2">{when}<span className="text-danger-text">{run.error}</span></li>;
   }
@@ -56,7 +93,7 @@ function AutomationCard({ a, agents }: { a: Automation; agents: Harness[] }) {
         <div className="min-w-0 flex-1 basis-64">
           <Link to={`/automations/${a.id}`} className="text-title hover:underline hover:underline-offset-2">{a.name}</Link>
           <p className="text-ink-soft">
-            {describe(a.schedule)}
+            {triggerText(a)}
             {a.enabled ? a.next_run_at && <> · next {runTime(a.next_run_at, a.timezone)}{a.timezone !== localZone() && ` (${a.timezone})`}</> : " · paused"}
           </p>
           <p className="text-caption text-ink-soft">{agent} in {a.spec.environment}{a.spec.repos?.length ? ` · ${a.spec.repos.map((r) => r.repo ?? r.path).join(", ")}` : ""}</p>
@@ -80,11 +117,11 @@ export function AutomationsPage() {
   const q = useQuery({ queryKey: ["automations"], queryFn: () => get<Automation[]>("/automations"), refetchInterval: 15000 });
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   return (
-    <Page title="Automations" subtitle="Sessions that start on a schedule. Each run appears in your session list, where you can take over."
+    <Page title="Automations" subtitle="Sessions that start on a schedule or on a GitHub or Slack event. Each run appears in your session list, where you can take over."
       actions={<Link to="/automations/new" className="inline-flex h-8 items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">New automation</Link>}>
       {q.isLoading && <Spinner />}
       <ErrorText error={q.error} />
-      {q.data?.length === 0 && <Empty title="No automations yet.">For example, update dependencies every night or summarize the week's changes on Fridays.</Empty>}
+      {q.data?.length === 0 && <Empty title="No automations yet.">For example, update dependencies every night, or fix the build when a workflow fails on GitHub.</Empty>}
       <div className="space-y-2.5">
         {q.data?.map((a) => <AutomationCard key={a.id} a={a} agents={harnesses.data ?? []} />)}
       </div>
@@ -138,6 +175,140 @@ function ScheduleFields({ pick, onChange, zone }: { pick: Pick; onChange: (p: Pi
   );
 }
 
+const codeCls = "font-mono text-code-small";
+
+function GitHubFields({ value, onChange }: { value: GitHubTrigger; onChange: (g: GitHubTrigger) => void }) {
+  const set = (p: Partial<GitHubTrigger>) => onChange({ ...value, ...p });
+  const has = (...keys: string[]) => keys.some((k) => value.events.includes(k));
+  return (
+    <>
+      <fieldset>
+        <legend className="mb-1.5 text-label">Events</legend>
+        <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+          {githubEvents.map(([k, label]) => (
+            <label key={k} className="flex items-center gap-2">
+              <input type="checkbox" checked={value.events.includes(k)}
+                onChange={(e) => set({ events: e.target.checked ? [...value.events, k] : value.events.filter((x) => x !== k) })} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <p className="mt-1.5 text-caption text-ink-soft">Only people with a place in the repository (owners, members, collaborators) start runs; bots never do.</p>
+      </fieldset>
+      <div className="flex flex-wrap gap-4">
+        <Field label="Repository" hint="Empty: any repository that sends events to this hook.">
+          <input className={cx(boxCls, "w-56")} spellCheck={false} placeholder="owner/name" value={value.repo ?? ""} onChange={(e) => set({ repo: e.target.value })} />
+        </Field>
+        {has("pull_request.labeled", "issues.labeled") && (
+          <Field label="Label" hint="Empty: any label.">
+            <input className={cx(boxCls, "w-40")} placeholder="cot" value={value.label ?? ""} onChange={(e) => set({ label: e.target.value })} />
+          </Field>
+        )}
+        {has("push", "workflow_run.failed") && (
+          <Field label="Branch" hint="Empty: any branch.">
+            <input className={cx(boxCls, "w-40")} spellCheck={false} placeholder="main" value={value.branch ?? ""} onChange={(e) => set({ branch: e.target.value })} />
+          </Field>
+        )}
+        {has("issue_comment.created", "pull_request_review.submitted") && (
+          <Field label="Phrase" hint="Comments and reviews must contain it.">
+            <input className={cx(boxCls, "w-40")} placeholder="@cot" value={value.phrase ?? ""} onChange={(e) => set({ phrase: e.target.value })} />
+          </Field>
+        )}
+      </div>
+    </>
+  );
+}
+
+function SlackFields({ channels, users, onChannels, onUsers, signing, onSigning, token, onToken, hook }: {
+  channels: string; users: string; onChannels: (v: string) => void; onUsers: (v: string) => void;
+  signing: string; onSigning: (v: string) => void; token: string; onToken: (v: string) => void; hook?: Automation["hook"];
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap gap-4">
+        <Field label="Signing secret" hint="Basic Information → App Credentials in your Slack app.">
+          <input type="password" autoComplete="off" className={cx(boxCls, "w-64")} placeholder={hook?.has_secret ? "Saved; paste to replace" : ""}
+            value={signing} onChange={(e) => onSigning(e.target.value)} />
+        </Field>
+        <Field label="Bot token" hint="OAuth & Permissions. Cot replies in the thread with it.">
+          <input type="password" autoComplete="off" className={cx(boxCls, "w-64")} placeholder={hook?.has_bot_token ? "Saved; paste to replace" : "xoxb-…"}
+            value={token} onChange={(e) => onToken(e.target.value)} />
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <Field label="People" hint="Slack member IDs, such as U0123ABCD. Empty: anyone in the workspace.">
+          <input className={cx(boxCls, "w-64 font-mono text-code")} spellCheck={false} value={users} onChange={(e) => onUsers(e.target.value)} />
+        </Field>
+        <Field label="Channels" hint="Channel IDs, such as C0123ABCD. Empty: any.">
+          <input className={cx(boxCls, "w-64 font-mono text-code")} spellCheck={false} value={channels} onChange={(e) => onChannels(e.target.value)} />
+        </Field>
+      </div>
+      {!users.trim() && <Caution>Anyone in the Slack workspace can start runs, which use your agent and GitHub logins. List the people who may.</Caution>}
+    </>
+  );
+}
+
+function Copyable({ text, label }: { text: string; label: string }) {
+  return (
+    <span className="flex items-start gap-2 rounded-tile bg-fill px-3 py-2">
+      <code className={cx(codeCls, "min-w-0 flex-1 break-all")} aria-label={label}>{text}</code>
+      <CopyButton text={() => text} label={`Copy ${label.toLowerCase()}`} />
+    </span>
+  );
+}
+
+// How to point GitHub or Slack at the automation's hook.
+function HookSetup({ a }: { a: Automation }) {
+  const [secret, setSecret] = useState<string>();
+  const [rotating, setRotating] = useState(false);
+  const show = useMutation({ mutationFn: () => get<{ secret: string }>(`/automations/${a.id}/hook-secret`), onSuccess: (r) => setSecret(r.secret) });
+  const hook = a.hook!;
+  const service = a.trigger === "github" ? "GitHub" : "Slack";
+  return (
+    <section className="space-y-3 rounded-card bg-ground p-4" aria-label={`Set up ${service}`}>
+      <h2 className="text-title">Set up {service}</h2>
+      {!hook.url ? (
+        <Caution>
+          {service} cannot reach Cot yet. Start cotd with <code className={codeCls}>--tailscale-funnel</code> to take events through Tailscale Funnel, or with <code className={codeCls}>--hooks-url</code> if a proxy forwards /hooks/ to Cot. The deployment guide has the steps.
+        </Caution>
+      ) : a.trigger === "github" ? (
+        <ol className="list-decimal space-y-2.5 pl-5">
+          <li>In the repository or organization on GitHub, open Settings → Webhooks → Add webhook.</li>
+          <li className="space-y-1">Payload URL: <Copyable text={hook.url} label="Payload URL" /></li>
+          <li>Content type: <code className={codeCls}>application/json</code></li>
+          <li className="space-y-1">
+            Secret:{" "}
+            {secret ? <Copyable text={secret} label="Secret" />
+              : <Button type="button" size="sm" busy={show.isPending} onClick={() => show.mutate()}>Show secret</Button>}
+            <ErrorText error={show.error} />
+          </li>
+          <li>Events: choose <i>Let me select individual events</i> and tick {[...new Set((a.trigger_config.github?.events ?? []).map((e) => githubNames[e.split(".")[0]]))].join(", ")}.</li>
+        </ol>
+      ) : (
+        <ol className="list-decimal space-y-2.5 pl-5">
+          <li className="space-y-1">In your Slack app, turn on Event Subscriptions with this Request URL, and subscribe to the bot event <code className={codeCls}>app_mention</code>:
+            <Copyable text={hook.url} label="Request URL" />
+          </li>
+          <li>Under OAuth & Permissions, add the bot scopes <code className={codeCls}>app_mentions:read</code> and <code className={codeCls}>chat:write</code>, install the app, and invite it to the channels.</li>
+          <li>For a slash command as well, add one under Slash Commands with the same URL, and the scope <code className={codeCls}>commands</code>.</li>
+        </ol>
+      )}
+      {a.trigger === "github" && hook.url && (
+        <p className="text-caption text-ink-soft">
+          A new secret stops deliveries until GitHub has it too.{" "}
+          <button type="button" className="underline underline-offset-2" onClick={() => setRotating(true)}>Make a new secret</button>
+        </p>
+      )}
+      {rotating && (
+        <ConfirmModal title="Make a new secret?" action="Make a new secret" onClose={() => setRotating(false)}
+          run={() => post<{ secret: string }>(`/automations/${a.id}/hook-secret`).then((r) => setSecret(r.secret))}>
+          GitHub's deliveries fail until you paste the new secret into the webhook.
+        </ConfirmModal>
+      )}
+    </section>
+  );
+}
+
 export function AutomationEditor() {
   const { id } = useParams();
   const isNew = !id || id === "new";
@@ -158,6 +329,12 @@ export function AutomationEditor() {
   const [repos, setRepos] = useState<RepoPick[]>([]);
   const [mode, setMode] = useState("");
   const [config, setConfig] = useState<Record<string, string>>({});
+  const [trigger, setTrigger] = useState<Trigger>("schedule");
+  const [gh, setGh] = useState<GitHubTrigger>({ events: ["issue_comment.created"], phrase: "@cot" });
+  const [channels, setChannels] = useState("");
+  const [users, setUsers] = useState("");
+  const [signing, setSigning] = useState("");
+  const [botToken, setBotToken] = useState("");
   const [pick, setPick] = useState<Pick>(defaultPick);
   const [zone, setZone] = useState(localZone());
   const [enabled, setEnabled] = useState(true);
@@ -166,7 +343,11 @@ export function AutomationEditor() {
   useEffect(() => {
     if (!a || loaded) return;
     setName(a.name); setPrompt(a.spec.prompt); setEnv(a.spec.environment); setAgent(a.spec.harness); setRepos(a.spec.repos ?? []);
-    setMode(a.spec.mode_id ?? ""); setConfig(a.spec.config ?? {}); setPick(fromCron(a.schedule)); setZone(a.timezone); setEnabled(a.enabled);
+    setMode(a.spec.mode_id ?? ""); setConfig(a.spec.config ?? {}); setZone(a.timezone); setEnabled(a.enabled);
+    setTrigger(a.trigger);
+    if (a.trigger === "schedule") setPick(fromCron(a.schedule));
+    if (a.trigger_config.github) setGh(a.trigger_config.github);
+    setChannels(a.trigger_config.slack?.channels?.join(", ") ?? ""); setUsers(a.trigger_config.slack?.users?.join(", ") ?? "");
     setLoaded(true);
   }, [a, loaded]);
 
@@ -186,16 +367,30 @@ export function AutomationEditor() {
   const save = useMutation({
     mutationFn: () => {
       const body: Req = {
-        name: name.trim(), schedule: toCron(pick), timezone: zone, enabled,
+        name: name.trim(), trigger, schedule: trigger === "schedule" ? toCron(pick) : "", timezone: zone, enabled,
+        github: trigger === "github" ? gh : undefined,
+        slack: trigger === "slack" ? { channels: ids(channels), users: ids(users) } : undefined,
+        slack_signing_secret: trigger === "slack" && signing ? signing : undefined,
+        slack_bot_token: trigger === "slack" && botToken ? botToken : undefined,
         spec: { environment: env!, harness: agent!.id, repos, prompt, mode_id: mode || undefined,
           config: Object.fromEntries(choosable(options?.config).filter((o) => config[o.id] !== undefined).map((o) => [o.id, config[o.id]])) },
       };
       return isNew ? post<Automation>("/automations", body) : put<Automation>(`/automations/${id}`, body);
     },
-    onSuccess: (x) => { qc.invalidateQueries({ queryKey: ["automations"] }); toast(`${x.name} saved`); nav("/automations"); },
+    onSuccess: (x) => {
+      qc.setQueryData<Automation[]>(["automations"], (l) => [...(l ?? []).filter((y) => y.id !== x.id), x]);
+      qc.invalidateQueries({ queryKey: ["automations"] });
+      toast(`${x.name} saved`);
+      setSigning(""); setBotToken("");
+      // An event trigger needs setting up in GitHub or Slack, which its page shows.
+      if (x.trigger !== "schedule" && isNew) nav(`/automations/${x.id}`, { replace: true });
+      else if (x.trigger === "schedule") nav("/automations");
+    },
   });
 
-  if (!loaded || snaps.isLoading || harnesses.isLoading) {
+  // After creating, the page moves to the new automation while the list
+  // reloads.
+  if (!loaded || (!isNew && !a) || snaps.isLoading || harnesses.isLoading) {
     return <Page title="Automation"><ErrorText error={list.error ?? snaps.error} />{list.data && !a ? <p>This automation does not exist. <Link className="underline" to="/automations">See all automations</Link></p> : <Spinner />}</Page>;
   }
   return (
@@ -242,16 +437,30 @@ export function AutomationEditor() {
           <p className="text-warning-text">{agent.display_name} is not connected. <Link className="underline underline-offset-2" to={settingsLink("credentials")}>Connect it</Link> first.</p>
         )}
         {mayAsk && <Caution>In this mode the agent may ask for permission, and the run waits until you answer. Choose a mode that does not ask to let runs finish on their own.</Caution>}
-        <ScheduleFields pick={pick} onChange={setPick} zone={zone} />
+        <Field label="Starts">
+          <select className={boxCls} value={trigger} onChange={(e) => setTrigger(e.target.value as Trigger)}>
+            <option value="schedule">On a schedule</option>
+            <option value="github">On GitHub events</option>
+            <option value="slack">From Slack</option>
+          </select>
+        </Field>
+        {trigger === "schedule" && <ScheduleFields pick={pick} onChange={setPick} zone={zone} />}
+        {trigger === "github" && <GitHubFields value={gh} onChange={setGh} />}
+        {trigger === "slack" && (
+          <SlackFields channels={channels} users={users} onChannels={setChannels} onUsers={setUsers}
+            signing={signing} onSigning={setSigning} token={botToken} onToken={setBotToken} hook={a?.trigger === "slack" ? a.hook : undefined} />
+        )}
+        {trigger !== "schedule" && (!a || a.trigger !== trigger) && <p className="text-ink-soft">Once it is saved, this page shows how to connect {trigger === "github" ? "GitHub" : "Slack"}.</p>}
+        {a?.hook && a.trigger === trigger && <HookSetup a={a} />}
         <Field label="Status">
           <select className={boxCls} value={enabled ? "on" : "paused"} onChange={(e) => setEnabled(e.target.value === "on")}>
-            <option value="on">On: runs on this schedule</option>
+            <option value="on">{trigger === "schedule" ? "On: runs on this schedule" : "On: runs on these events"}</option>
             <option value="paused">Paused</option>
           </select>
         </Field>
         <ErrorText error={save.error} />
         <div className="flex gap-2">
-          <Button type="submit" variant="primary" busy={save.isPending} disabled={!name.trim() || !prompt.trim() || !env || !agent || !toCron(pick)}>
+          <Button type="submit" variant="primary" busy={save.isPending} disabled={!name.trim() || !prompt.trim() || !env || !agent || (trigger === "schedule" ? !toCron(pick) : trigger === "github" ? gh.events.length === 0 : !signing && !(a?.trigger === "slack" && a.hook?.has_secret))}>
             {isNew ? "Create automation" : "Save"}
           </Button>
           <Button type="button" variant="ghost" onClick={() => nav("/automations")}>Cancel</Button>

@@ -71,6 +71,30 @@ Sessions keep running while the phone is away. When you open one, its whole thre
 - **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
 - **Add a teammate:** `cot user add bob --tailscale-login bob@example.com`. A Unix account on the box is not needed.
 
+## Start automations from GitHub or Slack
+
+An automation can start when something happens on GitHub (a pull request, an issue, a comment, a push or a failed workflow run) or when someone mentions your Slack app. GitHub and Slack send these events to Cot over the internet, so Cot needs one address that they can reach. It serves only `/hooks/` there. The UI and the API stay inside the tailnet.
+
+The simplest way is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel):
+
+1. In the [access controls](https://login.tailscale.com/admin/acls) of your tailnet, allow Funnel for `cot`:
+
+   ```json
+   "nodeAttrs": [{ "target": ["autogroup:member"], "attr": ["funnel"] }]
+   ```
+
+   HTTPS certificates must be on, as in step 2.
+2. Add `--tailscale-funnel` to `COT_FLAGS` and restart cotd. It logs the address, `https://cot.<tailnet>.ts.net:8443/hooks/`.
+
+If a proxy that you run already forwards a public address to the box, have it forward `/hooks/` to `http://127.0.0.1:7780/hooks/`, and start cotd with `--hooks-url https://that.address` instead.
+
+Then make the automation: Automations → **New automation**, and under **Starts** pick GitHub or Slack. After you save it, its page shows the URL, and the secret too for GitHub. Each automation has its own URL.
+
+- **GitHub:** add a webhook to the repository or organization with that URL and secret, content type `application/json`, and the events that the page lists. If the automation names no repository, each run works on the repository that sent the event, on the event's branch when there is one. Only people with a place in the repository (owners, members, collaborators) start runs. Comments and reviews start one only if they contain the phrase you set, such as `@cot`.
+- **Slack:** [create a Slack app](https://api.slack.com/apps) for your workspace. Paste its signing secret and bot token into the automation and save. Then turn on Event Subscriptions with the URL and subscribe to `app_mention`. Give the bot the scopes `app_mentions:read` and `chat:write`. For a slash command too, add one with the same URL and the scope `commands`. List the people who may start runs: otherwise anyone in the workspace can, and the runs use your logins. Cot replies in the thread with a link to the session.
+
+The event's details follow the task in the run's first message. GitHub and Slack sign each event, and Cot checks the signature. Cot starts nothing twice for one delivery, and no more than 20 runs an hour for one automation. A run is a normal session of yours, as for a schedule.
+
 ## Add another machine
 
 A runner is another Linux machine in your tailnet, such as one with a GPU or more memory. Environments made on it, and their sessions, run there.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -425,6 +426,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("DELETE "+v+"/automations/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return nil, svc.DeleteAutomation(r.Context(), u, r.PathValue("id"))
 	}))
+	m.HandleFunc("GET "+v+"/automations/{id}/hook-secret", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetHookSecret(r.Context(), u, r.PathValue("id"), false)
+	}))
+	m.HandleFunc("POST "+v+"/automations/{id}/hook-secret", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetHookSecret(r.Context(), u, r.PathValue("id"), true)
+	}))
 	m.HandleFunc("POST "+v+"/automations/{id}/run", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.RunAutomation(r.Context(), u, r.PathValue("id"))
 	}))
@@ -525,3 +532,24 @@ func (s *rawStream) Read(p []byte) (int, error) {
 	return n, err
 }
 func (s *rawStream) Write(p []byte) (int, error) { return s.c.Write(p) }
+
+// maxHookBody is the largest event cotd reads. GitHub's pushes of many
+// commits are the largest it gets.
+const maxHookBody = 8 << 20
+
+// HooksHandler serves /hooks/<id>, where GitHub and Slack post events. It
+// carries no user: the service checks each request's signature.
+func (s *Server) HooksHandler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("POST /hooks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBody))
+		if err != nil {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"message": "the event is too large"})
+			return
+		}
+		res := s.Svc.Hook(r.Context(), r.PathValue("id"), r.Header, body)
+		s.Log.Info("hook", "status", res.Status)
+		writeJSON(w, res.Status, res.Body)
+	})
+	return m
+}

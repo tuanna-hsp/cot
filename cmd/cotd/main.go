@@ -63,12 +63,14 @@ func main() {
 		webListen   = flag.String("web-listen", "127.0.0.1:7780", "loopback address for the web UI (empty: disabled); reach it remotely with ssh -L")
 		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
 		tailscale   = flag.String("tailscale-hostname", "", "join your tailnet as a device with this name, such as cot, and serve the web UI there (empty: disabled)")
+		funnel      = flag.Bool("tailscale-funnel", false, "serve /hooks/ (GitHub and Slack triggers of automations), and nothing else, to the internet through Tailscale Funnel on port 8443")
+		hooksURL    = flag.String("hooks-url", "", "public base URL whose /hooks/ a proxy forwards to the web listener, for GitHub and Slack triggers (instead of --tailscale-funnel)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
-		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale,
+		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
 		driver: incus.Config{
 			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), CADir: filepath.Join(*dataDir, "egress-ca"), AgentBinary: *agentBin, TrustBundle: *trust,
@@ -97,6 +99,8 @@ type config struct {
 	secretsKey                 string
 	webListen                  string
 	tailscale                  string
+	funnel                     bool
+	hooksURL                   string
 	webHosts                   []string
 	driver                     incus.Config
 	defaults                   service.Defaults
@@ -167,6 +171,16 @@ func run(log *slog.Logger, cfg config) error {
 	}
 	svc.PublicURL = func() string {
 		if u := tsURL.Load(); u != nil {
+			return *u
+		}
+		return ""
+	}
+	var funnelURL atomic.Pointer[string]
+	svc.HooksURL = func() string {
+		if cfg.hooksURL != "" {
+			return cfg.hooksURL
+		}
+		if u := funnelURL.Load(); u != nil {
 			return *u
 		}
 		return ""
@@ -272,7 +286,8 @@ func run(log *slog.Logger, cfg config) error {
 	if err := os.Chmod(cfg.socket, 0o666); err != nil {
 		return err
 	}
-	apiHandler := (&api.Server{Svc: svc, Log: log}).Handler()
+	apiSrv := &api.Server{Svc: svc, Log: log}
+	apiHandler, hooks := apiSrv.Handler(), apiSrv.HooksHandler()
 	srv := &http.Server{
 		Handler:           apiHandler,
 		ConnContext:       auth.ConnContext,
@@ -294,7 +309,7 @@ func run(log *slog.Logger, cfg config) error {
 			return err
 		}
 		webSrv = &http.Server{
-			Handler:           web.Handler(web.Config{API: apiHandler, Hosts: cfg.webHosts, Port: web.PortOf(wl.Addr().String())}),
+			Handler:           web.Handler(web.Config{API: apiHandler, Hooks: hooks, Hosts: cfg.webHosts, Port: web.PortOf(wl.Addr().String())}),
 			ConnContext:       auth.TCPConnContext,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
@@ -305,21 +320,30 @@ func run(log *slog.Logger, cfg config) error {
 		}()
 		log.Info("web UI listening", "url", "http://"+wl.Addr().String())
 	}
+	if cfg.funnel && cfg.tailscale == "" {
+		return errors.New("--tailscale-funnel needs --tailscale-hostname")
+	}
 	if cfg.tailscale != "" {
 		// On its own: without a network, or before an admin adds the device,
 		// Cot still works on this machine.
 		go func() {
-			err := tailnet.Serve(ctx, tailnet.Config{
+			tc := tailnet.Config{
 				Hostname: cfg.tailscale, Dir: filepath.Join(cfg.dataDir, "tailscale"), Log: log,
 				Handler: func(hosts []string) http.Handler {
-					return web.Handler(web.Config{API: apiHandler, Hosts: append(hosts, cfg.webHosts...)})
+					return web.Handler(web.Config{API: apiHandler, Hooks: hooks, Hosts: append(hosts, cfg.webHosts...)})
 				},
 				OnUp: func(url string, dial func(context.Context, string, string) (net.Conn, error)) {
 					d := remote.Dialer(dial)
 					tsDial.Store(&d)
 					tsURL.Store(&url)
 				},
-			})
+			}
+			if cfg.funnel {
+				// Only the hooks: the UI and API stay inside the tailnet.
+				tc.Funnel = hooks
+				tc.OnFunnel = func(url string) { funnelURL.Store(&url) }
+			}
+			err := tailnet.Serve(ctx, tc)
 			if err != nil && ctx.Err() == nil {
 				log.Error("Cot is not reachable in the tailnet", "err", err)
 			}

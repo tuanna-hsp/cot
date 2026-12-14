@@ -40,7 +40,7 @@ Everything works on a **single box**, used on it or from another computer throug
 - Deep links in the desktop app, and opening the session from a notification (FR-5.2)
 - User-registered custom ACP commands (FR-3.1); the built-in agents stay
 - Backup and recovery tooling (§6); `deploy.md` notes what to copy
-- Automations beyond cron schedules and manual runs (§5.6): GitHub, Slack and webhook triggers, an API trigger, and the follow-through after a run (verification, push or PR, summary, stopping the sandbox). Each run stays a normal session that its owner finishes
+- Automations beyond cron schedules, manual runs and GitHub and Slack triggers (§5.6): generic webhook and API triggers, and the follow-through after a run (verification, push or PR, summary, stopping the sandbox). Each run stays a normal session that its owner finishes
 
 ---
 
@@ -193,6 +193,7 @@ The architecture must keep clean extension seams from v1 for:
   - *(Removed 2026-12-14: Rules & Instructions, because each repository's `AGENTS.md` or `CLAUDE.md` covers them, and lifecycle hooks across harnesses. The environment's startup hook (FR-1.3) stays.)*
 - **Automations (Cursor-inspired):**
   - **Triggers:** Cron schedules, GitHub webhooks (PR opened, review comment, issue labeled), Slack/webhook triggers, or CLI/API calls.
+  - *(Built 2026-12-15: cron schedules, and GitHub and Slack triggers. Each event automation has its own URL under `/hooks/`, which cotd serves to the internet through Tailscale Funnel (`--tailscale-funnel`) or behind a proxy (`--hooks-url`), and nothing else of cotd. GitHub events are checked with the webhook secret and start runs only for collaborators; Slack requests are checked with the app's signing secret, and Cot replies in the thread.)*
   - **Headless Execution:** Trigger → clone fresh Sandbox from Snapshot → run prompt with specified Harness + Profile → run verification hooks → push branch / open PR / send summary notification → auto-stop or destroy Sandbox. Runs authenticate as the Automation's owner (check each provider's terms for unattended use of subscription plans).
   - **Run History & Human Takeover:** Every automation run is just a normal Session + Sandbox, so its owner can open any running or failed automation in the UI and take over interactively.
 
@@ -206,7 +207,7 @@ The architecture must keep clean extension seams from v1 for:
 - **Host prerequisites:** Incus ≥ 6.0.7 LTS with working idmapped mounts, checked by a runner preflight at startup. Ubuntu 24.04's own Incus 6.0.0 fails its idmapped-mount probe on recent kernels.
 - **Low operational footprint:** Single Go binary for `cotd` + single static Go binary for `cot-agent`; embedded SQLite (no external Postgres/Redis required for single-host self-hosting).
 - **Observability:** Structured JSON logs, per-sandbox CPU/RAM/disk usage metrics, storage-pool usage alerts, and full raw ACP protocol trace toggle for debugging harness quirks.
-- **Security:** `cotd` listens only on loopback (CLI Unix socket) and its `tsnet` interface; Sandboxes are network-isolated per FR-2.6; sandbox-to-runner communication is authenticated per Sandbox and scoped so a compromised Sandbox cannot control the host daemon or other Sandboxes; each Sandbox runs in its own isolated host uid range (`security.idmap.isolated`).
+- **Security:** `cotd` listens only on loopback (CLI Unix socket) and its `tsnet` interface, and with `--tailscale-funnel` serves `/hooks/` alone through Funnel; Sandboxes are network-isolated per FR-2.6; sandbox-to-runner communication is authenticated per Sandbox and scoped so a compromised Sandbox cannot control the host daemon or other Sandboxes; each Sandbox runs in its own isolated host uid range (`security.idmap.isolated`).
 - **Backup & recovery:** SQLite, user vaults, and the secrets master key are backed up together; the master key is stored separately from the data it encrypts (e.g., systemd credential or TPM-sealed) so disk-level theft of the data alone is insufficient.
 
 ---

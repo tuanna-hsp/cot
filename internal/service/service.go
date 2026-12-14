@@ -67,6 +67,10 @@ type Service struct {
 	RunnerDial remote.Dialer
 	// PublicURL is cotd's address in the tailnet, once it has joined.
 	PublicURL func() string
+	// HooksURL is where GitHub and Slack reach cotd's /hooks/, if anywhere.
+	HooksURL func() string
+	// SlackAPI replaces https://slack.com/api in tests.
+	SlackAPI string
 
 	liveOnce    sync.Once
 	live        *live
