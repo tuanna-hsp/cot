@@ -5,7 +5,7 @@ import { del, get, installable, post, put, type AuthStatus, type Automation, typ
 import { days, defaultPick, describe, fromCron, localZone, runTime, toCron, type Every, type Pick } from "../lib/schedule";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Badge, Button, Card, Caution, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, Button, Card, Caution, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, textareaCls, Page, Spinner, timeAgo, useToast } from "../components/ui";
 import { settingsLink } from "./Settings";
 import { modeChoices } from "./NewSession";
 
@@ -206,7 +206,7 @@ export function AutomationEditor() {
           <input data-autofocus className={inputCls} autoComplete="off" placeholder="Nightly dependency update" value={name} onChange={(e) => setName(e.target.value.replace(/[\r\n]/g, " "))} />
         </Field>
         <Field label="Task" hint="The first message of each run. Say what done looks like, such as opening a pull request.">
-          <textarea aria-label="Task" className={cx(inputCls, "block min-h-32")} placeholder="Update the dependencies, run the tests, and open a pull request if they pass."
+          <textarea aria-label="Task" className={cx(textareaCls, "min-h-32")} placeholder="Update the dependencies, run the tests, and open a pull request if they pass."
             value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </Field>
         <div className="flex flex-wrap items-start gap-4">

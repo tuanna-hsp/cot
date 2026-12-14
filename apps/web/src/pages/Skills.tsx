@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { del, get, installable, put, type Harness, type Skill } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, textareaCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
 const query = (scope: Skill["scope"], name: string) => new URLSearchParams({ scope, name }).toString();
 
@@ -48,7 +48,7 @@ function SkillModal({ scope, skill, onClose }: { scope: Skill["scope"]; skill?: 
             value={description} onChange={(e) => setDescription(e.target.value.replace(/[\r\n]/g, " "))} />
         </Field>
         <Field label="Instructions" hint="Markdown. The agent reads them only when it uses the skill, so they can be long.">
-          <textarea className={cx(inputCls, "block min-h-56 font-mono text-code")} spellCheck={false}
+          <textarea className={cx(textareaCls, "min-h-56 font-mono text-code")} spellCheck={false}
             placeholder={"1. List the pull requests merged since the last tag.\n2. Group them by area.\n3. …"}
             value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>

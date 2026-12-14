@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, del, get, installable, post, put, type Harness, type Snapshot, type Environment, type Runner, type Secret } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, barCls, Button, Card, ConfirmModal, cx, Empty, ErrorText, Field, inputCls, textareaCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { Terminal } from "../components/Terminal";
 
 // Which agents to install. Cot does not remove agents, so installed ones stay
@@ -191,7 +191,7 @@ function StartupModal({ t, onClose }: { t: Environment; onClose: () => void }) {
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <p className="text-ink-soft">Runs in the session's repository before the agent starts, in new sessions and again after a pause. Leave it empty for none.</p>
         <Field label="Script" hint={<>Bash. Use it to start what the project needs. <span className="font-mono">$COT_FIRST_START</span> is 1 in a new session. Everyone can read it: keep passwords in Settings → Secrets.</>}>
-          <textarea className={cx(inputCls, "block min-h-40 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"docker compose up -d\nnpm install"} value={script} onChange={(e) => setScript(e.target.value)} />
+          <textarea className={cx(textareaCls, "min-h-40 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"docker compose up -d\nnpm install"} value={script} onChange={(e) => setScript(e.target.value)} />
         </Field>
         <Field label="Time limit in minutes"><input type="number" min="0.5" max="30" step="0.5" required className={inputCls} value={minutes} onChange={(e) => setMinutes(e.target.value)} /></Field>
         <ErrorText error={save.error} />
@@ -233,7 +233,7 @@ function NetworkModal({ t, onClose }: { t: Environment; onClose: () => void }) {
         {mode === "allowlist" && (
           <>
             <Field label="Allowed hosts" hint={<>One per line. <span className="font-mono">*.example.com</span> allows every host under example.com, not example.com itself.</>}>
-              <textarea className={cx(inputCls, "block min-h-32 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"registry.npmjs.org\npypi.org\nfiles.pythonhosted.org"} value={allow} onChange={(e) => setAllow(e.target.value)} />
+              <textarea className={cx(textareaCls, "min-h-32 font-mono text-code whitespace-pre")} spellCheck={false} placeholder={"registry.npmjs.org\npypi.org\nfiles.pythonhosted.org"} value={allow} onChange={(e) => setAllow(e.target.value)} />
             </Field>
             {always.length > 0 && (
               <details className="text-caption text-ink-soft">

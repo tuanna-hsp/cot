@@ -2,7 +2,7 @@ import type { ConfigOption, Mode, Usage } from "../lib/api";
 import { Button, Chevron, cx, inputCls, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
 
-const boxedPickerCls = "flex items-center gap-1.5 rounded-tile bg-raised px-3 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
+const boxedPickerCls = "flex items-center gap-1.5 rounded-pill bg-raised px-3.5 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
 
 // Model, effort, mode: whatever the agent offers.
 

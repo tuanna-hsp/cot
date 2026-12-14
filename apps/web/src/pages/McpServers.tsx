@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { del, get, put, type MCPServer, type NameValue } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, textareaCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
 type Scope = MCPServer["scope"];
 type Draft = Pick<MCPServer, "type" | "command" | "args" | "env" | "url" | "headers"> & { name: string };
@@ -95,7 +95,7 @@ function ServerModal({ scope, server, onClose }: { scope: Scope; server?: MCPSer
       {json !== null ? (
         <div className="space-y-4">
           <Field label="JSON from the server's README" hint="Such as {&quot;mcpServers&quot;: {&quot;linear&quot;: {&quot;url&quot;: &quot;https://mcp.linear.app/mcp&quot;}}}. Tokens in it: save them in Settings → Secrets, then write ${NAME}.">
-            <textarea data-autofocus className={cx(inputCls, "block min-h-48 font-mono text-code")} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
+            <textarea data-autofocus className={cx(textareaCls, "min-h-48 font-mono text-code")} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
           </Field>
           <ErrorText error={jsonError} />
           <div className="flex justify-end gap-2">
@@ -124,7 +124,7 @@ function ServerModal({ scope, server, onClose }: { scope: Scope; server?: MCPSer
                   value={cmd} onChange={(e) => setCmd(e.target.value)} />
               </Field>
               <Field label="Environment variables" hint={<>One NAME=value a line. {secretsHint}</>}>
-                <textarea className={cx(inputCls, "block min-h-20 font-mono text-code")} spellCheck={false} placeholder={"GITHUB_PERSONAL_ACCESS_TOKEN=${GH_TOKEN}"}
+                <textarea className={cx(textareaCls, "min-h-20 font-mono text-code")} spellCheck={false} placeholder={"GITHUB_PERSONAL_ACCESS_TOKEN=${GH_TOKEN}"}
                   value={env} onChange={(e) => setEnv(e.target.value)} />
               </Field>
             </>
@@ -135,7 +135,7 @@ function ServerModal({ scope, server, onClose }: { scope: Scope; server?: MCPSer
                   value={url} onChange={(e) => setUrl(e.target.value)} />
               </Field>
               <Field label="Headers" hint={<>One Name: value a line. {secretsHint}</>}>
-                <textarea className={cx(inputCls, "block min-h-20 font-mono text-code")} spellCheck={false} placeholder={"Authorization: Bearer ${LINEAR_API_KEY}"}
+                <textarea className={cx(textareaCls, "min-h-20 font-mono text-code")} spellCheck={false} placeholder={"Authorization: Bearer ${LINEAR_API_KEY}"}
                   value={headers} onChange={(e) => setHeaders(e.target.value)} />
               </Field>
             </>

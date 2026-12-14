@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { del, get, put, type Secret, type Environment } from "../lib/api";
 import { useMe } from "../lib/hooks";
-import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
+import { Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, textareaCls, Modal, Page, Spinner, timeAgo, useToast } from "../components/ui";
 
 type Where = { scope: Secret["scope"]; environment?: string };
 
@@ -25,7 +25,7 @@ function SecretModal({ at, replace, onClose }: { at: Where; replace?: Secret; on
       <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(); }}>
         {!replace && <Field label="Name"><input className={cx(inputCls, "font-mono text-code")} autoComplete="off" spellCheck={false} placeholder="DATABASE_URL" value={name} onChange={(e) => setName(e.target.value)} /></Field>}
         <Field label="Value" hint={network ? "Cot never shows it again, and sessions never see it." : "Cot never shows it again. Agents and terminals in these sessions can read it."}>
-          <textarea data-autofocus={replace ? "" : undefined} className={cx(inputCls, "block min-h-20 font-mono text-code")} autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} />
+          <textarea data-autofocus={replace ? "" : undefined} className={cx(textareaCls, "min-h-20 font-mono text-code")} autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} />
         </Field>
         <fieldset className="space-y-2">
           <legend className="mb-1.5 text-label">Sessions get</legend>
@@ -36,7 +36,7 @@ function SecretModal({ at, replace, onClose }: { at: Where; replace?: Secret; on
         </fieldset>
         {network && (
           <Field label="Hosts" hint="One per line, such as api.stripe.com or *.example.com. In an environment with a network allowlist, list them there too.">
-            <textarea className={cx(inputCls, "block min-h-16 font-mono text-code")} autoCapitalize="off" spellCheck={false} placeholder="api.stripe.com" value={hosts} onChange={(e) => setHosts(e.target.value)} />
+            <textarea className={cx(textareaCls, "min-h-16 font-mono text-code")} autoCapitalize="off" spellCheck={false} placeholder="api.stripe.com" value={hosts} onChange={(e) => setHosts(e.target.value)} />
           </Field>
         )}
         <p className="text-caption text-ink-soft">Running sessions get the change when their agent next starts.</p>

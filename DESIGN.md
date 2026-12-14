@@ -264,7 +264,7 @@ Light is the default token set above. Dark replaces these values and changes not
 
 ## Shapes
 
-- Buttons, tabs, badges and option pickers are pills.
+- Buttons, tabs, badges, option pickers and form fields (text inputs and selects) are pills. A field for text that runs over several lines is a tile.
 - Session rows, tool cards, the composer and approvals are tiles. Panels and dialogs are cards. Code inside a tile uses `code`.
 - A nested shape never has a larger radius than its container.
 

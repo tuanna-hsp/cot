@@ -130,7 +130,9 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export const inputCls = "w-full rounded-tile bg-raised px-3 py-1.5 text-body text-ink shadow-edge";
+// Form fields are pills, like buttons; text that runs over lines is a tile.
+export const inputCls = "w-full rounded-pill bg-raised px-3.5 py-1.5 text-body text-ink shadow-edge";
+export const textareaCls = "block w-full rounded-tile bg-raised px-3 py-2 text-body text-ink shadow-edge";
 
 // A select that looks like a quiet pill.
 // As wide as the chosen option, not the longest one.

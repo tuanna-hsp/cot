@@ -7,7 +7,7 @@ import { useDraft } from "../lib/draft";
 import { PanelBar } from "./SidePanel";
 import { get, post, type Changes, type PullRequest, type RepoChanges, type Session } from "../lib/api";
 import { parsePatch, type DiffFile, type DiffLine } from "../lib/patch";
-import { Badge, Button, Caution, Chevron, CloseIcon, cx, ErrorText, IconButton, inputCls, pillSelectCls, Spinner, useToast } from "./ui";
+import { Badge, Button, Caution, Chevron, CloseIcon, cx, ErrorText, IconButton, textareaCls, pillSelectCls, Spinner, useToast } from "./ui";
 
 export function Totals({ c, machine }: { c: { additions: number; deletions: number }; machine?: boolean }) {
   return (
@@ -25,7 +25,7 @@ function CommentForm({ line, onAdd, onClose }: { line: number; onAdd: (text: str
   const add = () => { if (text.trim()) { onAdd(text.trim()); onClose(); } };
   return (
     <div className="space-y-2">
-      <textarea aria-label={`Comment on line ${line}`} className={cx(inputCls, "block min-h-16")} placeholder="What should change here?" value={text} autoFocus onChange={(e) => setText(e.target.value)}
+      <textarea aria-label={`Comment on line ${line}`} className={cx(textareaCls, "min-h-16")} placeholder="What should change here?" value={text} autoFocus onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); add(); }
