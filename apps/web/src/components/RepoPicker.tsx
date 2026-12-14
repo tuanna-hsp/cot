@@ -46,8 +46,8 @@ function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first
 
 // Picks the repositories to work on: the environment's own, the user's on
 // GitHub, or any https URL.
-// inRow: the list opens under the whole row the picker sits in (which must be
-// positioned), so it is wide even when the button sits far to the right.
+// inRow: on a phone the list opens at the start of the row the picker sits in
+// (which must be positioned), so it stays on screen.
 export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRepo[]; value: RepoPick[]; onChange: (v: RepoPick[]) => void; github: boolean; inRow?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -84,7 +84,7 @@ export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRe
   const head = (t: string) => <div className="px-2.5 pt-2.5 pb-1 text-caption font-medium text-ink-soft">{t}</div>;
 
   return (
-    <div ref={box} className={inRow ? undefined : "relative"} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <div ref={box} className={inRow ? "sm:relative" : "relative"} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
       <div className="flex flex-wrap items-center gap-2">
         {value.map((p, i) => (
           <Chip key={pickKey(p)} pick={p} first={i === 0} many={value.length > 1} onRemove={() => toggle(p)} onChange={(n) => onChange(value.map((v) => (v === p ? n : v)))} />
@@ -92,7 +92,7 @@ export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRe
         <Button type="button" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{value.length ? "+ Add" : "+ Add repositories"}</Button>
       </div>
       {open && (
-        <div role="dialog" aria-label="Repositories" className={cx(floatCls, "absolute top-full left-0 z-30 mt-1.5 w-full max-w-[16rem] p-2")}>
+        <div role="dialog" aria-label="Repositories" className={cx(floatCls, "absolute top-full left-0 z-30 mt-1.5 w-64 max-w-[calc(100vw-2rem)] p-2")}>
           <input
             aria-label="Search repositories" autoFocus className={inputCls} placeholder="Search, or paste an https URL" value={q} onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
