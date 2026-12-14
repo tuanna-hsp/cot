@@ -572,15 +572,9 @@ export function Thread({ id }: { id: string }) {
     onError: (e) => toast((e as Error).message, "error"),
   });
 
-  // Escape stops the agent, unless it closes something or edits another field.
-  useShortcut("stop", (e) => {
-    const t = e.target as HTMLElement;
-    if (t.matches("input, select, textarea, [contenteditable]") && t.getAttribute("aria-label") !== "Message") return false;
-    cancel.mutate();
-  }, running);
   const canCompact = st.commands.some((c) => c.name === "compact") && !running && status !== "starting";
   useCommands([
-    ...(running ? [{ id: "stop", label: "Stop the agent", group: "Message", keys: "stop" as const, run: () => cancel.mutate() }] : []),
+    ...(running ? [{ id: "stop", label: "Stop the agent", group: "Message", run: () => cancel.mutate() }] : []),
     ...(canCompact ? [{ id: "compact", label: "Compact the conversation", group: "Message", run: () => compact.mutate() }] : []),
   ]);
 

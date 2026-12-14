@@ -332,7 +332,7 @@ export function Caution({ children, ...rest }: React.HTMLAttributes<HTMLDivEleme
 
 // A native dialog: it keeps the keyboard inside and the page behind it inert.
 // data-autofocus marks what gets the focus, else it is the first field.
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
@@ -343,7 +343,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   }, []);
   return (
     <dialog ref={ref} aria-modal="true" aria-label={title} tabIndex={-1}
-      className={cx(floatCls, "m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 outline-none backdrop:bg-scrim")}
+      className={cx(floatCls, "m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto", wide ? "max-w-4xl" : "max-w-md", "p-5 outline-none backdrop:bg-scrim")}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;

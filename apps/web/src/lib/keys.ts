@@ -33,7 +33,6 @@ export const shortcuts = {
   terminal: { keys: "ctrl+`", label: "Open or close Terminal", group: "Session", in: ["fields", "terminal"] },
   compose: { keys: "c", label: "Write a message", group: "Message" },
   model: { keys: "mod+/", label: "Choose the model", group: "Message", in: ["fields"] },
-  stop: { keys: "escape", label: "Stop the agent", group: "Message", in: ["fields"] },
   allow: { keys: "mod+enter", label: "Allow", group: "Approval", in: ["fields"] },
   deny: { keys: "mod+backspace", label: "Deny", group: "Approval", in: ["fields"] },
   nextFile: { keys: "]", label: "Next file", group: "Changes" },

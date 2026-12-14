@@ -75,11 +75,12 @@ const groups: Shortcut["group"][] = ["General", "Session", "Message", "Approval"
 function Help({ onClose }: { onClose: () => void }) {
   const list: Shortcut[] = Object.values(shortcuts);
   return (
-    <Modal title="Keyboard shortcuts" onClose={onClose}>
+    <Modal title="Keyboard shortcuts" onClose={onClose} wide>
       <p className="mb-4 text-ink-soft">Single keys work while you are not typing. Press Esc in the message box to stop typing.</p>
-      <div className="space-y-5">
+      {/* Groups flow into columns as the window allows, never split. */}
+      <div className="gap-x-10 sm:columns-2 lg:columns-3">
         {groups.map((g) => (
-          <section key={g}>
+          <section key={g} className="mb-5 break-inside-avoid last:mb-0">
             <h3 className="mb-1.5 text-label">{g}</h3>
             <dl className="space-y-1">
               {list.filter((s) => s.group === g).map((s) => (

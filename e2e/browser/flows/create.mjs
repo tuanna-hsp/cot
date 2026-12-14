@@ -128,9 +128,9 @@ export default async function ({ page, url, shot, step, writeState }) {
   await allow.waitFor({ timeout: 30000 });
   if (!(await page.getByAltText("Attached image 1").evaluate((i) => i.complete && i.naturalWidth === 5))) throw new Error("the image is not shown");
   await shot("05-image");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await page.getByText("Stopped", { exact: true }).waitFor({ timeout: 20000 });
-  step("an image was sent, and Escape stopped the agent");
+  step("an image was sent, and Stop stopped the agent");
   await page.getByLabel("Mode", { exact: true }).selectOption("yolo");
   await box.fill("Say something with the image gone");
   await box.press("Enter");

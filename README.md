@@ -59,7 +59,7 @@ In a session you can:
 
 - **Pick repositories** when you start: several at once, from the environment, your GitHub account or an https URL, each with a base branch. Cot clones what is missing and puts each one on a new `cot/...` branch.
 - **Choose the model, effort and mode** at the start or at any time, also while the session is paused. The choices survive restarts. The agent itself says what it offers, so the first session with an agent starts with its defaults.
-- **Keep writing while the agent works.** Messages wait in a queue, which you can edit, and are sent one by one as turns finish. "Stop and send" interrupts the agent. Stop (or Esc) holds the rest of the queue back.
+- **Keep writing while the agent works.** Messages wait in a queue, which you can edit, and are sent one by one as turns finish. "Stop and send" interrupts the agent. Stop holds the rest of the queue back.
 - **Attach images**: paste, drop or pick them.
 - **See the context usage** and compact the conversation.
 - **See your plan limits** (Claude's 5-hour and weekly limits, Codex rate limits) when the agent reports them: on the Credentials page, and next to the composer, always shown during a session.
