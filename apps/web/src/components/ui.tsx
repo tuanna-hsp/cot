@@ -197,7 +197,7 @@ export function Popover({ button, label, buttonClass, panelClass, tip, disabled,
         list[next].focus();
       }}>
       <button ref={trigger} type="button" aria-label={label} aria-expanded={open} disabled={disabled} className={buttonClass}
-        aria-keyshortcuts={shortcut && ariaKeys(shortcut)} {...(tip && !open && tipProps(tip, shortcut))}
+        aria-keyshortcuts={shortcut && ariaKeys(shortcut)} {...((tip || shortcut) && !open && tipProps(tip ?? "", shortcut))}
         // e.detail is 0 for Enter and Space.
         onClick={(e) => { byKey.current = e.detail === 0; setOpen(!open); }}>{button}</button>
       {open && <div ref={panel} className={cx(floatCls, "absolute z-30", panelClass)}>{children(close)}</div>}
@@ -280,12 +280,16 @@ export function Tooltips() {
   }, [at]);
   if (!at) return null;
   const keys = at.dataset.tipKeys as ShortcutId | undefined;
+  // A label the control already shows is not repeated: only its keys are.
+  const label = at.dataset.tip && at.dataset.tip !== at.innerText.trim() ? at.dataset.tip : "";
+  const withKeys = !!keys && !!shortcuts[keys];
+  if (!label && !withKeys) return null;
   return createPortal(
     <div ref={box} role="tooltip" aria-hidden
       className={cx(floatCls, "pointer-events-none fixed z-[70] flex max-w-72 items-center gap-2.5 rounded-code! px-2.5 py-1.5 text-caption", !pos && "invisible")}
       style={pos ?? { left: 0, top: 0 }}>
-      <span>{at.dataset.tip}</span>
-      {keys && shortcuts[keys] && <span className="shrink-0 tracking-wider whitespace-nowrap text-ink-soft">{keyText(keys)}</span>}
+      {label && <span>{label}</span>}
+      {withKeys && <span className="shrink-0 tracking-wider whitespace-nowrap text-ink-soft">{keyText(keys)}</span>}
     </div>,
     document.body,
   );

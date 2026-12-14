@@ -1,7 +1,7 @@
 /* The values of DESIGN.md that this one page needs. */
 :root { --canvas: #fff; --ground: #f2f2f1; --raised: #fff; --ink: #181d16; --soft: #6b6f6a; --on-ink: #f5f5f4; --line: #181d161a; --fill: #181d160e; --danger: #8c2c1c; --danger-tint: #e86c5224; }
 @media (prefers-color-scheme: dark) {
-  :root { --canvas: #0b0d0a; --ground: #191b18; --raised: #282c26; --ink: #ececea; --soft: #9aa297; --on-ink: #181d16; --line: #ececea1f; --fill: #ececea12; --danger: #f0a493; --danger-tint: #e86c522e; }
+  :root { --canvas: #1f1e1d; --ground: #262624; --raised: #30302e; --ink: #ececea; --soft: #9c9a92; --on-ink: #1f1e1d; --line: #ececea1f; --fill: #ececea12; --danger: #f0a493; --danger-tint: #e86c522e; }
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }

@@ -34,7 +34,7 @@ export function terminalTheme() {
   return {
     background: role("terminal"), foreground: role("machine-ink"), cursor: role("machine-ink"), cursorAccent: role("terminal"),
     selectionBackground: role("machine-line"),
-    black: "#252924", red: role("diff-del"), green: role("diff-add"), ...ansi, white: "#c4c9c1",
+    black: "#2b2a28", red: role("diff-del"), green: role("diff-add"), ...ansi, white: "#c2c0b6",
     brightBlack: role("machine-ink-soft"), brightRed: "#f7ab9b", brightGreen: "#93e2a7", brightYellow: "#f4cd9a", brightBlue: "#adcbfb", brightMagenta: "#dcc6f5", brightCyan: "#a5e0dc", brightWhite: role("machine-ink"),
   };
 }

@@ -9,7 +9,6 @@ import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
 import { Button, cx, ErrorText, Inline, pillSelectCls, Spinner } from "../components/ui";
 import { settingsLink } from "./Settings";
-import { tip } from "../lib/keys";
 
 const remember = {
   get: (k: string) => localStorage.getItem(`cot.${k}`) ?? "",
@@ -175,7 +174,7 @@ export function NewSessionPage() {
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                     <AttachButton onFiles={img.add} />
                     {/* Who works and how: the agent, then its model and mode. */}
-                    <select aria-label="Agent" className={pillSelectCls} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)} {...tip("Agent")}>
+                    <select aria-label="Agent" className={pillSelectCls} value={agent?.id ?? ""} onChange={(e) => setAgent(e.target.value)}>
                       {agents.filter((h) => h.strategy !== "none").map(agentOption)}
                       {agents.some((h) => h.strategy === "none") && <optgroup label="For testing">{agents.filter((h) => h.strategy === "none").map(agentOption)}</optgroup>}
                     </select>

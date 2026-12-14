@@ -13,8 +13,8 @@ import { DevSwitcher, rememberPage, SettingsNav, SettingsPage, settingsLink } fr
 function GearIcon() {
   return (
     <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" strokeLinecap="round" />
+      <path d="M12.76 6.82 L14.23 7.06 L14.23 8.94 L12.76 9.18 L12.20 10.53 L13.07 11.74 L11.74 13.07 L10.53 12.20 L9.18 12.76 L8.94 14.23 L7.06 14.23 L6.82 12.76 L5.47 12.20 L4.26 13.07 L2.93 11.74 L3.80 10.53 L3.24 9.18 L1.77 8.94 L1.77 7.06 L3.24 6.82 L3.80 5.47 L2.93 4.26 L4.26 2.93 L5.47 3.80 L6.82 3.24 L7.06 1.77 L8.94 1.77 L9.18 3.24 L10.53 3.80 L11.74 2.93 L13.07 4.26 L12.20 5.47Z" strokeLinejoin="round" />
+      <circle cx="8" cy="8" r="2" />
     </svg>
   );
 }
@@ -163,10 +163,9 @@ export function App() {
             <SessionList />
           </>
         )}
-        <Link to={settingsLink("general")} aria-label="Settings" data-testid="me" {...tip("Settings", "settings")}
-          className={cx("mt-1 flex w-full items-center gap-2 rounded-tile px-2.5 py-2 transition-colors duration-150 hover:bg-fill", inSettings && "bg-fill")}>
-          <span className="min-w-0 flex-1 truncate text-label">{u.display_name || u.id}</span>
-          <GearIcon />
+        <Link to={settingsLink("general")} data-testid="me" title={u.display_name || u.id} {...tip("Settings", "settings")}
+          className={cx("mt-1 flex w-full items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill-hover", inSettings ? "bg-fill-hover" : "bg-fill")}>
+          <GearIcon />Settings
         </Link>
       </aside>
       <main className={cx("min-h-0 min-w-0 flex-1 md:block md:pl-2", rail && "hidden", hidden && "md:pl-0")}>
