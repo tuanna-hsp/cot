@@ -81,7 +81,7 @@ func TestLoginSavesThePrintedToken(t *testing.T) {
 	if xs, _ := e.svc.ListSandboxes(ctx, e.alice); len(xs) != 0 {
 		t.Fatalf("the sign-in sandbox was left: %+v", xs)
 	}
-	if is, _ := e.fr.ListInstances(ctx); len(is) != 1 { // the environment only
+	if is, _ := e.fr.ListInstances(ctx); len(is) != 1 { // the build only
 		t.Fatalf("instances left: %v", is)
 	}
 
@@ -128,28 +128,6 @@ func TestLoginKeepsADirectoryLogin(t *testing.T) {
 func TestLoginRefusals(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	if _, err := e.svc.Login(ctx, e.alice, "claude", LoginReq{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no environment has Claude Code") {
-		t.Fatalf("without an environment: %v", err)
-	}
-	e.fr.ExecHook = func(string, runner.ExecReq) (runner.ExecResult, error) {
-		return runner.ExecResult{Stdout: "agent codex\nchecked\n"}, nil
-	}
-	e.environment(t, e.alice, "myapp")
-	if _, err := e.svc.Login(ctx, e.alice, "claude", LoginReq{}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("the only environment lacks claude: %v", err)
-	}
-	if _, err := e.svc.Login(ctx, e.alice, "codex", LoginReq{}); err != nil {
-		t.Fatal(err)
-	}
-	// An environment known to have the agent wins over a newer, unknown one.
-	e.fr.ExecHook = func(string, runner.ExecReq) (runner.ExecResult, error) { return runner.ExecResult{}, errors.New("no") }
-	e.environment(t, e.alice, "unknown")
-	if env, err := e.svc.loginEnvironment(ctx, e.alice, e.svc.Harnesses["codex"]); err != nil || env != "myapp" {
-		t.Fatalf("picked %q %v", env, err)
-	}
-	if env, err := e.svc.loginEnvironment(ctx, e.alice, e.svc.Harnesses["claude"]); err != nil || env != "unknown" {
-		t.Fatalf("without a known one: %q %v", env, err)
-	}
 	if _, err := e.svc.Login(ctx, e.alice, "gh", LoginReq{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("gh has no sign-in: %v", err)
 	}
@@ -168,7 +146,7 @@ func TestLoginWithoutTheCLI(t *testing.T) {
 	}
 	var out bytes.Buffer
 	code, _ := f(context.Background(), &rw{strings.NewReader(""), &out})
-	if code == 0 || !strings.Contains(out.String(), "The environment myapp does not have Codex") {
+	if code == 0 || !strings.Contains(out.String(), "Codex could not be found in the sandbox") {
 		t.Fatalf("exit %d: %q", code, out.String())
 	}
 }

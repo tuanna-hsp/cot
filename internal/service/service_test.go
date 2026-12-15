@@ -14,7 +14,6 @@ import (
 	"github.com/tuanna-hsp/cot/internal/authz"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/keycheck"
-	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/runner/fake"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -49,6 +48,9 @@ func setup(t *testing.T) *env {
 	if err := svc.Bootstrap(ctx, "root", 0); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.EnsureDefaultEnvironment(ctx); err != nil {
+		t.Fatal(err)
+	}
 	admin, _ := st.GetUser(ctx, "root")
 	uid := func(n int) *int { return &n }
 	alice, err := svc.AddUser(ctx, admin, AddUserReq{ID: "alice", UnixUID: uid(2001), GitName: "Alice", GitEmail: "alice@example.com"})
@@ -64,15 +66,8 @@ func setup(t *testing.T) *env {
 
 func (e *env) environment(t *testing.T, owner *store.User, name string) {
 	t.Helper()
-	ctx := context.Background()
-	if _, err := e.svc.CreateEnvironment(ctx, owner, CreateEnvironmentReq{Name: name, Agents: []string{}}); err != nil {
+	if _, err := e.svc.CreateEnvironment(context.Background(), owner, CreateEnvironmentReq{Name: name}); err != nil {
 		t.Fatal(err)
-	}
-	if sn, err := e.svc.ListSnapshots(ctx, owner, name); err != nil || len(sn) != 1 || sn[0].Label != "v1" {
-		t.Fatalf("first snapshot: %+v %v", sn, err)
-	}
-	if env, _ := e.svc.GetEnvironment(ctx, owner, name); env.LockHolder != "" {
-		t.Fatal("creating an environment left it locked")
 	}
 }
 
@@ -95,99 +90,49 @@ func TestEnvironmentGovernance(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.environment(t, e.alice, "myapp")
+	script := "apt-get install -y jq"
 
 	// Bob is not a maintainer.
-	if _, err := e.svc.LockEnvironment(ctx, e.bob, "myapp"); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("non-maintainer locked: %v", err)
+	if _, err := e.svc.UpdateEnvironment(ctx, e.bob, "myapp", EnvironmentReq{SetupScript: &script}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("non-maintainer changed the setup script: %v", err)
 	}
-	if _, err := e.svc.CreateSnapshot(ctx, e.bob, CreateSnapshotReq{Environment: "myapp"}); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("non-maintainer snapshotted: %v", err)
+	if _, err := e.svc.SetEgress(ctx, e.bob, "myapp", EgressReq{Mode: store.EgressOpen}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("non-maintainer changed the allowlist: %v", err)
 	}
-	if _, err := e.svc.EnvironmentShell(ctx, e.bob, "myapp", ShellReq{}); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("non-maintainer shell: %v", err)
-	}
-	// Alice locks; once bob is a maintainer he still can't snapshot or shell.
-	if _, err := e.svc.LockEnvironment(ctx, e.alice, "myapp"); err != nil {
-		t.Fatal(err)
+	if err := e.svc.DeleteEnvironment(ctx, e.bob, "myapp"); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("non-maintainer deleted: %v", err)
 	}
 	if _, err := e.svc.SetMaintainer(ctx, e.alice, "myapp", "bob", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateSnapshot(ctx, e.bob, CreateSnapshotReq{Environment: "myapp"}); !errors.Is(err, store.ErrLocked) {
-		t.Fatalf("snapshot under someone else's lock: %v", err)
+	env, err := e.svc.UpdateEnvironment(ctx, e.bob, "myapp", EnvironmentReq{SetupScript: &script})
+	if err != nil || env.SetupScript != script || env.UpdatedBy != "bob" {
+		t.Fatalf("maintainer update: %+v %v", env, err)
 	}
-	if _, err := e.svc.EnvironmentShell(ctx, e.bob, "myapp", ShellReq{}); !errors.Is(err, store.ErrLocked) {
-		t.Fatalf("shell under someone else's lock: %v", err)
+	big := strings.Repeat("x", maxScript+1)
+	if _, err := e.svc.UpdateEnvironment(ctx, e.bob, "myapp", EnvironmentReq{StartupScript: &big}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a script too long: %v", err)
 	}
-	if _, err := e.svc.UnlockEnvironment(ctx, e.bob, "myapp", true); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("member broke a lock: %v", err)
+	zero := 0
+	if _, err := e.svc.UpdateEnvironment(ctx, e.bob, "myapp", EnvironmentReq{SetupTimeout: &zero}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no time limit: %v", err)
 	}
-	if _, err := e.svc.UnlockEnvironment(ctx, e.admin, "myapp", true); err != nil {
-		t.Fatalf("admin break lock: %v", err)
-	}
-	// Snapshot takes and then releases the lock.
-	sn, err := e.svc.CreateSnapshot(ctx, e.bob, CreateSnapshotReq{Environment: "myapp"})
-	if err != nil || sn.Label != "v2" {
-		t.Fatalf("snapshot: %+v %v", sn, err)
-	}
-	env, _ := e.svc.GetEnvironment(ctx, e.bob, "myapp")
-	if env.LockHolder != "" {
-		t.Fatalf("lock not released after snapshot: %s", env.LockHolder)
-	}
-}
 
-func TestAgentsAreInstalled(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	runs, exit, got, found := 0, 0, "", "agent codex\nchecked\n"
-	e.fr.ExecHook = func(_ string, req runner.ExecReq) (runner.ExecResult, error) {
-		if req.UID == 0 && req.Stdin == harness.InstallScript {
-			runs++
-			got = strings.Join(req.Command[3:], " ")
-		} else if strings.Contains(strings.Join(req.Command, " "), "echo checked") {
-			return runner.ExecResult{Stdout: found}, nil
-		}
-		return runner.ExecResult{Exit: exit, Stderr: "no network"}, nil
-	}
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "myapp"}); err != nil || runs != 1 || got != "antigravity claude codex cursor opencode" {
-		t.Fatalf("create: %v, installed %d times", err, runs)
-	}
-	if _, err := e.svc.InstallAgents(ctx, e.bob, "myapp", InstallAgentsReq{}); !errors.Is(err, authz.ErrDenied) || runs != 1 {
-		t.Fatalf("bob updated the agents: %v", err)
-	}
-	if env, err := e.svc.InstallAgents(ctx, e.alice, "myapp", InstallAgentsReq{}); err != nil || runs != 2 || got != "codex" || env.LockHolder != "alice" {
-		t.Fatalf("update: %+v %v", env, err)
-	}
-	if _, err := e.svc.InstallAgents(ctx, e.alice, "myapp", InstallAgentsReq{Agents: []string{"cursor", "cursor"}}); err != nil || got != "cursor" {
-		t.Fatalf("add: %v, installed %q", err, got)
-	}
-	if _, err := e.svc.InstallAgents(ctx, e.alice, "myapp", InstallAgentsReq{Agents: []string{"echo; id"}}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown agent: %v", err)
-	}
-	if _, err := e.svc.EnvironmentAgents(ctx, e.bob, "myapp"); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("bob listed the agents: %v", err)
-	}
-	// A snapshot knows its agents, and sessions with others are refused.
-	if _, err := e.svc.CreateSnapshot(ctx, e.alice, CreateSnapshotReq{Environment: "myapp"}); err != nil {
+	// The default environment is the admins' to change, and stays.
+	if err := e.svc.EnsureDefaultEnvironment(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "opencode"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "OpenCode is not in the snapshot myapp@v2") {
-		t.Fatalf("agent that is not installed: %v", err)
+	if err := e.svc.EnsureDefaultEnvironment(ctx); err != nil {
+		t.Fatalf("twice: %v", err)
 	}
-	codex, _ := e.svc.Harnesses.Get("codex")
-	if err := e.svc.checkInstalled(ctx, "myapp", "", codex); err != nil {
-		t.Fatalf("installed agent: %v", err)
+	if _, err := e.svc.UpdateEnvironment(ctx, e.alice, DefaultEnvironment, EnvironmentReq{SetupScript: &script}); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("member changed the default environment: %v", err)
 	}
-	// Without the agents that were asked for there is no environment.
-	exit = 1
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "other"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no network") {
-		t.Fatalf("failed install: %v", err)
+	if _, err := e.svc.UpdateEnvironment(ctx, e.admin, DefaultEnvironment, EnvironmentReq{SetupScript: &script}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := e.svc.GetEnvironment(ctx, e.alice, "other"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a failed environment is left: %v", err)
-	}
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "other", Agents: []string{}}); err != nil || runs != 4 {
-		t.Fatalf("without agents: %v, installed %d times", err, runs)
+	if err := e.svc.DeleteEnvironment(ctx, e.admin, DefaultEnvironment); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("deleted the default environment: %v", err)
 	}
 }
 
@@ -202,48 +147,6 @@ func TestOptionalCredential(t *testing.T) {
 		if err := e.svc.checkConnected(ctx, e.alice, h); (err == nil) != ok {
 			t.Errorf("%s without a credential: %v", id, err)
 		}
-	}
-}
-
-func TestEnvironmentShellKeepsNoHistory(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	e.environment(t, e.alice, "myapp")
-	run, err := e.svc.EnvironmentShell(ctx, e.alice, "myapp", ShellReq{Root: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok := e.fr.LastEnv["HISTFILE"]; !ok || v != "" {
-		t.Fatalf("HISTFILE = %q, %v; want it set and empty", v, ok)
-	}
-}
-
-func TestCredentialScanBlocksAndAdminOverride(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	e.environment(t, e.alice, "myapp")
-	e.fr.AddEnvironmentFile("env-myapp", "/home/dev/.codex/auth.json")
-
-	_, err := e.svc.CreateSnapshot(ctx, e.alice, CreateSnapshotReq{Environment: "myapp"})
-	var sf ScanFailed
-	if !errors.As(err, &sf) || len(sf.Findings) != 1 {
-		t.Fatalf("scan did not block: %v", err)
-	}
-	if _, err := e.svc.CreateSnapshot(ctx, e.alice, CreateSnapshotReq{Environment: "myapp", AllowPaths: []string{"/home/dev/.codex/auth.json"}, Reason: "x"}); !errors.Is(err, authz.ErrDenied) {
-		t.Fatalf("member overrode scan: %v", err)
-	}
-	if _, err := e.svc.CreateSnapshot(ctx, e.admin, CreateSnapshotReq{Environment: "myapp", AllowPaths: []string{"/home/dev/.codex/auth.json"}}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("override without reason: %v", err)
-	}
-	// The failed attempt left alice holding the lock; the admin must break it.
-	if _, err := e.svc.UnlockEnvironment(ctx, e.admin, "myapp", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.svc.CreateSnapshot(ctx, e.admin, CreateSnapshotReq{Environment: "myapp", AllowPaths: []string{"/home/dev/.codex/auth.json"}, Reason: "dummy test fixture"}); err != nil {
-		t.Fatalf("admin override: %v", err)
 	}
 }
 

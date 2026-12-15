@@ -181,6 +181,7 @@ export function App() {
           <Route path="/automations/:id" element={<AutomationEditor />} />
           <Route path="/settings" element={<Navigate to={settingsLink("general")} replace />} />
           <Route path="/settings/:section" element={<SettingsPage />} />
+          <Route path="/settings/:section/:item" element={<SettingsPage />} />
           {["environments", "credentials", "secrets", "users", "audit"].map((p) => (
             <Route key={p} path={`/${p}`} element={<Moved section={p} />} />
           ))}

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Environments, isolation, credentials and offboarding, through the CLI:
-# - two users' sandboxes cloned from one environment run `docker compose up`
+# - an environment is built from its setup script once, and rebuilt only when
+#   the script changes;
+# - two users' sandboxes cloned from its build run `docker compose up`
 #   on the same ports at once, each with its own credentials, and cannot
 #   reach each other, the host or the tailnet;
-# - the credential scan blocks a snapshot with a login in it;
+# - a build that leaves a login behind is refused;
 # - removing a user revokes everything.
 #
 # Usage: sudo e2e/isolation.sh   (see e2e/README.md)
@@ -15,15 +17,12 @@ ENV_NAME=${ENV_NAME:-e2e}
 # The tokens below are made up: without an answer from GitHub, Cot saves them.
 export COT_GITHUB_API=http://127.0.0.1:1
 
-# The tokens below are made up: without an answer from GitHub, Cot saves them.
-export COT_GITHUB_API=http://127.0.0.1:1
-
 section "starting cotd"
 need
 install_cot
 ensure_users
 fresh_state
-fresh_environment "$ENV_NAME"
+fresh_environment
 start_cotd
 cot whoami
 
@@ -36,19 +35,16 @@ refuse_with "member cannot add users" "permission denied: admin only" as alice u
 
 section "environment $ENV_NAME"
 {
-  t0=$(date +%s)
-  cot environment create "$ENV_NAME" --image debian/12 --agents none
-  environment_proxy "$ENV_NAME"
-  echo "    created in $(( $(date +%s) - t0 ))s"
-  cot environment shell "$ENV_NAME" -- bash -euo pipefail -c '
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq && apt-get install -y -qq ca-certificates curl git >/dev/null
-    install -m0755 -d /etc/apt/keyrings
-    curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-    echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list
-    apt-get update -qq && apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
-    usermod -aG docker dev
-    mkdir -p /srv/app && cat > /srv/app/compose.yml <<EOC
+  proxy_setup
+  cat <<'EOS'
+set -euo pipefail
+apt-get update -qq && apt-get install -y -qq ca-certificates curl git >/dev/null
+install -m0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release; echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+apt-get update -qq && apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
+usermod -aG docker dev
+mkdir -p /srv/app && cat > /srv/app/compose.yml <<EOC
 services:
   db:
     image: postgres:16-alpine
@@ -59,21 +55,21 @@ services:
     command: python -m http.server 3000
     ports: ["3000:3000"]
 EOC
-    cd /srv/app && docker compose pull -q
-    echo environment-ready' | tail -1
-}
+cd /srv/app && docker compose pull -q
+EOS
+} >"$ARTIFACTS/setup.sh"
+cot environment create "$ENV_NAME" --setup "$ARTIFACTS/setup.sh" >/dev/null
 cot environment maintainer add "$ENV_NAME" alice >/dev/null
+refuse_with "bob (not a maintainer) cannot change the setup script" "maintainers" as bob environment set "$ENV_NAME" --setup /dev/null
+builds() { incus list -c n -f csv | grep -c '^bld-' || true; }
+check "nothing is built before a session needs it" test "$(builds)" = 0
 
-section "credential scan"
-cot environment shell "$ENV_NAME" -- sh -c 'mkdir -p /home/dev/.codex && echo "{\"tokens\":1}" > /home/dev/.codex/auth.json' >/dev/null
-refuse_with "snapshot with ~/.codex/auth.json is blocked" "/home/dev/.codex/auth.json" cot snapshot create "$ENV_NAME" --label dirty
-refuse_with "member cannot override the scan" "admin only" as alice snapshot create "$ENV_NAME" --label dirty --allow-path /home/dev/.codex/auth.json --reason x
-cot environment shell "$ENV_NAME" -- rm -rf /home/dev/.codex >/dev/null
-refuse_with "bob (not a maintainer) cannot snapshot" "maintainers" as bob snapshot create "$ENV_NAME"
-printf 'echo typed\nexit\n' | script -qec "cot environment shell $ENV_NAME" /dev/null >/dev/null 2>&1
-check "using the shell leaves no history" cot environment shell "$ENV_NAME" -- test ! -e /root/.bash_history
-check "clean snapshot passes and releases the lock" cot snapshot create "$ENV_NAME"
-[ -z "$(cot --json environment show "$ENV_NAME" | sed -n 's/.*"lock_holder": "\(.*\)".*/\1/p')" ] && ok "lock released" || bad "lock released"
+section "a build that leaves a login behind"
+printf 'mkdir -p /home/dev/.codex && echo "{\\"tokens\\":1}" >/home/dev/.codex/auth.json\n' | cot environment create e2e-dirty --setup - >/dev/null
+refuse_with "a session from it is refused, naming the file" "/home/dev/.codex/auth.json" as alice sandbox clone e2e-dirty --name dirty
+check "the failed build is deleted" test "$(builds)" = 0
+as alice sandbox rm dirty >/dev/null 2>&1 || true
+cot environment rm e2e-dirty >/dev/null
 
 section "credentials"
 echo ghp_alice_token | as alice auth set-token gh --label alice >/dev/null
@@ -83,9 +79,10 @@ section "clone (alice and bob, same sandbox name)"
 for u in alice bob; do
   as "$u" sandbox rm work >/dev/null 2>&1 || true
   t0=$(date +%s%N)
-  as "$u" sandbox clone "$ENV_NAME" --name work >/dev/null
-  echo "    $u clone+agent ready in $(( ($(date +%s%N) - t0) / 1000000 ))ms"
+  as "$u" sandbox clone "$ENV_NAME" --name work >"$ARTIFACTS/clone-$u.log" 2>&1 || { cat "$ARTIFACTS/clone-$u.log" >&2; exit 1; }
+  echo "    $u clone+agent ready in $(( ($(date +%s%N) - t0) / 1000000 ))ms" # alice's includes the build
 done
+check "both sandboxes come from one build" test "$(builds)" = 1
 sx() { local u=$1; shift; as "$u" sandbox exec work -- "$@"; }
 # A sandbox holds a stand-in for its owner's token; the egress proxy adds
 # the token on the way to GitHub.
@@ -122,6 +119,17 @@ host_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) i
 refuse "alice cannot reach the tailnet (100.100.100.100)" sx alice curl -fsS -m 3 http://100.100.100.100/
 refuse "bob cannot exec in alice's sandbox by instance name" as bob sandbox exec "$(as alice --json sandbox show work | sed -n 's/.*"driver_ref": "\(.*\)".*/\1/p')" -- id
 check "DNS works" sx alice getent hosts deb.debian.org
+
+section "a new setup script is built again"
+first=$(incus list -c n -f csv | grep '^bld-')
+{ cat "$ARTIFACTS/setup.sh"; echo 'echo two >/etc/e2e-version'; } >"$ARTIFACTS/setup2.sh"
+check "a maintainer changes it" as alice environment set "$ENV_NAME" --setup "$ARTIFACTS/setup2.sh"
+check "existing sandboxes keep running" sx bob true
+as alice sandbox clone "$ENV_NAME" --name second >/dev/null
+check "the next session has the new build" as alice sandbox exec second -- grep -qx two /etc/e2e-version
+refuse "the old build is deleted" bash -c "incus list -c n -f csv | grep -qx '$first'"
+as alice sandbox rm second >/dev/null
+check "bob's sandbox from the old build still runs" sx bob curl -fsS -m 5 http://localhost:3000/
 
 section "egress allowlist"
 cot environment egress "$ENV_NAME" allowlist deb.debian.org >/dev/null

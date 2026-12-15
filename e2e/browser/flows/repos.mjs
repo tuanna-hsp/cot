@@ -6,14 +6,12 @@ export default async function ({ page, url, shot, step }) {
   await page.getByLabel("Agent").selectOption("echo");
   await page.getByRole("button", { name: "+ Add repositories" }).click();
   const picker = page.getByRole("dialog", { name: "Repositories" });
-  await picker.getByText("In this environment").waitFor();
   await picker.getByLabel("acme/app").check({ timeout: 15000 });
   await picker.getByLabel("acme/web").check();
-  await picker.getByLabel("~/notes").check();
   await shot("10-repo-picker");
   await page.keyboard.press("Escape");
-  if ((await page.getByTestId("picked-repo").count()) !== 3) throw new Error("expected three picked repositories");
-  step("picked two GitHub repositories and one of the environment");
+  if ((await page.getByTestId("picked-repo").count()) !== 2) throw new Error("expected two picked repositories");
+  step("picked two GitHub repositories");
   // Known from the first session.
   await options(page).click();
   await page.getByRole("radio", { name: "Large" }).click();
@@ -23,9 +21,9 @@ export default async function ({ page, url, shot, step }) {
   await page.getByLabel("First message").press("Enter");
   await page.waitForURL(/\/sessions\//, { timeout: 120000 });
   await page.getByTestId("agent-message").first().waitFor({ timeout: 90000 });
-  await page.getByTestId("session-list").getByTestId("place").getByText("+2").waitFor({ timeout: 20000 });
+  await page.getByTestId("session-list").getByTestId("place").getByText("+1").waitFor({ timeout: 20000 });
   const tip = await page.getByTestId("session-list").getByRole("link").first().getAttribute("title");
-  if (!tip.includes("acme/app\nacme/web\nnotes")) throw new Error("the repositories are not listed: " + tip);
+  if (!tip.includes("acme/app\nacme/web")) throw new Error("the repositories are not listed: " + tip);
   await options(page).click();
   if ((await page.getByRole("radio", { name: "Large" }).getAttribute("aria-checked")) !== "true") throw new Error("the model was not applied");
   await page.getByLabel("Effort").selectOption("high");
@@ -105,7 +103,7 @@ export default async function ({ page, url, shot, step }) {
   await git.getByRole("button", { name: "Commit & create PR", exact: true }).click();
   const asked = page.getByTestId("user-message").filter({ hasText: "/home/dev/app: commit all changes, push and open a pull request into main" });
   await asked.waitFor({ timeout: 20000 });
-  if (/\/home\/dev\/(web|notes)/.test(await asked.innerText())) throw new Error("asked for repositories without changes");
+  if (/\/home\/dev\/web/.test(await asked.innerText())) throw new Error("asked for repositories without changes");
   await app.getByTestId("file-diff").nth(2).waitFor({ timeout: 30000 }); // the test agent only writes another file
   await git.waitFor({ timeout: 30000 });
   await shot("13-asked-the-agent");
@@ -130,6 +128,6 @@ export default async function ({ page, url, shot, step }) {
   await page.getByText("No uncommitted or unpushed git work found.").waitFor({ timeout: 20000 });
   await page.getByRole("button", { name: "Delete session" }).click();
   await page.getByRole("heading", { name: "What should the agent work on?" }).waitFor({ timeout: 60000 });
-  if ((await page.getByTestId("picked-repo").count()) !== 3) throw new Error("repositories not remembered");
+  if ((await page.getByTestId("picked-repo").count()) !== 2) throw new Error("repositories not remembered");
   step("nothing left to lose: deleted");
 }

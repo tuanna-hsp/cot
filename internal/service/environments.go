@@ -2,85 +2,223 @@ package service
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/ident"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
 
-// Users never start or stop an environment: whatever needs a running one calls
-// useEnvironment, and stopIdleEnvironments stops it later.
+// Environments are recipes: a setup script that runners build and cache, a
+// startup script that runs in each session, and an allowlist.
 
-// useEnvironment starts an environment and keeps it running until the result is
-// called.
-func (s *Service) useEnvironment(ctx context.Context, t *store.Environment) (func(), error) {
-	switch t.Status {
-	case store.EnvironmentCreating:
-		return nil, invalid("%s is still being created; try again in a minute", t.Name)
-	case store.EnvironmentError:
-		return nil, invalid("%s does not work: its creation was interrupted or its files are missing. Delete it with `cot environment rm %s` and create it again", t.Name, t.Name)
+// DefaultEnvironment always exists, so that a session can start before anyone
+// has set one up. Only admins change it, as it has no maintainers.
+const DefaultEnvironment = "default"
+
+const (
+	maxScript      = 64 << 10
+	maxScriptLimit = 2 * time.Hour
+)
+
+// EnsureDefaultEnvironment creates the default environment if it is missing.
+func (s *Service) EnsureDefaultEnvironment(ctx context.Context) error {
+	if _, err := s.Store.GetEnvironmentByName(ctx, DefaultEnvironment); !errors.Is(err, store.ErrNotFound) {
+		return err
 	}
-	defer s.lockWorkspace(t.ID)()
-	if err := s.Runner.Start(ctx, t.DriverRef); err != nil {
-		return nil, fmt.Errorf("start the environment: %w", err)
+	err := s.Store.CreateEnvironment(ctx, &store.Environment{ID: ident.Random(8), Name: DefaultEnvironment})
+	if errors.Is(err, store.ErrConflict) {
+		return nil
 	}
-	t.Status = store.EnvironmentRunning
-	_ = s.Store.SetEnvironmentStatus(ctx, t.ID, t.Status)
-	release := s.trackAttach(t.ID)
-	return func() {
-		s.touchEnvironment(t.ID)
-		release()
-	}, nil
+	return err
 }
 
-func (s *Service) touchEnvironment(id string) {
-	l := s.state()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.envUsed[id] = time.Now()
+// CreateEnvironmentReq creates an environment.
+type CreateEnvironmentReq struct {
+	Name string `json:"name"`
+	EnvironmentReq
 }
 
-// stopIdleEnvironments stops environments that nobody has used since then.
-func (s *Service) stopIdleEnvironments(ctx context.Context, since time.Time) {
-	ts, err := s.Store.ListEnvironments(ctx)
+// EnvironmentReq changes the fields of an environment that are set.
+type EnvironmentReq struct {
+	SetupScript    *string `json:"setup_script,omitempty"`
+	SetupTimeout   *int    `json:"setup_timeout,omitempty"` // seconds
+	StartupScript  *string `json:"startup_script,omitempty"`
+	StartupTimeout *int    `json:"startup_timeout,omitempty"` // seconds
+}
+
+func checkScript(what string, script *string, limit *int, max time.Duration) error {
+	if script != nil {
+		v := strings.TrimSpace(strings.ReplaceAll(*script, "\r\n", "\n"))
+		if len(v) > maxScript || strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+			return invalid("the %s must be text of at most %d KB", what, maxScript>>10)
+		}
+		*script = v
+	}
+	if limit != nil && (*limit < 1 || *limit > int(max.Seconds())) {
+		return invalid("the time limit of the %s must be between 1 second and %d minutes", what, int(max.Minutes()))
+	}
+	return nil
+}
+
+func (r *EnvironmentReq) check() error {
+	if err := checkScript("setup script", r.SetupScript, r.SetupTimeout, maxScriptLimit); err != nil {
+		return err
+	}
+	return checkScript("startup script", r.StartupScript, r.StartupTimeout, maxStartupTimeout)
+}
+
+// CreateEnvironment creates an environment; the creator becomes its
+// maintainer. Runners build it when a session first needs it.
+func (s *Service) CreateEnvironment(ctx context.Context, actor *store.User, req CreateEnvironmentReq) (*store.Environment, error) {
+	if err := authz.Can(actor, authz.EnvironmentCreate, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	if err := ident.Check("environment name", req.Name); err != nil {
+		return nil, invalid("%v", err)
+	}
+	if err := req.check(); err != nil {
+		return nil, err
+	}
+	t := &store.Environment{ID: ident.Random(8), Name: req.Name, CreatedBy: actor.ID, Maintainers: []string{actor.ID}}
+	if req.SetupScript != nil {
+		t.SetupScript = *req.SetupScript
+	}
+	if req.SetupTimeout != nil {
+		t.SetupTimeout = *req.SetupTimeout
+	}
+	if req.StartupScript != nil {
+		t.StartupScript = *req.StartupScript
+	}
+	if req.StartupTimeout != nil {
+		t.StartupTimeout = *req.StartupTimeout
+	}
+	if err := s.Store.CreateEnvironment(ctx, t); err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, actor.ID, "environment.create", "environment", t.Name, map[string]any{"setup_script": t.SetupScript != "", "startup_script": t.StartupScript != ""})
+	return s.Store.GetEnvironment(ctx, t.ID)
+}
+
+// ListEnvironments lists environments.
+func (s *Service) ListEnvironments(ctx context.Context, actor *store.User) ([]*store.Environment, error) {
+	if err := authz.Can(actor, authz.ReadShared, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	return s.Store.ListEnvironments(ctx)
+}
+
+// GetEnvironment loads an environment.
+func (s *Service) GetEnvironment(ctx context.Context, actor *store.User, name string) (*store.Environment, error) {
+	if err := authz.Can(actor, authz.ReadShared, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	return s.Store.GetEnvironmentByName(ctx, name)
+}
+
+func (s *Service) editableEnvironment(ctx context.Context, actor *store.User, name string) (*store.Environment, error) {
+	t, err := s.Store.GetEnvironmentByName(ctx, name)
 	if err != nil {
-		s.Log.Warn("idle check", "err", err)
-		return
+		return nil, err
 	}
-	for _, t := range ts {
-		if stopped, err := s.stopIdleEnvironment(ctx, t.ID, since); err != nil {
-			s.Log.Warn("stop idle environment", "environment", t.Name, "err", err)
-		} else if stopped {
-			s.Log.Info("stopped idle environment", "environment", t.Name)
+	if err := authz.Can(actor, authz.EnvironmentEdit, s.environmentRes(t)); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// UpdateEnvironment changes an environment's scripts. A new setup script is
+// built by the next session on each runner; a new startup script runs from
+// each session's next start.
+func (s *Service) UpdateEnvironment(ctx context.Context, actor *store.User, name string, req EnvironmentReq) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := req.check(); err != nil {
+		return nil, err
+	}
+	err = s.Store.UpdateEnvironment(ctx, t.ID, actor.ID, store.EnvironmentUpdate{SetupScript: req.SetupScript, SetupTimeout: req.SetupTimeout,
+		StartupScript: req.StartupScript, StartupTimeout: req.StartupTimeout})
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string]any{}
+	if req.SetupScript != nil && *req.SetupScript != t.SetupScript {
+		changed["setup_script"] = true
+	}
+	if req.StartupScript != nil && *req.StartupScript != t.StartupScript {
+		changed["startup_script"] = true
+	}
+	if req.SetupTimeout != nil {
+		changed["setup_timeout"] = *req.SetupTimeout
+	}
+	if req.StartupTimeout != nil {
+		changed["startup_timeout"] = *req.StartupTimeout
+	}
+	s.Audit.Record(ctx, actor.ID, "environment.update", "environment", name, changed)
+	return s.Store.GetEnvironment(ctx, t.ID)
+}
+
+// DeleteEnvironment deletes an environment and its builds. Sessions made from
+// it keep running.
+func (s *Service) DeleteEnvironment(ctx context.Context, actor *store.User, name string) error {
+	t, err := s.editableEnvironment(ctx, actor, name)
+	if err != nil {
+		return err
+	}
+	if t.Name == DefaultEnvironment {
+		return invalid("the default environment cannot be deleted; change it instead")
+	}
+	builds, err := s.Store.ListBuilds(ctx, t.ID, "")
+	if err != nil {
+		return err
+	}
+	for _, b := range builds {
+		func() {
+			defer s.lockWorkspace("build/" + b.RunnerID + "/" + t.ID)()
+			s.deleteBuild(ctx, b)
+		}()
+	}
+	if err := s.Store.DeleteEnvironment(ctx, t.ID); err != nil {
+		return err
+	}
+	s.Audit.Record(ctx, actor.ID, "environment.delete", "environment", name, nil)
+	return nil
+}
+
+// SetMaintainer adds or removes a maintainer.
+func (s *Service) SetMaintainer(ctx context.Context, actor *store.User, name, userID string, add bool) (*store.Environment, error) {
+	t, err := s.editableEnvironment(ctx, actor, name)
+	if err != nil {
+		return nil, err
+	}
+	if add {
+		u, err := s.Store.GetUser(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if u.Status != store.UserActive {
+			return nil, invalid("user %s is not active", userID)
+		}
+		if err := s.Store.AddMaintainer(ctx, t.ID, userID); err != nil {
+			return nil, err
+		}
+	} else {
+		if len(t.Maintainers) == 1 && t.Maintainers[0] == userID && t.Name != DefaultEnvironment {
+			return nil, invalid("cannot remove the last maintainer")
+		}
+		if err := s.Store.RemoveMaintainer(ctx, t.ID, userID); err != nil {
+			return nil, err
 		}
 	}
-}
-
-func (s *Service) stopIdleEnvironment(ctx context.Context, id string, since time.Time) (bool, error) {
-	m := s.workspaceMutex(id)
-	if !m.TryLock() {
-		return false, nil
+	act := "environment.maintainer.remove"
+	if add {
+		act = "environment.maintainer.add"
 	}
-	defer m.Unlock()
-	t, err := s.Store.GetEnvironment(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	if t.Status != store.EnvironmentRunning || s.hasTerminal(id) {
-		return false, nil
-	}
-	l := s.state()
-	l.mu.Lock()
-	used, known := l.envUsed[id]
-	if !known { // running since before cotd started: the time counts from now
-		l.envUsed[id] = time.Now()
-	}
-	l.mu.Unlock()
-	if !known || used.After(since) {
-		return false, nil
-	}
-	if err := s.Runner.Stop(ctx, t.DriverRef); err != nil {
-		return false, err
-	}
-	return true, s.Store.SetEnvironmentStatus(ctx, id, store.EnvironmentStopped)
+	s.Audit.Record(ctx, actor.ID, act, "environment", name, map[string]any{"user": userID})
+	return s.Store.GetEnvironment(ctx, t.ID)
 }

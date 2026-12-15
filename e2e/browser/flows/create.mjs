@@ -5,10 +5,6 @@ export default async function ({ page, url, shot, step, writeState }) {
   await page.goto(url);
   await page.getByRole("heading", { name: "What should the agent work on?" }).waitFor();
   step("signed in as " + (await page.getByTestId("me").getAttribute("title")));
-  const codex = page.getByLabel("Agent").locator("option[value=codex]");
-  // The DOM property: some Playwright versions call every <option> enabled.
-  if (!(await codex.evaluate((o) => o.disabled)) || !(await codex.innerText()).includes("not in this environment")) throw new Error("an agent that is not installed is offered");
-  step("an agent that is not installed is not offered");
   await page.getByLabel("Agent").selectOption("claude");
   await page.getByText("is not connected").waitFor();
   if (await page.getByRole("button", { name: "Start session" }).isEnabled()) throw new Error("can start an agent that is not connected");

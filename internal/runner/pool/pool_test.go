@@ -26,6 +26,9 @@ func TestRoutesAndCarriesCredentials(t *testing.T) {
 		t.Fatal("made an environment on an unknown runner")
 	}
 
+	if _, err := p.Snapshot(ctx, runner.SnapshotReq{EnvironmentRef: "env-b", Label: "v1"}); err != nil {
+		t.Fatal(err)
+	}
 	codex, _ := harness.Builtin().Get("codex")
 	creds := []harness.Harness{codex}
 	_ = local.ImportVault(ctx, "alice", "codex", map[string][]byte{"auth.json": []byte("v1")})

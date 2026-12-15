@@ -179,12 +179,7 @@ func (s *Service) checkAutomation(ctx context.Context, actor *store.User, req *A
 	if err != nil {
 		return invalid("there is no environment %q", sp.Environment)
 	}
-	if _, err := s.Store.GetSnapshot(ctx, t.ID, ""); err != nil {
-		return invalid("%s has no snapshot yet; take one in Settings → Environments first", t.Name)
-	}
-	if err := s.checkInstalled(ctx, sp.Environment, "", h); err != nil {
-		return err
-	}
+	sp.Environment = t.Name
 	if req.Enabled {
 		if err := s.checkConnected(ctx, actor, h); err != nil {
 			return err

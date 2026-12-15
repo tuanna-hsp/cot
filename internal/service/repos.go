@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -295,17 +294,6 @@ func (s *Service) listRepos(ctx context.Context, x *store.Sandbox) ([]EnvRepo, e
 		return nil, err
 	}
 	return parseRepos(res.Stdout), nil
-}
-
-// environmentRepos lists a running environment's repositories for the picker.
-func (s *Service) environmentRepos(ctx context.Context, t *store.Environment) json.RawMessage {
-	rs, err := s.listRepos(ctx, &store.Sandbox{DriverRef: t.DriverRef})
-	if err != nil {
-		s.Log.Warn("list environment repositories", "environment", t.Name, "err", err)
-		return nil
-	}
-	b, _ := json.Marshal(rs)
-	return b
 }
 
 // ---------------------------------------------------------------------------

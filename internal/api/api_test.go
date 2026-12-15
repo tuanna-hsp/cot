@@ -70,7 +70,7 @@ func TestUnmappedUIDRejected(t *testing.T) {
 
 func TestEmptyListIsNotNull(t *testing.T) {
 	c := serve(t, os.Getuid())
-	for _, path := range []string{"environments", "snapshots", "sessions"} {
+	for _, path := range []string{"environments", "sessions"} {
 		var out json.RawMessage
 		if err := c.Do(context.Background(), "GET", "/api/v1/"+path, nil, &out); err != nil || string(out) != "[]" {
 			t.Errorf("%s: got %s %v, want []", path, out, err)

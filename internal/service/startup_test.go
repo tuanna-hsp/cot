@@ -38,7 +38,11 @@ func TestStartupScript(t *testing.T) {
 		return run(ref, req)
 	}
 	set := func(u *store.User, script string, timeout int) error {
-		_, err := g.svc.SetStartup(ctx, u, "myapp", StartupReq{Script: script, Timeout: timeout})
+		req := EnvironmentReq{StartupScript: &script}
+		if timeout != 0 {
+			req.StartupTimeout = &timeout
+		}
+		_, err := g.svc.UpdateEnvironment(ctx, u, "myapp", req)
 		return err
 	}
 	if err := set(g.bob, "true", 0); !errors.Is(err, authz.ErrDenied) {

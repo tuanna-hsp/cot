@@ -1,4 +1,4 @@
-// Secrets, a refused snapshot and a failing startup script.
+// Secrets, the environment's page and a failing startup script.
 
 export default async function ({ page, url, shot, step, errors, writeState }) {
   await page.goto(url + "/settings/secrets");
@@ -20,24 +20,14 @@ export default async function ({ page, url, shot, step, errors, writeState }) {
   await shot("21-secrets");
   step("added a secret");
 
-  await page.goto(url + "/settings/environments");
-  await page.getByRole("button", { name: "Take snapshot", exact: true }).first().click();
-  const snap = page.getByRole("dialog", { name: /^Snapshot/ });
-  await snap.getByRole("button", { name: "Take snapshot" }).click();
-  await snap.getByText("/root/.netrc", { exact: true }).waitFor({ timeout: 60000 });
-  await shot("22-snapshot-refused");
-  await snap.getByRole("button", { name: "Cancel" }).click();
-  await page.reload();
-  await page.getByRole("button", { name: /^More for / }).first().click();
-  await page.getByRole("button", { name: "Release lock" }).click();
-  await page.getByText(/^Edited by /).waitFor({ state: "detached" });
-  step("a refused snapshot names the file");
-  await page.getByRole("button", { name: /^Change startup script of/ }).first().click();
-  const edit = page.getByRole("dialog", { name: /^Startup script for/ });
-  await edit.getByLabel("Script").fill('echo "$COT_FIRST_START ${E2E_TEAM%-*} ${E2E_MINE%-*}" >>~/startup.txt\necho "key is $E2E_MINE"\nexit 7');
+  await page.goto(url + "/settings/environments/default");
+  const startup = page.getByRole("region", { name: "Startup" });
+  await startup.getByLabel("Startup script", { exact: true }).fill('echo "$COT_FIRST_START ${E2E_TEAM%-*} ${E2E_MINE%-*}" >>~/startup.txt\necho "key is $E2E_MINE"\nexit 7');
   await shot("22-startup-script");
-  await edit.getByRole("button", { name: "Save" }).click();
-  await edit.waitFor({ state: "detached" });
+  await startup.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Startup script saved").waitFor();
+  if (await startup.getByRole("button", { name: "Save" }).isEnabled()) throw new Error("the saved script still counts as changed");
+  step("a maintainer changes the startup script");
   await page.goto(url);
   await page.getByLabel("Agent").selectOption("echo");
   await page.getByLabel("First message").fill("Start with a script");
@@ -52,5 +42,11 @@ export default async function ({ page, url, shot, step, errors, writeState }) {
   step("a failing script is reported without secrets, and the agent works");
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await page.waitForFunction(() => !document.body.innerText.includes("Working…"), null, { timeout: 30000 });
-  writeState("session-url", page.url());
+  const session = page.url();
+  await page.getByTestId("where").getByRole("link", { name: "default" }).click();
+  await page.getByRole("heading", { name: "default", exact: true }).waitFor();
+  if (!(await page.getByLabel("Startup script", { exact: true }).inputValue()).includes("exit 7")) throw new Error("the environment link opens another page");
+  await page.goto(session);
+  step("the session header links to its environment");
+  writeState("session-url", session);
 }

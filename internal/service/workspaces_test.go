@@ -114,7 +114,7 @@ func TestStartSessionFailuresLeaveNothing(t *testing.T) {
 	if xs, _ := e.svc.Store.ListSandboxes(ctx, ""); len(xs) != 0 {
 		t.Fatalf("%d sandboxes left behind", len(xs))
 	}
-	if len(e.fr.Instances) != 1 {
+	if len(e.fr.Instances) != 0 {
 		t.Fatalf("instances left behind: %v", e.fr.Instances)
 	}
 }

@@ -77,23 +77,53 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("migration %s: %w", n, err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (?, ?)`, n, now()); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := s.migrateOne(ctx, n, string(body)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fkOff marks a migration that rebuilds tables: SQLite can only drop a table
+// that others refer to, without cascading, while foreign keys are off. The
+// keys are checked before it commits.
+const fkOff = "-- foreign_keys: off\n"
+
+func (s *Store) migrateOne(ctx context.Context, n, body string) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	off := strings.HasPrefix(body, fkOff)
+	if off {
+		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+			return err
+		}
+		defer conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys=ON`)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("migration %s: %w", n, err)
+	}
+	if off {
+		var table string
+		err := tx.QueryRowContext(ctx, `SELECT "table" FROM pragma_foreign_key_check LIMIT 1`).Scan(&table)
+		if err == nil {
+			return fmt.Errorf("migration %s: broken foreign keys in %s", n, table)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (?, ?)`, n, now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -385,15 +415,15 @@ func (s *Store) SetRunnerUsers(ctx context.Context, id string, users []string) e
 }
 
 // DeleteRunner removes a remote runner and forgets what is on it: its
-// environments, snapshots, sandboxes and their sessions.
+// builds, sandboxes and their sessions.
 func (s *Store) DeleteRunner(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, q := range []string{`DELETE FROM sandboxes WHERE runner_id=?`, `DELETE FROM snapshots WHERE origin_runner_id=?`,
-		`DELETE FROM environments WHERE origin_runner_id=?`, `DELETE FROM runners WHERE id=? AND mode='remote'`} {
+	for _, q := range []string{`DELETE FROM sandboxes WHERE runner_id=?`,
+		`DELETE FROM environment_builds WHERE runner_id=?`, `DELETE FROM runners WHERE id=? AND mode='remote'`} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			return err
 		}
@@ -474,34 +504,25 @@ func (s *Store) TakeRunnerJoin(ctx context.Context, tokenHash string) (*RunnerJo
 // ---------------------------------------------------------------------------
 // Environments
 
-// Environment statuses.
-const (
-	EnvironmentCreating = "creating"
-	EnvironmentRunning  = "running"
-	EnvironmentStopped  = "stopped"
-	EnvironmentError    = "error"
-)
-
-// Environment is a Linux setup that the team shares and sessions start from.
+// Environment is a recipe that the team shares and sessions start from: each
+// runner builds its setup script once and caches the result.
 type Environment struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	OriginRunnerID  string   `json:"origin_runner_id"`
-	InstanceType    string   `json:"instance_type"`
-	Image           string   `json:"image"`
-	Status          string   `json:"status"`
-	DriverRef       string   `json:"driver_ref"`
-	CreatedByUserID string   `json:"created_by_user_id"`
-	CreatedAt       string   `json:"created_at"`
-	Maintainers     []string `json:"maintainers"`
-	LockHolder      string   `json:"lock_holder,omitempty"`
-	LockAcquiredAt  string   `json:"lock_acquired_at,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// SetupScript runs as root in a new build ("" = none); its output is cached.
+	SetupScript  string `json:"setup_script"`
+	SetupTimeout int    `json:"setup_timeout"` // seconds
 	// StartupScript runs in every session before its agent ("" = none).
 	StartupScript  string `json:"startup_script"`
 	StartupTimeout int    `json:"startup_timeout"` // seconds
 	// EgressMode is "open" or "allowlist"; EgressAllow is the allowlist.
 	EgressMode  string   `json:"egress_mode"`
 	EgressAllow []string `json:"egress_allow"`
+	CreatedBy   string   `json:"created_by"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedBy   string   `json:"updated_by,omitempty"`
+	UpdatedAt   string   `json:"updated_at,omitempty"`
+	Maintainers []string `json:"maintainers"`
 }
 
 // Egress modes.
@@ -510,8 +531,7 @@ const (
 	EgressAllowlist = "allowlist"
 )
 
-const envCols = `t.id, t.name, t.origin_runner_id, t.instance_type, t.image, t.status, t.driver_ref, t.created_by_user_id, t.created_at,
-	coalesce(l.holder_user_id, ''), coalesce(l.acquired_at, ''), t.startup_script, t.startup_timeout, t.egress_mode, t.egress_allow`
+const envCols = `t.id, t.name, t.setup_script, t.setup_timeout, t.startup_script, t.startup_timeout, t.egress_mode, t.egress_allow, t.created_by, t.created_at, t.updated_by, t.updated_at`
 
 func (s *Store) scanEnvironments(ctx context.Context, rows *sql.Rows) ([]*Environment, error) {
 	defer rows.Close()
@@ -519,7 +539,7 @@ func (s *Store) scanEnvironments(ctx context.Context, rows *sql.Rows) ([]*Enviro
 	for rows.Next() {
 		var t Environment
 		var allow string
-		if err := rows.Scan(&t.ID, &t.Name, &t.OriginRunnerID, &t.InstanceType, &t.Image, &t.Status, &t.DriverRef, &t.CreatedByUserID, &t.CreatedAt, &t.LockHolder, &t.LockAcquiredAt, &t.StartupScript, &t.StartupTimeout, &t.EgressMode, &allow); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.SetupScript, &t.SetupTimeout, &t.StartupScript, &t.StartupTimeout, &t.EgressMode, &allow, &t.CreatedBy, &t.CreatedAt, &t.UpdatedBy, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		t.EgressAllow = []string{}
@@ -542,12 +562,21 @@ func (s *Store) scanEnvironments(ctx context.Context, rows *sql.Rows) ([]*Enviro
 	return out, nil
 }
 
-// CreateEnvironment inserts an environment and its creator as maintainer.
+// CreateEnvironment inserts an environment and its maintainers.
 func (s *Store) CreateEnvironment(ctx context.Context, t *Environment) error {
 	t.CreatedAt = now()
+	if t.EgressMode == "" {
+		t.EgressMode = EgressOpen
+	}
+	if t.SetupTimeout == 0 {
+		t.SetupTimeout = 1800
+	}
+	if t.StartupTimeout == 0 {
+		t.StartupTimeout = 300
+	}
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO environments (id, name, origin_runner_id, instance_type, image, status, driver_ref, created_by_user_id, created_at)
-			VALUES (?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, t.OriginRunnerID, t.InstanceType, t.Image, t.Status, t.DriverRef, t.CreatedByUserID, t.CreatedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO environments (id, name, setup_script, setup_timeout, startup_script, startup_timeout, egress_mode, egress_allow, created_by, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, t.SetupScript, t.SetupTimeout, t.StartupScript, t.StartupTimeout, t.EgressMode, strings.Join(t.EgressAllow, "\n"), t.CreatedBy, t.CreatedAt); err != nil {
 			return mapErr(err)
 		}
 		for _, m := range t.Maintainers {
@@ -559,9 +588,8 @@ func (s *Store) CreateEnvironment(ctx context.Context, t *Environment) error {
 	})
 }
 
-// GetEnvironmentByName loads an environment.
-func (s *Store) GetEnvironmentByName(ctx context.Context, name string) (*Environment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id WHERE t.name=?`, name)
+func (s *Store) oneEnvironment(ctx context.Context, where string, arg any) (*Environment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t WHERE `+where, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -573,52 +601,63 @@ func (s *Store) GetEnvironmentByName(ctx context.Context, name string) (*Environ
 		return nil, ErrNotFound
 	}
 	return ts[0], nil
+}
+
+// GetEnvironmentByName loads an environment.
+func (s *Store) GetEnvironmentByName(ctx context.Context, name string) (*Environment, error) {
+	return s.oneEnvironment(ctx, `t.name=?`, name)
 }
 
 // GetEnvironment loads an environment by ID.
 func (s *Store) GetEnvironment(ctx context.Context, id string) (*Environment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id WHERE t.id=?`, id)
-	if err != nil {
-		return nil, err
-	}
-	ts, err := s.scanEnvironments(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
-	if len(ts) == 0 {
-		return nil, ErrNotFound
-	}
-	return ts[0], nil
+	return s.oneEnvironment(ctx, `t.id=?`, id)
 }
 
 // ListEnvironments lists environments.
 func (s *Store) ListEnvironments(ctx context.Context) ([]*Environment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t LEFT JOIN environment_locks l ON l.environment_id = t.id ORDER BY t.name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+envCols+` FROM environments t ORDER BY t.name`)
 	if err != nil {
 		return nil, err
 	}
 	return s.scanEnvironments(ctx, rows)
 }
 
-// SetEnvironmentStatus updates an environment's status.
-func (s *Store) SetEnvironmentStatus(ctx context.Context, id, status string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE environments SET status=? WHERE id=?`, status, id)
-	return err
+// EnvironmentUpdate changes the fields that are set.
+type EnvironmentUpdate struct {
+	SetupScript    *string
+	SetupTimeout   *int
+	StartupScript  *string
+	StartupTimeout *int
+	EgressMode     *string
+	EgressAllow    []string // with EgressMode
 }
 
-// SetEnvironmentStartup updates an environment's startup script.
-func (s *Store) SetEnvironmentStartup(ctx context.Context, id, script string, timeout int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE environments SET startup_script=?, startup_timeout=? WHERE id=?`, script, timeout, id)
-	return err
+// UpdateEnvironment changes an environment and records who did.
+func (s *Store) UpdateEnvironment(ctx context.Context, id, by string, u EnvironmentUpdate) error {
+	sets, args := []string{"updated_by=?", "updated_at=?"}, []any{by, now()}
+	add := func(col string, v any) { sets, args = append(sets, col+"=?"), append(args, v) }
+	if u.SetupScript != nil {
+		add("setup_script", *u.SetupScript)
+	}
+	if u.SetupTimeout != nil {
+		add("setup_timeout", *u.SetupTimeout)
+	}
+	if u.StartupScript != nil {
+		add("startup_script", *u.StartupScript)
+	}
+	if u.StartupTimeout != nil {
+		add("startup_timeout", *u.StartupTimeout)
+	}
+	if u.EgressMode != nil {
+		add("egress_mode", *u.EgressMode)
+		add("egress_allow", strings.Join(u.EgressAllow, "\n"))
+	}
+	args = append(args, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE environments SET `+strings.Join(sets, ", ")+` WHERE id=?`, args...)
+	return mapErr(err)
 }
 
-// SetEnvironmentEgress updates an environment's egress mode and allowlist.
-func (s *Store) SetEnvironmentEgress(ctx context.Context, id, mode string, allow []string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE environments SET egress_mode=?, egress_allow=? WHERE id=?`, mode, strings.Join(allow, "\n"), id)
-	return err
-}
-
-// DeleteEnvironment deletes an environment (cascading maintainers, lock, snapshots).
+// DeleteEnvironment deletes an environment (cascading maintainers and builds).
 func (s *Store) DeleteEnvironment(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM environments WHERE id=?`, id)
 	return err
@@ -674,129 +713,97 @@ func (s *Store) SoleMaintainedEnvironments(ctx context.Context, userID string) (
 	return out, rows.Err()
 }
 
-// ErrLocked is returned when another user holds an environment's edit lock.
-var ErrLocked = errors.New("environment is locked by another user")
-
-// AcquireLock takes the edit lock. Re-acquiring your own lock succeeds.
-func (s *Store) AcquireLock(ctx context.Context, environmentID, userID string) error {
-	return s.Tx(ctx, func(tx *sql.Tx) error {
-		var holder string
-		err := tx.QueryRowContext(ctx, `SELECT holder_user_id FROM environment_locks WHERE environment_id=?`, environmentID).Scan(&holder)
-		switch {
-		case err == nil && holder == userID:
-			return nil
-		case err == nil:
-			return fmt.Errorf("%w (%s)", ErrLocked, holder)
-		case !errors.Is(err, sql.ErrNoRows):
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO environment_locks (environment_id, holder_user_id, acquired_at) VALUES (?,?,?)`, environmentID, userID, now())
-		return mapErr(err)
-	})
-}
-
-// ReleaseLock drops the edit lock (whoever holds it).
-func (s *Store) ReleaseLock(ctx context.Context, environmentID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_locks WHERE environment_id=?`, environmentID)
-	return err
-}
-
-// ReleaseLocksHeldBy drops every lock held by a user (offboarding).
-func (s *Store) ReleaseLocksHeldBy(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_locks WHERE holder_user_id=?`, userID)
-	return err
-}
-
 // ---------------------------------------------------------------------------
-// Snapshots
+// Builds
 
-// Snapshot is an immutable, credential-scanned capture of an environment.
-type Snapshot struct {
-	ID                string          `json:"id"`
-	EnvironmentID     string          `json:"environment_id"`
-	EnvironmentName   string          `json:"environment"`
-	OriginRunnerID    string          `json:"origin_runner_id"`
-	Label             string          `json:"label"`
-	DriverSnapshotRef string          `json:"driver_snapshot_ref"`
-	ScanResultJSON    string          `json:"scan_result_json"`
-	Notes             string          `json:"notes,omitempty"`
-	Repos             json.RawMessage `json:"repos,omitempty"`  // repositories in the environment
-	Agents            json.RawMessage `json:"agents,omitempty"` // harness ids; missing if not known
-	CreatedByUserID   string          `json:"created_by_user_id"`
-	CreatedAt         string          `json:"created_at"`
+// Build statuses. A failed build is deleted, not kept.
+const (
+	BuildBuilding = "building"
+	BuildReady    = "ready"
+)
+
+// Build is an environment built on one runner: an instance whose snapshot
+// sessions are cloned from.
+type Build struct {
+	ID            string `json:"id"`
+	EnvironmentID string `json:"environment_id"`
+	RunnerID      string `json:"runner_id"`
+	Key           string `json:"key"`
+	Status        string `json:"status"`
+	DriverRef     string `json:"driver_ref"`
+	// Snapshot is the label of the instance's snapshot to clone ("" while
+	// building).
+	Snapshot string `json:"snapshot"`
+	// Agents maps each agent installed in the snapshot to when (RFC 3339).
+	Agents     map[string]string `json:"agents"`
+	CreatedAt  string            `json:"created_at"`
+	LastUsedAt string            `json:"last_used_at"`
 }
 
-const snapCols = `s.id, s.environment_id, t.name, s.origin_runner_id, s.label, s.driver_snapshot_ref, s.scan_result_json, s.notes, s.created_by_user_id, s.created_at, s.repos_json, s.agents_json`
+const buildCols = `id, environment_id, runner_id, key, status, driver_ref, snapshot, agents_json, created_at, last_used_at`
 
-func scanSnapshots(rows *sql.Rows) ([]*Snapshot, error) {
+func scanBuilds(rows *sql.Rows) ([]*Build, error) {
 	defer rows.Close()
-	var out []*Snapshot
+	var out []*Build
 	for rows.Next() {
-		var s Snapshot
-		var repos, agents string
-		if err := rows.Scan(&s.ID, &s.EnvironmentID, &s.EnvironmentName, &s.OriginRunnerID, &s.Label, &s.DriverSnapshotRef, &s.ScanResultJSON, &s.Notes, &s.CreatedByUserID, &s.CreatedAt, &repos, &agents); err != nil {
+		var b Build
+		var agents string
+		if err := rows.Scan(&b.ID, &b.EnvironmentID, &b.RunnerID, &b.Key, &b.Status, &b.DriverRef, &b.Snapshot, &agents, &b.CreatedAt, &b.LastUsedAt); err != nil {
 			return nil, err
 		}
-		if repos != "" {
-			s.Repos = json.RawMessage(repos)
-		}
-		if agents != "" {
-			s.Agents = json.RawMessage(agents)
-		}
-		out = append(out, &s)
+		b.Agents = map[string]string{}
+		_ = json.Unmarshal([]byte(agents), &b.Agents)
+		out = append(out, &b)
 	}
 	return out, rows.Err()
 }
 
-// CreateSnapshot inserts a snapshot.
-func (s *Store) CreateSnapshot(ctx context.Context, sn *Snapshot) error {
-	sn.CreatedAt = now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO snapshots (id, environment_id, origin_runner_id, label, driver_snapshot_ref, scan_result_json, notes, created_by_user_id, created_at, repos_json, agents_json)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, sn.ID, sn.EnvironmentID, sn.OriginRunnerID, sn.Label, sn.DriverSnapshotRef, sn.ScanResultJSON, sn.Notes, sn.CreatedByUserID, sn.CreatedAt, string(sn.Repos), string(sn.Agents))
+// CreateBuild inserts a build.
+func (s *Store) CreateBuild(ctx context.Context, b *Build) error {
+	b.CreatedAt = now()
+	b.LastUsedAt = b.CreatedAt
+	if b.Agents == nil {
+		b.Agents = map[string]string{}
+	}
+	agents, _ := json.Marshal(b.Agents)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO environment_builds (`+buildCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.EnvironmentID, b.RunnerID, b.Key, b.Status, b.DriverRef, b.Snapshot, string(agents), b.CreatedAt, b.LastUsedAt)
 	return mapErr(err)
 }
 
-// ListSnapshots lists snapshots, optionally of one environment.
-func (s *Store) ListSnapshots(ctx context.Context, environmentID string) ([]*Snapshot, error) {
-	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN environments t ON t.id = s.environment_id`
-	var args []any
+// SaveBuild stores a build's status, snapshot and agents.
+func (s *Store) SaveBuild(ctx context.Context, b *Build) error {
+	agents, _ := json.Marshal(b.Agents)
+	_, err := s.db.ExecContext(ctx, `UPDATE environment_builds SET status=?, snapshot=?, agents_json=? WHERE id=?`, b.Status, b.Snapshot, string(agents), b.ID)
+	return err
+}
+
+// TouchBuild records that a session used a build.
+func (s *Store) TouchBuild(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE environment_builds SET last_used_at=? WHERE id=?`, now(), id)
+	return err
+}
+
+// ListBuilds lists builds, optionally of one environment and runner.
+func (s *Store) ListBuilds(ctx context.Context, environmentID, runnerID string) ([]*Build, error) {
+	q, args := `SELECT `+buildCols+` FROM environment_builds WHERE 1=1`, []any{}
 	if environmentID != "" {
-		q += ` WHERE s.environment_id=?`
-		args = append(args, environmentID)
+		q, args = q+` AND environment_id=?`, append(args, environmentID)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY t.name, s.created_at`, args...)
+	if runnerID != "" {
+		q, args = q+` AND runner_id=?`, append(args, runnerID)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC, rowid DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
-	return scanSnapshots(rows)
+	return scanBuilds(rows)
 }
 
-// GetSnapshot loads a snapshot by environment and label; label "" means latest.
-func (s *Store) GetSnapshot(ctx context.Context, environmentID, label string) (*Snapshot, error) {
-	q := `SELECT ` + snapCols + ` FROM snapshots s JOIN environments t ON t.id = s.environment_id WHERE s.environment_id=?`
-	args := []any{environmentID}
-	if label != "" {
-		q += ` AND s.label=?`
-		args = append(args, label)
-	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1`, args...)
-	if err != nil {
-		return nil, err
-	}
-	out, err := scanSnapshots(rows)
-	if err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, ErrNotFound
-	}
-	return out[0], nil
-}
-
-// DeleteSnapshot deletes a snapshot row.
-func (s *Store) DeleteSnapshot(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM snapshots WHERE id=?`, id)
-	return mapErr(err)
+// DeleteBuild deletes a build row.
+func (s *Store) DeleteBuild(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM environment_builds WHERE id=?`, id)
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -811,12 +818,12 @@ const (
 	SandboxError        = "error"
 )
 
-// Sandbox is a user-owned clone of a snapshot.
+// Sandbox is a user-owned clone of an environment's build.
 type Sandbox struct {
 	ID            string `json:"id"`
 	EnvironmentID string `json:"environment_id"` // "" if it was deleted
-	SnapshotID    string `json:"snapshot_id"`
-	Snapshot      string `json:"snapshot"` // "<environment>@<label>" for display
+	Environment   string `json:"environment"`    // its name, for display
+	BuildID       string `json:"build_id"`
 	RunnerID      string `json:"runner_id"`
 	OwnerUserID   string `json:"owner_user_id"`
 	Name          string `json:"name"`
@@ -833,15 +840,15 @@ type Sandbox struct {
 	Egress string `json:"-"`
 }
 
-const sbxCols = `x.id, coalesce(x.environment_id, ''), coalesce(x.snapshot_id, ''), coalesce(t.name || '@' || s.label, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json, x.egress`
-const sbxFrom = ` FROM sandboxes x LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN environments t ON t.id = s.environment_id`
+const sbxCols = `x.id, coalesce(x.environment_id, ''), coalesce(t.name, ''), coalesce(x.build_id, ''), x.runner_id, x.owner_user_id, x.name, x.driver_ref, x.status, x.error, x.limits_json, x.created_at, x.managed, x.work_json, x.egress`
+const sbxFrom = ` FROM sandboxes x LEFT JOIN environments t ON t.id = x.environment_id`
 
 func scanSandboxes(rows *sql.Rows) ([]*Sandbox, error) {
 	defer rows.Close()
 	var out []*Sandbox
 	for rows.Next() {
 		var x Sandbox
-		if err := rows.Scan(&x.ID, &x.EnvironmentID, &x.SnapshotID, &x.Snapshot, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON, &x.Egress); err != nil {
+		if err := rows.Scan(&x.ID, &x.EnvironmentID, &x.Environment, &x.BuildID, &x.RunnerID, &x.OwnerUserID, &x.Name, &x.DriverRef, &x.Status, &x.Error, &x.LimitsJSON, &x.CreatedAt, &x.Managed, &x.WorkJSON, &x.Egress); err != nil {
 			return nil, err
 		}
 		out = append(out, &x)
@@ -862,10 +869,16 @@ func (s *Store) CreateSandbox(ctx context.Context, x *Sandbox, maxRunning int) e
 		if maxRunning > 0 && n >= maxRunning {
 			return fmt.Errorf("%w: %d of %d running sandboxes in use", ErrQuota, n, maxRunning)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed, environment_id)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,nullif(?, ''))`, x.ID, x.SnapshotID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed, x.EnvironmentID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (id, build_id, runner_id, owner_user_id, name, driver_ref, status, error, limits_json, created_at, managed, environment_id)
+			VALUES (?,nullif(?, ''),?,?,?,?,?,?,?,?,?,nullif(?, ''))`, x.ID, x.BuildID, x.RunnerID, x.OwnerUserID, x.Name, x.DriverRef, x.Status, x.Error, x.LimitsJSON, x.CreatedAt, x.Managed, x.EnvironmentID)
 		return mapErr(err)
 	})
+}
+
+// SetSandboxBuild records the build and runner a sandbox is cloned from.
+func (s *Store) SetSandboxBuild(ctx context.Context, id, buildID, runnerID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET build_id=?, runner_id=? WHERE id=?`, buildID, runnerID, id)
+	return err
 }
 
 // ErrQuota is returned when a user is at their running-sandbox cap.
@@ -909,13 +922,6 @@ func (s *Store) ListSandboxes(ctx context.Context, owner string) ([]*Sandbox, er
 	return scanSandboxes(rows)
 }
 
-// CountSandboxesOfSnapshot counts sandboxes cloned from a snapshot.
-func (s *Store) CountSandboxesOfSnapshot(ctx context.Context, snapshotID string) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sandboxes WHERE snapshot_id=?`, snapshotID).Scan(&n)
-	return n, err
-}
-
 // SetSandboxStatus updates a sandbox's status and error text.
 func (s *Store) SetSandboxStatus(ctx context.Context, id, status, errText string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sandboxes SET status=?, error=? WHERE id=?`, status, errText, id)
@@ -934,12 +940,12 @@ func (s *Store) SetSandboxEgress(ctx context.Context, id, policyJSON string) err
 	return err
 }
 
-// RunnerOfRef returns the ID of the runner that holds the sandbox or
-// environment with driver reference ref.
+// RunnerOfRef returns the ID of the runner that holds the sandbox or build
+// with driver reference ref.
 func (s *Store) RunnerOfRef(ctx context.Context, ref string) (string, error) {
 	var id string
 	err := s.db.QueryRowContext(ctx, `SELECT runner_id FROM sandboxes WHERE driver_ref=?
-		UNION ALL SELECT origin_runner_id FROM environments WHERE driver_ref=? LIMIT 1`, ref, ref).Scan(&id)
+		UNION ALL SELECT runner_id FROM environment_builds WHERE driver_ref=? LIMIT 1`, ref, ref).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}

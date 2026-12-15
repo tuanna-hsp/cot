@@ -177,3 +177,8 @@ func (s *Service) SessionShell(ctx context.Context, actor *store.User, id string
 		return s.openShell(id, x.DriverRef, ar).view(ctx, stream, req)
 	}, nil
 }
+
+// AttachFunc runs a prepared interactive session on stream and returns the
+// exit code. Preparing first lets the API report authorization errors as
+// normal HTTP responses before it takes over the connection.
+type AttachFunc func(ctx context.Context, stream io.ReadWriter) (int, error)

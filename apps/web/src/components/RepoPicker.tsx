@@ -1,17 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { get, type EnvRepo, type GitHubRepo, type RepoPick } from "../lib/api";
+import { get, type GitHubRepo, type RepoPick } from "../lib/api";
 import { Button, CloseIcon, cx, floatCls, IconButton, inputCls, Spinner } from "./ui";
 import { settingsLink } from "../pages/Settings";
 
 const ghName = (url?: string) => url?.match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
 export const pickKey = (p: RepoPick) => (p.repo ? `repo:${(ghName(p.repo) ?? p.repo).toLowerCase()}` : `path:${p.path}`);
 const label = (p: RepoPick) => (p.repo ? ghName(p.repo) ?? p.repo.replace(/^https:\/\//, "").replace(/\.git$/, "") : p.path!.replace("/home/dev/", "~/"));
-
-// A repository of the environment is picked by its GitHub name if it has one,
-// so that it is the same entry as in the GitHub list.
-const envPick = (r: EnvRepo): RepoPick => (ghName(r.remote) ? { repo: ghName(r.remote)! } : { path: r.path });
 
 function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first: boolean; many: boolean; onChange: (p: RepoPick) => void; onRemove: () => void }) {
   const gh = pick.repo && (ghName(pick.repo) ?? (pick.repo.includes("://") ? undefined : pick.repo));
@@ -44,11 +40,10 @@ function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first
   );
 }
 
-// Picks the repositories to work on: the environment's own, the user's on
-// GitHub, or any https URL.
+// Picks the repositories to work on: the user's on GitHub, or any https URL.
 // inRow: on a phone the list opens at the start of the row the picker sits in
 // (which must be positioned), so it stays on screen.
-export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRepo[]; value: RepoPick[]; onChange: (v: RepoPick[]) => void; github: boolean; inRow?: boolean }) {
+export function RepoPicker({ value, onChange, github, inRow }: { value: RepoPick[]; onChange: (v: RepoPick[]) => void; github: boolean; inRow?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -64,15 +59,11 @@ export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRe
   const picked = new Set(value.map(pickKey));
   const toggle = (p: RepoPick) => onChange(picked.has(pickKey(p)) ? value.filter((v) => pickKey(v) !== pickKey(p)) : [...value, p]);
   const needle = q.trim().toLowerCase();
-  const envRows = env.map((r) => ({ pick: envPick(r), note: ghName(r.remote) ? r.path.replace("/home/dev/", "~/") : r.branch ?? "" }));
-  const inEnv = new Set(envRows.map((r) => pickKey(r.pick)));
-  const hubRows = (repos.data ?? [])
-    .map((r) => ({ pick: { repo: r.full_name } as RepoPick, note: "" }))
-    .filter((r) => !inEnv.has(pickKey(r.pick)));
+  const hubRows = (repos.data ?? []).map((r) => ({ pick: { repo: r.full_name } as RepoPick, note: "" }));
   const match = (r: { pick: RepoPick; note: string }) => !needle || label(r.pick).toLowerCase().includes(needle) || r.note.toLowerCase().includes(needle);
   const typed = q.trim();
   const url = /^https:\/\/[^\s@]+\/[^\s@]+$/.test(typed) || /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(typed) ? ({ repo: typed } as RepoPick) : null;
-  const known = [...envRows, ...hubRows].some((r) => url && pickKey(r.pick) === pickKey(url));
+  const known = hubRows.some((r) => url && pickKey(r.pick) === pickKey(url));
 
   const row = (r: { pick: RepoPick; note: string }) => (
     <label key={pickKey(r.pick)} className="flex cursor-pointer items-center gap-2.5 rounded-code px-2.5 py-1.5 hover:bg-fill">
@@ -98,14 +89,13 @@ export function RepoPicker({ env, value, onChange, github, inRow }: { env: EnvRe
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               e.preventDefault();
-              const hit = [...envRows, ...hubRows].filter(match);
+              const hit = hubRows.filter(match);
               const p = url && !known ? url : hit.length === 1 ? hit[0].pick : null;
               if (p) { if (!picked.has(pickKey(p))) toggle(p); setQ(""); }
             }}
           />
           <div className="mt-1 max-h-[min(18rem,40vh)] overflow-y-auto">
             {url && !known && row({ pick: url, note: "clone" })}
-            {envRows.some(match) && <>{head("In this environment")}{envRows.filter(match).map(row)}</>}
             {github ? (
               <>
                 {head("GitHub")}

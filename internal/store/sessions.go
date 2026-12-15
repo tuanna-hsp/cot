@@ -26,7 +26,7 @@ type Session struct {
 	ID                string          `json:"id"`
 	SandboxID         string          `json:"sandbox_id"`
 	Sandbox           string          `json:"sandbox"`          // sandbox name
-	Environment       string          `json:"environment"`      // "<environment>@<label>"
+	Environment       string          `json:"environment"`      // its name; "" if deleted
 	WorkspaceStatus   string          `json:"workspace_status"` // the sandbox's status
 	OwnerUserID       string          `json:"owner_user_id"`
 	HarnessID         string          `json:"harness"`
@@ -61,10 +61,10 @@ type Session struct {
 	Step string `json:"step,omitempty"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name || '@' || s.label, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at, e.active_at, e.step,
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at, e.active_at, e.step,
 	(SELECT coalesce(json_group_array(json_array(r.url, r.path) ORDER BY r.position), '[]') FROM session_repos r WHERE r.session_id = e.id AND r.picked)`
 const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
-	LEFT JOIN snapshots s ON s.id = x.snapshot_id LEFT JOIN environments t ON t.id = s.environment_id`
+	LEFT JOIN environments t ON t.id = x.environment_id`
 
 func scanSessions(rows *sql.Rows) ([]*Session, error) {
 	defer rows.Close()

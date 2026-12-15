@@ -34,8 +34,7 @@ func seed(t *testing.T, s *Store) {
 	if err := s.UpsertRunner(ctx, &Runner{ID: "local", Name: "local", Mode: "embedded", Driver: "incus", OS: "linux", Arch: "amd64", LabelsJSON: "[]", Status: "online", Capacity: "{}"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateEnvironment(ctx, &Environment{ID: "t1", Name: "myapp", OriginRunnerID: "local", InstanceType: "container", Image: "debian/12",
-		Status: EnvironmentRunning, DriverRef: "env-myapp", CreatedByUserID: "alice", Maintainers: []string{"alice"}}); err != nil {
+	if err := s.CreateEnvironment(ctx, &Environment{ID: "t1", Name: "myapp", CreatedBy: "alice", Maintainers: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -51,7 +50,8 @@ func TestMigrateTwice(t *testing.T) {
 	}
 }
 
-// Databases from before templates were called environments keep their data.
+// Databases from before templates were called environments, and from before
+// environments were scripts, keep their environments, secrets and sessions.
 func TestMigrateTemplates(t *testing.T) {
 	ctx := context.Background()
 	p := filepath.Join(t.TempDir(), "t.db")
@@ -80,6 +80,7 @@ func TestMigrateTemplates(t *testing.T) {
 	exec(`INSERT INTO template_maintainers VALUES ('t1', 'alice')`)
 	exec(`INSERT INTO template_locks VALUES ('t1', 'alice', '')`)
 	exec(`INSERT INTO snapshots (id, template_id, origin_runner_id, label, driver_snapshot_ref, created_by_user_id, created_at) VALUES ('s1', 't1', 'local', 'v1', 'tpl-myapp/v1', 'alice', '')`)
+	exec(`INSERT INTO sandboxes (id, snapshot_id, runner_id, owner_user_id, name, driver_ref, status, created_at) VALUES ('x1', 's1', 'local', 'alice', 'one', 'sbx-1', 'stopped', '')`)
 	exec(`INSERT INTO secrets VALUES ('team', '', 'A', x'00', 'alice', ''), ('template', 't1', 'B', x'00', 'alice', '')`)
 	db.Close()
 
@@ -89,20 +90,17 @@ func TestMigrateTemplates(t *testing.T) {
 	}
 	defer s.Close()
 	e, err := s.GetEnvironmentByName(ctx, "myapp")
-	if err != nil || e.DriverRef != "tpl-myapp" || e.LockHolder != "alice" || len(e.Maintainers) != 1 {
+	if err != nil || e.CreatedBy != "alice" || e.SetupTimeout != 1800 || len(e.Maintainers) != 1 {
 		t.Fatalf("environment: %+v %v", e, err)
 	}
-	if sn, err := s.GetSnapshot(ctx, "t1", ""); err != nil || sn.EnvironmentName != "myapp" {
-		t.Fatalf("snapshot: %+v %v", sn, err)
+	if x, err := s.GetSandbox(ctx, "alice", "one"); err != nil || x.BuildID != "" {
+		t.Fatalf("sandbox: %+v %v", x, err)
 	}
 	if x, err := s.ListSecrets(ctx, "alice"); err != nil || len(x) != 1 || x[0].Name != "A" {
 		t.Fatalf("secrets: %+v %v", x, err)
 	}
 	if err := s.DeleteEnvironment(ctx, "t1"); err != nil {
 		t.Fatal(err)
-	}
-	if sn, _ := s.ListSnapshots(ctx, ""); len(sn) != 0 {
-		t.Fatalf("snapshots outlive their environment: %+v", sn)
 	}
 }
 
@@ -126,28 +124,17 @@ func TestUsers(t *testing.T) {
 	}
 }
 
-func TestEnvironmentLock(t *testing.T) {
+func TestEnvironments(t *testing.T) {
 	s := open(t)
 	seed(t, s)
 	ctx := context.Background()
-	if err := s.AcquireLock(ctx, "t1", "alice"); err != nil {
+	script, mode := "apt-get install -y jq", EgressAllowlist
+	if err := s.UpdateEnvironment(ctx, "t1", "bob", EnvironmentUpdate{SetupScript: &script, EgressMode: &mode, EgressAllow: []string{"a.example", "b.example"}}); err != nil {
 		t.Fatal(err)
-	}
-	if err := s.AcquireLock(ctx, "t1", "alice"); err != nil {
-		t.Fatalf("re-acquire own lock: %v", err)
-	}
-	if err := s.AcquireLock(ctx, "t1", "bob"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("bob took alice's lock: %v", err)
 	}
 	env, err := s.GetEnvironmentByName(ctx, "myapp")
-	if err != nil || env.LockHolder != "alice" || len(env.Maintainers) != 1 {
+	if err != nil || env.SetupScript != script || env.UpdatedBy != "bob" || len(env.EgressAllow) != 2 || env.StartupTimeout != 300 || len(env.Maintainers) != 1 {
 		t.Fatalf("environment: %+v %v", env, err)
-	}
-	if err := s.ReleaseLock(ctx, "t1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.AcquireLock(ctx, "t1", "bob"); err != nil {
-		t.Fatal(err)
 	}
 	sole, err := s.SoleMaintainedEnvironments(ctx, "alice")
 	if err != nil || len(sole) != 1 || sole[0] != "myapp" {
@@ -159,21 +146,28 @@ func TestEnvironmentLock(t *testing.T) {
 	}
 }
 
-func TestSandboxQuotaAndSnapshots(t *testing.T) {
+func TestSandboxQuotaAndBuilds(t *testing.T) {
 	s := open(t)
 	seed(t, s)
 	ctx := context.Background()
-	for _, l := range []string{"v1", "v2"} {
-		if err := s.CreateSnapshot(ctx, &Snapshot{ID: "s-" + l, EnvironmentID: "t1", OriginRunnerID: "local", Label: l, DriverSnapshotRef: "env-myapp/" + l, CreatedByUserID: "alice"}); err != nil {
+	for _, id := range []string{"b1", "b2"} {
+		if err := s.CreateBuild(ctx, &Build{ID: id, EnvironmentID: "t1", RunnerID: "local", Key: "k", Status: BuildBuilding, DriverRef: "bld-" + id}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	latest, err := s.GetSnapshot(ctx, "t1", "")
-	if err != nil || latest.Label != "v2" {
-		t.Fatalf("latest: %+v %v", latest, err)
+	b := &Build{ID: "b2", Status: BuildReady, Snapshot: "s1", Agents: map[string]string{"codex": "2026-12-15T00:00:00Z"}}
+	if err := s.SaveBuild(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	bs, err := s.ListBuilds(ctx, "t1", "local")
+	if err != nil || len(bs) != 2 || bs[0].ID != "b2" || bs[0].Snapshot != "s1" || bs[0].Agents["codex"] == "" {
+		t.Fatalf("builds: %+v %v", bs, err)
+	}
+	if r, err := s.RunnerOfRef(ctx, "bld-b1"); err != nil || r != "local" {
+		t.Fatalf("runner of a build: %q %v", r, err)
 	}
 	mk := func(id, name string) error {
-		return s.CreateSandbox(ctx, &Sandbox{ID: id, SnapshotID: "s-v2", RunnerID: "local", OwnerUserID: "alice", Name: name, DriverRef: "sbx-" + id, Status: SandboxProvisioning, LimitsJSON: "{}"}, 1)
+		return s.CreateSandbox(ctx, &Sandbox{ID: id, EnvironmentID: "t1", BuildID: "b2", RunnerID: "local", OwnerUserID: "alice", Name: name, DriverRef: "sbx-" + id, Status: SandboxProvisioning, LimitsJSON: "{}"}, 1)
 	}
 	if err := mk("a", "one"); err != nil {
 		t.Fatal(err)
@@ -188,13 +182,19 @@ func TestSandboxQuotaAndSnapshots(t *testing.T) {
 	if err := mk("c", "two"); err == nil {
 		t.Fatal("duplicate sandbox name allowed")
 	}
-	// Deleting the environment keeps sandboxes, detaching their snapshot.
+	if x, err := s.GetSandbox(ctx, "alice", "one"); err != nil || x.Environment != "myapp" {
+		t.Fatalf("sandbox: %+v %v", x, err)
+	}
+	// Deleting the environment keeps sandboxes, detaching their build.
 	if err := s.DeleteEnvironment(ctx, "t1"); err != nil {
 		t.Fatal(err)
 	}
 	x, err := s.GetSandbox(ctx, "alice", "one")
-	if err != nil || x.SnapshotID != "" {
+	if err != nil || x.BuildID != "" || x.EnvironmentID != "" {
 		t.Fatalf("sandbox after environment delete: %+v %v", x, err)
+	}
+	if bs, _ := s.ListBuilds(ctx, "", ""); len(bs) != 0 {
+		t.Fatalf("builds outlive their environment: %+v", bs)
 	}
 }
 

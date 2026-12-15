@@ -4,15 +4,14 @@
 // policy is deliberately small and table-tested (authz_test.go enumerates
 // every role × relationship × action cell):
 //
-//   - Shared with all active users: runners, environments, snapshots (list, read,
-//     clone), the harness catalog.
-//   - Environment maintainers and admins: shell, lock, start/stop, snapshot,
-//     delete, manage maintainers.
+//   - Shared with all active users: runners, environments (list, read, use),
+//     the harness catalog.
+//   - Environment maintainers and admins: edit scripts and egress, delete,
+//     manage maintainers.
 //   - Strictly the owner: sandboxes (read, shell, start/stop, delete) and
 //     their own credentials. No admin break-glass: an admin entering someone
 //     else's sandbox would gain that user's live credentials.
-//   - Admins only: shared secrets and skills, users, the audit log, breaking another user's edit lock,
-//     credential-scan overrides.
+//   - Admins only: shared secrets and skills, users, the audit log.
 package authz
 
 import (
@@ -28,14 +27,10 @@ type Action string
 
 const (
 	// Shared reads.
-	ReadShared Action = "shared.read" // runners, environments, snapshots, harness catalog
+	ReadShared Action = "shared.read" // runners, environments, harness catalog
 
 	EnvironmentCreate Action = "environment.create"
-	EnvironmentEdit   Action = "environment.edit" // shell, lock, start/stop, snapshot, delete, maintainers
-	EnvironmentBreak  Action = "environment.break_lock"
-	ScanOverride      Action = "snapshot.scan_override"
-
-	SnapshotClone Action = "snapshot.clone"
+	EnvironmentEdit   Action = "environment.edit" // scripts, allowlist, delete, maintainers
 
 	SandboxCreate  Action = "sandbox.create"
 	SandboxControl Action = "sandbox.control" // read, shell, start/stop, delete
@@ -78,7 +73,7 @@ func Can(u *store.User, a Action, r Resource) error {
 	}
 	admin := u.Role == store.RoleAdmin
 	switch a {
-	case ReadShared, SelfRead, EnvironmentCreate, SnapshotClone, SandboxCreate:
+	case ReadShared, SelfRead, EnvironmentCreate, SandboxCreate:
 		return nil
 	case EnvironmentEdit:
 		if admin || slices.Contains(r.Maintainers, u.ID) {
@@ -91,7 +86,7 @@ func Can(u *store.User, a Action, r Resource) error {
 			return nil
 		}
 		return deny("only the owner may do this")
-	case EnvironmentBreak, ScanOverride, SecretsShared, SkillsShared, MCPShared, UserManage, RunnerManage, AuditRead:
+	case SecretsShared, SkillsShared, MCPShared, UserManage, RunnerManage, AuditRead:
 		if admin {
 			return nil
 		}

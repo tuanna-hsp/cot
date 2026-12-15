@@ -60,14 +60,6 @@ func (s *Server) terminalRoutes(m *http.ServeMux, v string) {
 		}
 		return s.serveWS(w, r, f, resize)
 	}))
-	m.HandleFunc("GET "+v+"/environments/{name}/terminal", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		req, resize := wsShellReq(r)
-		f, err := svc.EnvironmentShell(r.Context(), u, r.PathValue("name"), req)
-		if err != nil {
-			return nil, err
-		}
-		return s.serveWS(w, r, f, resize)
-	}))
 }
 
 func wsShellReq(r *http.Request) (service.ShellReq, chan runner.WindowSize) {

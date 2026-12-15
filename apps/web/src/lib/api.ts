@@ -34,21 +34,23 @@ export type PendingRunner = { name: string; users: string[] | null; created_by: 
 
 export type RunnerInvite = { name: string; server?: string; token: string; expires_at: string };
 
+// The environment every new session uses unless another is picked.
+export const defaultEnvironment = "default";
+
 export type Environment = {
   id: string;
   name: string;
-  origin_runner_id: string;
-  image: string;
-  instance_type: string;
-  status: string;
-  maintainers: string[];
-  lock_holder?: string;
-  lock_acquired_at?: string;
-  startup_script: string;
+  setup_script: string; // runs as root in a new build
+  setup_timeout: number; // seconds
+  startup_script: string; // runs in each session
   startup_timeout: number; // seconds
   egress_mode: "open" | "allowlist";
   egress_allow: string[];
+  maintainers: string[]; // none: only admins
+  created_by: string;
   created_at: string;
+  updated_by?: string;
+  updated_at?: string;
 };
 
 export type Secret = {
@@ -138,21 +140,9 @@ export type Automation = {
   updated_at: string;
 };
 
-export type Snapshot = {
-  id: string;
-  environment: string;
-  label: string;
-  notes?: string;
-  repos?: EnvRepo[]; // missing for older snapshots
-  agents?: string[]; // harness ids; missing for older snapshots
-  created_by_user_id: string;
-  created_at: string;
-};
 
-// A repository that is part of an environment.
-export type EnvRepo = { path: string; remote?: string; branch?: string };
 export type GitHubRepo = { full_name: string; private: boolean; default_branch: string; pushed_at: string };
-// Either repo (owner/name or an https URL) or path (in the environment).
+// Either repo (owner/name or an https URL) or path (a folder in the sandbox).
 export type RepoPick = { repo?: string; path?: string; branch?: string };
 
 type ConfigChoice = { value: string; name: string; description?: string };
@@ -240,7 +230,7 @@ export type ImageData = { mime_type: string; data: string }; // base64
 
 export type Session = {
   id: string;
-  environment: string; // "<environment>@<snapshot>"
+  environment: string; // its name; empty once deleted
   workspace_status: string;
   harness: string;
   title: string;
@@ -388,7 +378,7 @@ export function imageURL(session: string, image: string) {
   return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
-export type TerminalKind = "sessions" | "environments" | "login";
+export type TerminalKind = "sessions" | "login";
 
 export function terminalURL(kind: TerminalKind, name: string, cols: number, rows: number, root = false) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";

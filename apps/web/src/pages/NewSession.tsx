@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { get, installable, post, type AuthStatus, type Harness, type HarnessOptions, type RepoPick, type Session, type Snapshot, type Environment } from "../lib/api";
+import { defaultEnvironment, get, installable, post, type AuthStatus, type Environment, type Harness, type HarnessOptions, type RepoPick, type Session } from "../lib/api";
 import { useDraft } from "../lib/draft";
 import { useImages } from "../lib/images";
 import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
 import { Button, cx, ErrorText, Inline, pillSelectCls, quietSelectCls, Spinner } from "../components/ui";
+import { environmentLink } from "./Environments";
 import { settingsLink } from "./Settings";
 
 const remember = {
@@ -31,40 +32,12 @@ export function modeChoices(m: NonNullable<HarnessOptions[string]["modes"]>) {
   return [{ id: "", name: usual ? usual.name : "Default mode" }, ...m.availableModes.filter((x) => x !== usual)];
 }
 
-// Sessions start from an environment's snapshot, so a new server needs both first.
-function SetUpFirst({ envs }: { envs: Environment[] }) {
-  const none = envs.length === 0;
-  if (envs.some((t) => t.status === "creating")) {
-    return (
-      <>
-        <h1 className="text-display text-balance">Your environment is being created</h1>
-        <p className="mt-3 text-pretty text-ink-soft">This takes a minute or two. You can start sessions here as soon as it is ready.</p>
-      </>
-    );
-  }
-  return (
-    <>
-      <h1 className="text-display text-balance">{none ? "Create an environment first" : "Take a snapshot first"}</h1>
-      <p className="mt-3 mb-7 text-pretty text-ink-soft">
-        {none
-          ? "Sessions start from an environment: a Linux setup with your agents and your project's tools."
-          : `Sessions start from a snapshot, and ${envs.length === 1 ? `${envs[0].name} has` : "your environments have"} none yet. Install what your project needs in its shell, then take one.`}
-      </p>
-      <Link to={none ? "/settings/environments?new" : "/settings/environments"} className="inline-flex h-8 self-start items-center rounded-pill bg-ink px-3.5 text-label text-on-ink">
-        {none ? "New environment" : "Go to Environments"}
-      </Link>
-    </>
-  );
-}
-
-// The home page: say what you want done; Cot prepares a private copy of
-// the environment for it.
+// The home page: say what you want done; Cot prepares a private sandbox from
+// the environment for it, and installs the agent there if needed.
 export function NewSessionPage() {
   const qc = useQueryClient();
   const nav = useNavigate();
-  const snaps = useQuery({ queryKey: ["snapshots"], queryFn: () => get<Snapshot[]>("/snapshots"), refetchInterval: (q) => (q.state.data?.length === 0 ? 3000 : false) });
-  const noSnapshots = snaps.data?.length === 0;
-  const environments = useQuery({ queryKey: ["environments"], queryFn: () => get<Environment[]>("/environments"), enabled: noSnapshots, refetchInterval: 3000 });
+  const environments = useQuery({ queryKey: ["environments"], queryFn: () => get<Environment[]>("/environments") });
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const auth = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   const [prompt, setPrompt] = useDraft("new", "");
@@ -72,15 +45,11 @@ export function NewSessionPage() {
   const [envPick, setEnv] = useState(remember.get("environment"));
   const [agentPick, setAgent] = useState(remember.get("agent"));
 
-  // One entry per environment; sessions use its latest snapshot.
-  const envs = [...new Set((snaps.data ?? []).map((s) => s.environment))].sort();
-  const env = envs.includes(envPick) ? envPick : envs[0];
+  const envs = (environments.data ?? []).map((t) => t.name);
+  const env = envs.includes(envPick) ? envPick : envs.includes(defaultEnvironment) ? defaultEnvironment : envs[0];
   const agents = (harnesses.data ?? []).filter((h) => h.acp_command?.length);
   const connected = (h: Harness) => h.strategy !== "env_token" || h.optional || !!auth.data?.find((a) => a.id === h.id)?.connection;
-  const snap = (snaps.data ?? []).filter((s) => s.environment === env).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  const present = (h: Harness) => !installable(h) || !snap?.agents || snap.agents.includes(h.id);
-  const usable = agents.filter(present);
-  const agent = usable.find((h) => h.id === agentPick) ?? usable.find((h) => h.id === "claude") ?? usable.find(installable) ?? usable[0];
+  const agent = agents.find((h) => h.id === agentPick) ?? agents.find((h) => h.id === "claude") ?? agents.find(installable) ?? agents[0];
 
   const [repos, setRepos] = useState<RepoPick[]>([]);
   useEffect(() => { if (env) setRepos(rememberedRepos(env)); }, [env]);
@@ -118,24 +87,18 @@ export function NewSessionPage() {
   });
   const submit = () => ready && !start.isPending && start.mutate();
   const agentOption = (h: Harness) => (
-    <option key={h.id} value={h.id} disabled={!present(h)}>
-      {h.display_name.replace(/ \(test agent, no AI\)$/, " (no AI)")}{!present(h) ? " (not in this environment)" : connected(h) ? "" : " (not connected)"}
+    <option key={h.id} value={h.id}>
+      {h.display_name.replace(/ \(test agent, no AI\)$/, " (no AI)")}{connected(h) ? "" : " (not connected)"}
     </option>
   );
 
-  if (snaps.isLoading || harnesses.isLoading || auth.isLoading || environments.isLoading) return <div className="h-full p-7 text-ink-soft md:railless:pt-14"><Spinner /></div>;
+  if (harnesses.isLoading || auth.isLoading || environments.isLoading) return <div className="h-full p-7 text-ink-soft md:railless:pt-14"><Spinner /></div>;
   return (
     <div className="h-full overflow-y-auto">
       <div data-tauri-drag-region className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
-        {noSnapshots ? (
-          <>
-            <ErrorText error={environments.error} />
-            {environments.data && <SetUpFirst envs={environments.data} />}
-          </>
-        ) : (
-          <>
+        <>
             <h1 className="mb-7 text-display text-balance">What should the agent work on?</h1>
-            <ErrorText error={snaps.error ?? harnesses.error ?? auth.error} />
+            <ErrorText error={environments.error ?? harnesses.error ?? auth.error} />
             <form
               className="space-y-3"
               onSubmit={(e) => {
@@ -143,15 +106,18 @@ export function NewSessionPage() {
                 submit();
               }}
             >
-              {/* Where it works: the environment, and the repositories in it. */}
+              {/* Where it works: the environment, and the repositories. */}
               <div className="relative flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-caption text-ink-soft">
-                  Environment
-                  <select className={cx(pillSelectCls, "text-label")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
-                    {envs.map((t) => <option key={t}>{t}</option>)}
-                  </select>
-                </label>
-                <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
+                {envs.length > 1 && (
+                  <label className="flex items-center gap-1.5 text-caption text-ink-soft">
+                    Environment
+                    <select className={cx(pillSelectCls, "text-label")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
+                      {envs.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </label>
+                )}
+                {envs.length === 1 && env && <Link to={environmentLink(env)} className="text-caption text-ink-soft hover:text-ink">Environment {env}</Link>}
+                <RepoPicker value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
               </div>
               <div className="rounded-tile bg-raised p-2 shadow-edge has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />
@@ -202,8 +168,7 @@ export function NewSessionPage() {
               {agent?.strategy === "dir_mount_rw" && !auth.data?.find((a) => a.id === agent.id)?.connection && <p className="px-1 text-ink-soft">First time with {agent.display_name}? <Inline text={agent.login_hint ?? ""} /></p>}
               <ErrorText error={start.error ?? img.error} />
             </form>
-          </>
-        )}
+        </>
       </div>
     </div>
   );

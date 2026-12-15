@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { del, get, installable, post, put, type AuthStatus, type Automation, type AutomationRun, type AutomationSpec, type GitHubTrigger, type Harness, type HarnessOptions, type RepoPick, type SlackTrigger, type Snapshot, type Trigger } from "../lib/api";
+import { defaultEnvironment, del, get, installable, post, put, type AuthStatus, type Automation, type AutomationRun, type AutomationSpec, type GitHubTrigger, type Harness, type HarnessOptions, type RepoPick, type SlackTrigger, type Environment, type Trigger } from "../lib/api";
 import { days, defaultPick, describe, fromCron, localZone, runTime, toCron, type Every, type Pick } from "../lib/schedule";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
@@ -317,7 +317,7 @@ export function AutomationEditor() {
   const toast = useToast();
   const list = useQuery({ queryKey: ["automations"], queryFn: () => get<Automation[]>("/automations"), enabled: !isNew });
   const a = list.data?.find((x) => x.id === id);
-  const snaps = useQuery({ queryKey: ["snapshots"], queryFn: () => get<Snapshot[]>("/snapshots") });
+  const environments = useQuery({ queryKey: ["environments"], queryFn: () => get<Environment[]>("/environments") });
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses") });
   const auth = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   const known = useQuery({ queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options") });
@@ -351,14 +351,11 @@ export function AutomationEditor() {
     setLoaded(true);
   }, [a, loaded]);
 
-  const envs = [...new Set((snaps.data ?? []).map((s) => s.environment))].sort();
-  const env = envs.includes(envPick) ? envPick : envs[0];
-  const snap = (snaps.data ?? []).filter((s) => s.environment === env).sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+  const envs = (environments.data ?? []).map((t) => t.name);
+  const env = envs.includes(envPick) ? envPick : envs.includes(defaultEnvironment) ? defaultEnvironment : envs[0];
   const agents = (harnesses.data ?? []).filter((h) => h.acp_command?.length);
-  const present = (h: Harness) => !installable(h) || !snap?.agents || snap.agents.includes(h.id);
   const connected = (h: Harness) => h.strategy !== "env_token" || h.optional || !!auth.data?.find((x) => x.id === h.id)?.connection;
-  const usable = agents.filter(present);
-  const agent = usable.find((h) => h.id === agentPick) ?? usable.find((h) => h.id === "claude") ?? usable.find(installable) ?? usable[0];
+  const agent = agents.find((h) => h.id === agentPick) ?? agents.find((h) => h.id === "claude") ?? agents.find(installable) ?? agents[0];
   const options = agent && known.data?.[agent.id];
   // Mode names that say the agent goes ahead without asking.
   const modeName = mode ? options?.modes?.availableModes.find((m) => m.id === mode) : options?.modes?.availableModes.find((m) => m.id === options.modes!.currentModeId);
@@ -390,8 +387,8 @@ export function AutomationEditor() {
 
   // After creating, the page moves to the new automation while the list
   // reloads.
-  if (!loaded || (!isNew && !a) || snaps.isLoading || harnesses.isLoading) {
-    return <Page title="Automation"><ErrorText error={list.error ?? snaps.error} />{list.data && !a ? <p>This automation does not exist. <Link className="underline" to="/automations">See all automations</Link></p> : <Spinner />}</Page>;
+  if (!loaded || (!isNew && !a) || environments.isLoading || harnesses.isLoading) {
+    return <Page title="Automation"><ErrorText error={list.error ?? environments.error} />{list.data && !a ? <p>This automation does not exist. <Link className="underline" to="/automations">See all automations</Link></p> : <Spinner />}</Page>;
   }
   return (
     <Page title={isNew ? "New automation" : a!.name} subtitle={<Link className="underline underline-offset-2" to="/automations">All automations</Link>}
@@ -411,15 +408,15 @@ export function AutomationEditor() {
             </select>
           </Field>
           <Field label="Repositories">
-            <RepoPicker env={snap?.repos ?? []} value={repos} onChange={setRepos} github={!!auth.data?.find((x) => x.id === "gh")?.connection} />
+            <RepoPicker value={repos} onChange={setRepos} github={!!auth.data?.find((x) => x.id === "gh")?.connection} />
           </Field>
         </div>
         <div className="flex flex-wrap gap-4">
           <Field label="Agent">
             <select className={boxCls} value={agent?.id ?? ""} onChange={(e) => { setAgent(e.target.value); setMode(""); setConfig({}); }}>
               {agents.map((h) => (
-                <option key={h.id} value={h.id} disabled={!present(h)}>
-                  {h.display_name}{!present(h) ? " (not in this environment)" : connected(h) ? "" : " (not connected)"}
+                <option key={h.id} value={h.id}>
+                  {h.display_name}{connected(h) ? "" : " (not connected)"}
                 </option>
               ))}
             </select>

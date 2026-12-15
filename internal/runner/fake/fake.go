@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,11 @@ type Runner struct {
 	// ExecHook, if set, serves Exec.
 	ExecHook   func(ref string, req runner.ExecReq) (runner.ExecResult, error)
 	AttachHook func(ctx context.Context, req runner.AttachReq, stream io.ReadWriter) (int, error)
+	// Created lists the environments made, in order.
+	Created []string
+	// EnvironmentFiles are planted in each new environment, for the
+	// credential scan.
+	EnvironmentFiles []string
 }
 
 var _ runner.Runner = (*Runner)(nil)
@@ -96,7 +102,12 @@ func (r *Runner) get(ref string) (*Instance, error) {
 func (r *Runner) CreateEnvironment(_ context.Context, req runner.CreateEnvironmentReq) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.Instances[req.Ref] = &Instance{Kind: "environment", Status: "running", Files: map[string]bool{}}
+	i := &Instance{Kind: "environment", Status: "running", Files: map[string]bool{}}
+	for _, f := range r.EnvironmentFiles {
+		i.Files[f] = true
+	}
+	r.Instances[req.Ref] = i
+	r.Created = append(r.Created, req.Ref)
 	return nil
 }
 
@@ -223,14 +234,25 @@ func (r *Runner) Snapshot(_ context.Context, req runner.SnapshotReq) (runner.Sna
 	return res, nil
 }
 
-func (r *Runner) DeleteSnapshot(_ context.Context, ref, label string) error { return nil }
+func (r *Runner) DeleteSnapshot(_ context.Context, ref, label string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if i, ok := r.Instances[ref]; ok {
+		i.Snapshots = slices.DeleteFunc(i.Snapshots, func(l string) bool { return l == label })
+	}
+	return nil
+}
 
 func (r *Runner) Clone(_ context.Context, req runner.CloneReq) (runner.CloneResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	env, _, _ := strings.Cut(req.SnapshotRef, "/")
-	if _, err := r.get(env); err != nil {
+	env, label, _ := strings.Cut(req.SnapshotRef, "/")
+	src, err := r.get(env)
+	if err != nil {
 		return runner.CloneResult{}, err
+	}
+	if !slices.Contains(src.Snapshots, label) {
+		return runner.CloneResult{}, fmt.Errorf("%w: snapshot %s", runner.ErrNotFound, req.SnapshotRef)
 	}
 	i := &Instance{Kind: "sandbox", Status: "running", Owner: req.Owner, Mounts: map[string]string{}, Token: req.AgentToken, Egress: req.Egress}
 	for _, h := range req.Creds {

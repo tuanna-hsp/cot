@@ -108,7 +108,7 @@ export function Terminal({ kind, name, root, title, onExit }: { kind: TerminalKi
         <div className="flex min-h-11 items-center gap-3 py-1.5 pr-2 pl-4 text-caption text-ink-soft">
           <span>
             {status ?? <><span className="text-live" aria-hidden>●</span> Connected</>}
-            {kind !== "login" && <span className="ml-3">{root ? "root" : "dev"}{kind === "environments" && ` @ ${name}`}</span>}
+            {kind !== "login" && <span className="ml-3">{root ? "root" : "dev"}</span>}
           </span>
           {again}
         </div>

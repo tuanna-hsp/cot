@@ -37,8 +37,8 @@ flowchart TB
     end
 
     subgraph LOCAL["Local runner (in cotd, Incus + btrfs)"]
-        ENV["Environment<br/>(maintainers, edit lock,<br/>no credentials)"]
-        SNAP[("Snapshots<br/>(credential-scanned)")]
+        ENV["Environment<br/>(setup script, startup script,<br/>network; maintainers)"]
+        SNAP[("Build per runner and script<br/>(credential-scanned snapshot)")]
         SBX1["Alice's session sandbox<br/>cot-agent → Claude Code (ACP)"]
         SBX2["Bob's session sandbox<br/>cot-agent → Codex (ACP)"]
         PROXY["Egress proxy<br/>(allowlist + token injection)"]
@@ -59,7 +59,7 @@ flowchart TB
     POOL -->|"in process"| LOCAL
     POOL <-->|"tunnel the runner opened (WebSocket + yamux), or HTTP to its tailnet address"| RR
     RR --- RSBX
-    ENV -.->|"freeze, scan, snapshot"| SNAP
+    ENV -.->|"build when a session needs it: Debian + setup script, scan, snapshot"| SNAP
     SNAP -.->|"CoW clone per session"| SBX1
     SNAP -.->|"CoW clone per session"| SBX2
     SBX1 -->|"internet via proxy"| PROXY
@@ -95,8 +95,8 @@ Single lightweight binary running as a `systemd` service (either co-located on y
 - **Authorization (`internal/authz`):**
   - A single policy function `authz.Can(user, action, resource) error` is called by every REST handler, WebSocket subscription, and PTY attach; handlers cannot reach the store without passing through it.
   - Policy (mirrors FR-4.4):
-    - *Shared across allowed users:* Runner status/labels, Environments and Snapshots (list/read/clone), harness catalog.
-    - *Environment maintainers + admins:* Environment shell, edit lock, snapshot, delete.
+    - *Shared across allowed users:* Runner status/labels, Environments (list/read/use), harness catalog.
+    - *Environment maintainers + admins:* change its scripts and network access, delete it, manage maintainers. The `default` environment has no maintainers until an admin adds some.
     - *Strictly `owner_user_id`:* Sandboxes, PTYs, live ACP prompt/approval control. **No admin break-glass in v1**—an admin entering another user's Sandbox would gain that user's live credentials.
     - *Opt-in sharing:* Read-only session transcripts shared explicitly by their owner, served from SQLite without any Sandbox access. Admins can read transcripts of offboarded users.
     - *Admins only:* users/roles, shared secret sets, runners and join tokens, quotas, credential-scan overrides.
@@ -253,12 +253,13 @@ Environment ("myapp")                     Snapshot ("myapp@v2")                 
   - **Verified in the PoC:** Docker 29 inside the sandbox uses the containerd **overlayfs** snapshotter (not Docker's btrfs driver), so nested btrfs subvolumes don't arise. Pre-pulled images are captured in the snapshot, and a fresh clone adds ~8 MiB of exclusive data.
   - **Registry rate limits:** every sandbox on a box shares one public IP, and anonymous Docker Hub pulls hit HTTP 429 quickly. Environments should configure a registry mirror (`registry-mirrors`), or the runner should provide a pull-through cache reachable through an explicit ACL allow rule.
 - **Optional mode — Incus KVM VMs (`--vm`):** Same Incus API and same `cot-agent`. Available on KVM-enabled Linux hosts (`/dev/kvm`) when you want hardware-level kernel isolation for untrusted or fully autonomous runs. `dir_mount_rw` credentials use `virtiofs` here.
+- **Builds (2026-12-15).** An Environment is no longer an instance that people edit in a shell. It is a setup script (run as root), a startup script (run in each session) and network access. `internal/service/builds.go` turns it into a **build** per runner: the first session that needs the environment on a runner creates a `bld-…` instance from the base image (`cotd --base-image`, default `debian/13`) with `cot-agent`, runs the setup script there under its time limit (no secrets), stops it and snapshots it (label `s1`). The row in `environment_builds` records the runner, the key (sha256 of the script and a format version), the snapshot and the agents installed. Sessions clone that snapshot. A changed script gives a new key, so the next session builds again and the old build is deleted; there is no background rebuild. The agent a session uses is installed into the build when it is missing or a week old (next snapshot label, old snapshot deleted). One lock per (runner, environment) covers building and cloning, so sessions that wait for the same build share it. A failed build is deleted, its output shown in the session, and the next session tries again. On start, Reconcile deletes builds whose instance is gone and instances that no build knows.
 - **Snapshot procedure (`Runner.Snapshot`):**
-  1. Verify the caller holds the Environment's edit lock.
+  1. The build is stopped.
   2. Stop/flush `cot-agent` runtime state (outbox, tokens).
   3. **Freeze** the Environment (`incus pause`; ~10 ms), take the CoW snapshot (~80 ms), and **unfreeze** it. A frozen snapshot is crash-consistent; the PoC's Postgres recovered cleanly in every clone, so stopping is optional per Environment.
   4. Run the **credential scan on the runner host against the immutable snapshot rootfs** (`…/containers-snapshots/<environment>/<snapshot>/rootfs`): `.claude/.credentials.json`, `.codex/auth.json`, `.config/gh/hosts.yml` with tokens, `.ssh/id_*`, `.docker/config.json` with auths, `.git-credentials`, `.netrc`, `.npmrc` tokens, cloud CLI credentials, shell history files, plus any patterns added by admins. Exec-based scanning is not possible (Incus refuses exec into a frozen instance), and scanning the snapshot itself removes the scan/snapshot race.
-  5. On a hit, delete the snapshot and return the list of paths (unless an admin records an audited per-path override); otherwise mark it published and release the edit lock.
+  5. On a hit, delete the snapshot and return the list of paths; the build fails and is deleted. There is no override.
 - **Clone generalization (before first boot):** the runner uses the Incus file API on the *stopped* clone to empty `/etc/machine-id` (systemd mints a new one) and drop a `/etc/cot/firstboot` marker. A oneshot unit shipped in Environments regenerates SSH host keys and Docker's engine ID before those services start. Verified unique per clone in the PoC (~60 ms).
 - **Warm pool (for bursts):** one clone reaches its agent in ~2.4–2.6 s p50 on a 4-vCPU host (outliers to 3.3 s), but 8 concurrent clones took ~3.5 s. The runner can keep N pre-started, **ownerless** sandboxes per hot snapshot. Claiming one hot-adds the owner's credential devices (measured 0.12 s), sets `user.cot.owner`, and pushes secrets. Unclaimed sandboxes never held credentials. Hot-removing devices (0.1 s) also gives instant credential revocation on offboarding.
 - **Resource limits:** Each Sandbox gets `limits.cpu`, `limits.memory`, and a root disk quota from Environment defaults bounded by admin policy. The runner refuses new clones when the storage pool's free space falls below a reserved headroom (default 15%) and alerts admins—btrfs pools that hit 100% are painful to recover.
@@ -319,12 +320,10 @@ Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effort
 ### 4.1 Core SQLite Tables (on `cotd`)
 - `users` (`id`, `tailscale_login`, `display_name`, `git_name`, `git_email`, `role [admin|member]`, `status [active|offboarding|removed]`, `max_running_sandboxes`, `created_at`)
 - `runners` (`id`, `name`, `mode [embedded|remote]`, `driver [incus|tart|...]`, `os`, `arch`, `labels_json`, `allowed_user_ids_json`, `status [online|draining|offline]`, `capacity_json`, `last_seen_at`, `created_at`)
-- `environments` (`id`, `name`, `origin_runner_id`, `instance_type [container|vm]`, `status [running|stopped|snapshotting|error]`, `required_labels_json`, `driver_ref`, `startup_script`, `startup_timeout_sec`, `default_harness`, `egress_profile`, `default_limits_json`, `created_by_user_id`, `created_at`)
+- `environments` (`id`, `name`, `setup_script`, `setup_timeout_sec`, `startup_script`, `startup_timeout_sec`, `egress_mode`, `egress_allow_json`, `created_by`, `created_at`, `updated_by`, `updated_at`)
 - `environment_maintainers` (`environment_id`, `user_id`)
-- `environment_locks` (`environment_id`, `holder_user_id`, `acquired_at`) — at most one row per environment
-- `snapshots` (`id`, `environment_id`, `origin_runner_id`, `label`, `driver_snapshot_ref`, `scan_result_json`, `notes`, `created_by_user_id`, `created_at`)
-- `snapshot_replicas` (`snapshot_id`, `runner_id`, `local_ref`, `status [syncing|ready|failed]`, `synced_at`)
-- `sandboxes` (`id`, `snapshot_id`, `runner_id`, `owner_user_id`, `name`, `driver_ref`, `status [provisioning|running|stopping|stopped|unreachable|error|destroyed]`, `agent_cert_fingerprint`, `limits_json`, `idle_timeout_sec`, `last_active_at`, `created_at`)
+- `environment_builds` (`id`, `environment_id`, `runner_id`, `key`, `status [building|ready]`, `driver_ref`, `snapshot`, `agents_json`, `created_at`, `last_used_at`)
+- `sandboxes` (`id`, `environment_id`, `build_id`, `runner_id`, `owner_user_id`, `name`, `driver_ref`, `status [provisioning|running|stopping|stopped|unreachable|error|destroyed]`, `limits_json`, `idle_timeout_sec`, `last_active_at`, `created_at`)
 - `sessions` (`id`, `sandbox_id`, `owner_user_id`, `harness_id`, `provider_session_id`, `model`, `mode`, `status [active|waiting_permission|idle|ended|error]`, `title`, `shared_read_only`, `created_at`)
 - `session_events` (`session_id`, `seq`, `ts`, `actor_user_id`, `kind`, `payload_json`) — *append-only log*
 - `auth_connections` (`user_id`, `harness_id`, `strategy`, `status [ok|expired|error]`, `account_label`, `last_verified_at`, `updated_at`)

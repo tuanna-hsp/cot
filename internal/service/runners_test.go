@@ -53,8 +53,9 @@ func TestRemoteRunner(t *testing.T) {
 	}
 	srv.Secret = res.Secret // what cot-runner keeps
 
+	e.environment(t, e.alice, "train")
 	// Offline until it answers.
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "train", Agents: []string{}, Runner: "gpu"}); !errors.Is(err, ErrInvalid) {
+	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "train", Runner: "gpu"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("used an offline runner: %v", err)
 	}
 	e.svc.CheckRunners(ctx)
@@ -62,21 +63,28 @@ func TestRemoteRunner(t *testing.T) {
 		t.Fatalf("after the check: %+v", r)
 	}
 
-	if _, err := e.svc.CreateEnvironment(ctx, e.bob, CreateEnvironmentReq{Name: "bobs", Agents: []string{}, Runner: "gpu"}); !errors.Is(err, authz.ErrDenied) {
+	if _, err := e.svc.CreateSandbox(ctx, e.bob, CloneReq{Environment: "train", Runner: "gpu"}); !errors.Is(err, authz.ErrDenied) {
 		t.Fatalf("bob used alice's runner: %v", err)
 	}
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "train", Agents: []string{}, Runner: "gpu"}); err != nil {
-		t.Fatal(err)
-	}
-	if far.Instances["env-train"] == nil || e.fr.Instances["env-train"] != nil {
-		t.Fatal("the environment is not on the remote runner")
-	}
-	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "train", Name: "w"})
+	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "train", Name: "w", Runner: "gpu"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if far.Instances[x.DriverRef] == nil || x.RunnerID == pool.LocalID {
 		t.Fatalf("the sandbox is not on the remote runner: %+v", x)
+	}
+	if len(far.Created) != 1 || len(e.fr.Created) != 0 {
+		t.Fatal("the build is not on the remote runner")
+	}
+	// The next sandbox goes where the build is, and bob's to this machine,
+	// where it is built too.
+	y, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "train", Name: "w2"})
+	if err != nil || y.RunnerID != x.RunnerID || len(far.Created) != 1 {
+		t.Fatalf("second sandbox: %+v %v", y, err)
+	}
+	z, err := e.svc.CreateSandbox(ctx, e.bob, CloneReq{Environment: "train", Name: "b"})
+	if err != nil || z.RunnerID != pool.LocalID || len(e.fr.Created) != 1 {
+		t.Fatalf("bob's sandbox: %+v %v", z, err)
 	}
 	if _, err := e.svc.SandboxExec(ctx, e.alice, "w", ExecReq{Command: []string{"true"}}); err != nil {
 		t.Fatal(err)
@@ -85,9 +93,6 @@ func TestRemoteRunner(t *testing.T) {
 	// The remote runner reports a blocked host.
 	e.svc.EgressDenied(x.DriverRef, "evil.example") // what its event leads to
 
-	if err := e.svc.RemoveRunner(ctx, e.admin, "gpu"); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("removed a runner with an environment: %v", err)
-	}
 	// The machine is gone: Cot forgets what was on it.
 	hs.CloseClientConnections()
 	hs.Close()
@@ -95,8 +100,11 @@ func TestRemoteRunner(t *testing.T) {
 	if err := e.svc.RemoveRunner(ctx, e.admin, "gpu"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Store.GetEnvironmentByName(ctx, "train"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("environment after removal: %v", err)
+	if bs, _ := e.svc.Store.ListBuilds(ctx, "", ""); len(bs) != 1 || bs[0].RunnerID != pool.LocalID {
+		t.Fatalf("builds after removal: %+v", bs)
+	}
+	if _, err := e.svc.GetSandbox(ctx, e.alice, "w"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("sandbox after removal: %v", err)
 	}
 	if _, err := e.svc.Store.GetRunner(ctx, "gpu"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("runner after removal: %v", err)
@@ -187,11 +195,12 @@ func TestTunnelRunner(t *testing.T) {
 	if r.Status != store.RunnerOnline {
 		t.Fatalf("not online through the tunnel: %+v", r)
 	}
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "home-env", Agents: []string{}, Runner: "home"}); err != nil {
+	e.environment(t, e.alice, "home-env")
+	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "home-env", Runner: "home"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(far.Instances) == 0 {
-		t.Fatal("the environment is not on the runner")
+	if len(far.Created) != 1 {
+		t.Fatal("the build is not on the runner")
 	}
 
 	// Removed: its tunnel closes and cannot come back.
@@ -213,11 +222,12 @@ func TestNoSandboxes(t *testing.T) {
 	e.svc.Pool = &pool.Pool{Local: e.fr, Locate: e.svc.LocateRef}
 	e.svc.Runner = e.svc.Pool
 	e.svc.NoSandboxes = true
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("made an environment with no runner: %v", err)
+	e.environment(t, e.alice, "web")
+	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "web"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("made a sandbox with no runner: %v", err)
 	}
-	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}, Runner: pool.LocalID}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("made an environment here: %v", err)
+	if _, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "web", Runner: pool.LocalID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("made a sandbox here: %v", err)
 	}
 	far := fake.New()
 	srv := &remote.Server{R: far, Harnesses: harness.Builtin()}
@@ -234,8 +244,8 @@ func TestNoSandboxes(t *testing.T) {
 	if rs, _ := e.svc.ListRunners(ctx, e.admin); len(rs) != 1 || rs[0].Name != "home" {
 		t.Fatalf("runners: %+v", rs)
 	}
-	env, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}})
-	if err != nil || env.OriginRunnerID != res.ID {
-		t.Fatalf("%+v %v", env, err)
+	x, err := e.svc.CreateSandbox(ctx, e.alice, CloneReq{Environment: "web"})
+	if err != nil || x.RunnerID != res.ID || len(far.Created) != 1 {
+		t.Fatalf("%+v %v", x, err)
 	}
 }

@@ -6,11 +6,11 @@ Cot is a self-hosted sandbox wrapper and remote control plane for AI coding agen
 
 Instead of fighting cloud-environment drift or juggling local Git worktrees, port collisions, and shared databases, Cot lets you:
 
-1. **Configure an Environment interactively** over a normal terminal—install any toolchains, local databases/services, and coding agent CLIs (Claude Code, Codex, OpenCode, Cursor CLI, etc.). No credentials go into the Environment: each user's subscriptions and API keys are delivered per Sandbox.
-2. **Snapshot it** into an immutable golden image using copy-on-write storage (Incus + btrfs, ZFS optional), after an automatic credential scan.
+1. **Describe an Environment with a setup script**—toolchains, local databases/services, Docker images. Each machine builds it on a small Debian image the first time a session needs it and keeps the build until the script changes. The agent a session uses is installed when it is first needed. No credentials go into the Environment: each user's subscriptions and API keys are delivered per Sandbox.
+2. **Builds are copy-on-write snapshots** (Incus + btrfs, ZFS optional), checked for credentials before any session uses them.
 3. **Just start a session.** Cot clones an exact, isolated sandbox for it in under 3 seconds, pauses it when idle, resumes it on your next message and deletes it with the session—each with its own filesystem, ports, services, Git state, and network isolation from sibling sandboxes and the tailnet.
 4. **Drive sessions remotely** through a unified multi-harness thread UI (built on the Agent Client Protocol, **ACP**) from a Web/PWA or Desktop app over Tailscale—with native mobile, **Customize** (skills/MCP), and **Automations** designed in from day one.
-5. **Share one dev box with teammates on the same tailnet:** Environments, snapshots, and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
+5. **Share one dev box with teammates on the same tailnet:** Environments and shared project config live once on the box, while each teammate connects their own AI subscriptions and Git identity—delivered only into their own sandboxes through per-harness credential adapters, with centralized authorization and an audit log.
 6. **Scale out to a multi-device Runner Pool:** The control plane (`cotd`) is cleanly abstracted from compute (`cot-runner`) behind a pluggable `Runner` interface—shipping as a single embedded binary on day one, while letting you join extra Linux boxes, GPU homelabs, or Mac minis later.
 
 ## Documentation
@@ -25,7 +25,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 | Control plane & CLI (`cotd`, `cot`) | Go (single static binary, ships with embedded local runner by default) |
 | Compute node (`cot-runner`) | Go (pluggable drivers: Incus Linux in v1; Tart macOS / GPU / cloud burst later) |
 | In-sandbox runtime (`cot-agent`) | Go (static Linux binary: ACP bridge, PTY, Git/diff, port watch) |
-| Sandbox isolation & snapshots | Linux **Incus** (nested-Docker system containers by default, optional KVM VMs) + **btrfs** CoW |
+| Sandbox isolation & builds | Linux **Incus** (nested-Docker system containers by default, optional KVM VMs) + **btrfs** CoW |
 | Local macOS dev & testing | **Lima** Linux dev VM hosting Incus + btrfs (clients run natively on macOS) |
 | Persistence | SQLite (WAL mode) — event-sourced session logs & metadata |
 | Agent protocol | **ACP** (Agent Client Protocol, JSON-RPC 2.0) + raw PTY fallback |
@@ -38,7 +38,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 **Milestone 1 — in progress.** A proof of concept validated the core assumptions. The Milestone 1 core engine is implemented as a CLI-first MVP:
 
 - `cotd` is the control plane, with an embedded local Incus runner. It provides a SQLite store, `authz.Can` with a full matrix test, an append-only audit log, and preflight checks. Local users are identified by their Unix uid over the API socket.
-- Environments support maintainers, an edit lock, and snapshots with a host-side credential scan (admins can override, and overrides are audited).
+- Environments are a setup script, a startup script and network access, changed by their maintainers. Builds are cached per machine and setup script, and a build that leaves credentials behind is refused.
 - Sandboxes are owned by one user and run in isolated idmaps on a dedicated bridge. That bridge's ACL rejects the host and the tailnet, and NIC port isolation plus an nftables guard block other traffic. Each Sandbox has resource limits and a per-user quota, and is generalized before first boot.
 - Per-user credentials are stored in a vault whose paths the runner derives itself. They are delivered as in-memory env tokens (`claude`, `cursor`, `opencode`, `gemini`, `openai`, `gh`) or a mounted config dir (`codex`, `antigravity`).
 - Offboarding detaches credentials, destroys the user's Sandboxes and wipes their vault.
@@ -50,7 +50,7 @@ Instead of fighting cloud-environment drift or juggling local Git worktrees, por
 
 - `cot-agent` runs ACP harnesses inside a Sandbox as the `dev` user, normalizes their output into events and keeps them in a durable outbox until `cotd` acknowledges them. Each Sandbox gets its own agent token, written root-only before first boot.
 - `cotd` stores every session as an event log in SQLite. A pump per session moves events out of the agent, so history survives daemon restarts and reconnects. The agent ends when its Sandbox stops; the next message restarts both (and resumes the conversation where the harness supports `session/load`).
-- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions and Environments. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers environments, snapshots, credentials, users and the audit log.
+- The web UI (`apps/web`, embedded in `cotd`) streams threads with tool calls, diffs, plans and permission approvals, switches modes, and opens browser terminals (with resize) into sessions. The terminal of a session opens next to the chat, in the session's repository. Its shell keeps running when you leave the page, until the session pauses or `cotd` restarts. Files opens an editor next to the chat for text files up to 1 MB. It lists what Git does not ignore, and it does not overwrite a file that the agent changed since you opened it. It also covers environments, credentials, users and the audit log.
 - Harnesses: `claude` (`claude-agent-acp`), `codex` (`codex-acp`), `cursor` (`cursor-agent acp`), `opencode` (`opencode acp`), `antigravity` (`agy acp`) and a built-in `echo` agent that needs no account, for trying things out.
 
 Every session has its own Sandbox, which Cot creates, pauses after 30 idle minutes (`--idle-timeout`), resumes and deletes. Environments work the same way: they start when you use them and stop when idle. Deleting warns about uncommitted or unpushed Git work.
@@ -87,9 +87,7 @@ sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs po
 make web build && sudo make install          # you become the first admin; options are in /etc/cot/cotd.env
 sudo systemctl enable --now cotd
 cot whoami
-cot environment create myapp --image debian/12   # with its first snapshot: sessions can start
-cot environment shell myapp                 # install toolchains, Docker, repos... (no logins!)
-cot snapshot create myapp                # after changes: credential scan → snapshot → releases the edit lock
+cot environment set default --setup setup.sh   # optional: install toolchains, Docker images... (no logins!)
 cot auth login claude                    # your own credentials, kept in your vault
 open http://localhost:7780                   # start a session
 ```
@@ -120,13 +118,15 @@ Most actions have a key. **⌘K** (Ctrl+K elsewhere) opens a command palette for
 
 Build the UI into the binary with `make web build` (needs Node 22). To try a session without an AI account, pick the **Echo** agent.
 
-A new environment comes with Claude Code, Codex, Cursor, OpenCode and Antigravity (about 2 GB, for Debian and Ubuntu images). Choose fewer in the dialog, or with `--agents claude,codex` or `--agents none`. They do not update themselves. To install current versions or to add an agent later, use **Agents** in Settings → Environments or:
+Every server has an environment called **default**. Change its scripts, or make more environments, in Settings → Environments or with `cot environment`:
 
 ```bash
-cot environment agents myapp                     # update those that are installed
-cot environment agents myapp --agents cursor     # add or update one
-cot snapshot create myapp      # new sessions use the latest snapshot
+cot environment create myapp --setup setup.sh --startup startup.sh
+cot environment set myapp --setup -              # a new setup script, from stdin
+cot environment egress myapp allowlist registry.npmjs.org
 ```
+
+The **setup script** runs as root on Debian (`--base-image` of `cotd`) when a session first needs the environment on a machine. The result is kept until the script changes, so later sessions start in seconds; a change is built by the next session. Secrets are not available to it, and a build that leaves a login behind is refused. The **startup script** runs in every session, after its repositories are cloned and before the agent starts, with the session's secrets. The agent a session uses is installed in the build the first time, and again when that install is a week old. A session's header links to its environment's settings.
 
 Then connect your credentials in Settings → Credentials:
 
@@ -159,6 +159,6 @@ The end-to-end suites are in [`e2e/`](e2e/README.md). `sudo make e2e-isolation` 
 | `internal/service`, `internal/api`, `internal/client` | Use cases (authz + audit), HTTP API over the Unix socket, client |
 | `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
 | `internal/store` | SQLite schema and queries |
-| `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, snapshot scanner, harness registry |
+| `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, build scanner, harness registry |
 | `scripts/host-setup` | Host bootstrap |
 | `e2e` | End-to-end suites: isolation (CLI) and sessions (browser) |

@@ -10,6 +10,7 @@ import { FilesPanel } from "../components/Files";
 import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
+import { environmentLink } from "./Environments";
 
 export function useSessions() {
   return useQuery({ queryKey: ["sessions"], queryFn: () => get<Session[]>("/sessions"), refetchInterval: 5000, refetchIntervalInBackground: true });
@@ -147,14 +148,22 @@ function useAgentName() {
   return (id: string) => q.data?.find((h) => h.id === id)?.display_name ?? id;
 }
 
-// Under the title: where the agent works, and the branch to copy.
+// Under the title: where the agent works, and the branch to copy. The
+// environment links to its settings, where its scripts can be changed.
 function Where({ s }: { s: Session }) {
   const toast = useToast();
   const repo = s.repos?.[0];
   const branch = s.changes?.branch;
-  if (!repo && !branch) return null;
+  if (!s.environment && !repo && !branch) return null;
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-caption text-ink-soft" data-testid="where">
+      {s.environment && (
+        <Link to={environmentLink(s.environment)} className="flex shrink-0 items-center gap-1 transition-colors duration-150 hover:text-ink" {...tip("Environment settings")}>
+          <svg className="size-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden><path d="M8 1.8 13.5 4.8v6.4L8 14.2 2.5 11.2V4.8z" /><path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" /></svg>
+          {s.environment}
+        </Link>
+      )}
+      {s.environment && (repo || branch) && <span aria-hidden>·</span>}
       {repo && <span className="truncate" title={s.repos!.join("\n")}>{repo}{s.repos!.length > 1 && ` +${s.repos!.length - 1}`}</span>}
       {repo && branch && <span aria-hidden>·</span>}
       {branch && (
@@ -271,7 +280,7 @@ export function SessionPage() {
                   <button type="button" className={cx(menuItemCls, "text-danger-text")} onClick={() => { close(); setDialog("delete"); }}>Delete…</button>
                   <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-line px-2.5 pt-2 pb-1 text-caption">
                     <dt className="text-ink-soft">Agent</dt><dd>{agentName(s.harness)}</dd>
-                    <dt className="text-ink-soft">Environment</dt><dd className="break-all">{s.environment.split("@")[0] || "Deleted"}</dd>
+                    <dt className="text-ink-soft">Environment</dt><dd className="break-all">{s.environment || "Deleted"}</dd>
                     {!!s.repos?.length && <><dt className="text-ink-soft">{s.repos.length > 1 ? "Repositories" : "Repository"}</dt><dd className="break-all">{s.repos.join(", ")}</dd></>}
                     {s.changes?.branch && <><dt className="text-ink-soft">Branch</dt><dd className="font-mono break-all">{s.changes.branch}</dd></>}
                     <dt className="text-ink-soft">Folder</dt><dd className="font-mono break-all">{s.cwd}</dd>
@@ -314,7 +323,7 @@ export function SessionPage() {
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // The repository the agent works in, or else the environment.
-const place = (s: Session) => (s.repos?.length ? baseName(s.repos[0]) : s.cwd && s.cwd !== "/home/dev" ? baseName(s.cwd) : s.environment.split("@")[0]);
+const place = (s: Session) => (s.repos?.length ? baseName(s.repos[0]) : s.cwd && s.cwd !== "/home/dev" ? baseName(s.cwd) : s.environment);
 
 function SessionRow({ s }: { s: Session }) {
   const waiting = s.status === "waiting_permission";

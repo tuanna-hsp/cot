@@ -69,8 +69,7 @@ func (s *Service) hasTerminal(sandboxID string) bool {
 
 // StartSessionReq starts a session in its own new sandbox.
 type StartSessionReq struct {
-	Environment string `json:"environment"`
-	Label       string `json:"label,omitempty"` // default: latest snapshot
+	Environment string `json:"environment"` // default: DefaultEnvironment
 	Harness     string `json:"harness"`
 	Title       string `json:"title,omitempty"`
 	// Repos are the repositories to work on. The first one is the working
@@ -88,7 +87,8 @@ type StartSessionReq struct {
 	Images []proto.Image `json:"images,omitempty"`
 }
 
-// StartSession creates a sandbox from a snapshot and starts an agent in it.
+// StartSession records a session and its sandbox, and sets them up in the
+// background: build, clone, repositories, startup script, agent.
 func (s *Service) StartSession(ctx context.Context, actor *store.User, req StartSessionReq) (*store.Session, error) {
 	if err := authz.Can(actor, authz.SandboxCreate, authz.Resource{}); err != nil {
 		return nil, err
@@ -98,9 +98,6 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 		return nil, err
 	}
 	if err := s.checkConnected(ctx, actor, h); err != nil {
-		return nil, err
-	}
-	if err := s.checkInstalled(ctx, req.Environment, req.Label, h); err != nil {
 		return nil, err
 	}
 	if req.Prompt, err = checkMessage(req.Prompt, req.Images); err != nil {
@@ -127,7 +124,7 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 		if err := s.freeSlot(ctx, actor, ""); err != nil {
 			return nil, err
 		}
-		x, err = s.CreateSandbox(ctx, actor, CloneReq{Environment: req.Environment, Label: req.Label, managed: true})
+		x, err = s.newSandbox(ctx, actor, CloneReq{Environment: req.Environment, Agent: h.ID, managed: true})
 		// Another start may have taken the slot.
 		if errors.Is(err, store.ErrQuota) && try < 3 {
 			continue
@@ -158,7 +155,8 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	}
 	s.Audit.Record(ctx, actor.ID, "session.create", "session", e.ID, map[string]any{"sandbox": x.Name, "harness": h.ID, "repos": len(repos)})
 
-	// Cloning can take minutes: the client follows it as session events.
+	// Building and cloning can take minutes: the client follows them as
+	// session events.
 	go s.begin(context.WithoutCancel(ctx), actor, x, e.ID)
 	return s.Store.GetSession(ctx, e.ID)
 }
@@ -220,6 +218,12 @@ func (s *Service) launch(ctx context.Context, owner *store.User, x *store.Sandbo
 func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) error {
 	s.ensureGitIdentity(ctx, owner)
 	var dirs []string
+	if x.Status == store.SandboxProvisioning {
+		say := func(m string) { s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: m, Level: "info"}) }
+		if err := s.provision(ctx, owner, x, e.HarnessID, say); err != nil {
+			return err
+		}
+	}
 	if x.Managed {
 		var err error
 		if e.Cwd, dirs, err = s.setupRepos(ctx, owner, x, e); err != nil {
@@ -453,7 +457,6 @@ func (s *Service) PauseIdle(ctx context.Context) {
 		return
 	}
 	since := time.Now().Add(-s.Defaults.IdleTimeout)
-	s.stopIdleEnvironments(ctx, since)
 	for _, x := range xs {
 		if ok, last := s.pausable(ctx, x); !ok || last.After(since) {
 			continue

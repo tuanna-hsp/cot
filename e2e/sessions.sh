@@ -3,14 +3,15 @@
 # alice (the UI knows her by the uid owning the loopback connection). Uses the
 # built-in echo agent, so no AI account is needed, and a fake GitHub.
 # Covers starting, approving, queueing, the terminal, repositories and pull
-# requests, files, pause and resume, skills, MCP servers, automations, secrets and startup scripts, the web
+# requests, files, pause and resume, skills, MCP servers, automations, secrets, the environment's page and startup script, the web
 # guards, and that bob and the admin cannot see alice's sessions.
 #
 # Usage: sudo e2e/sessions.sh   (see e2e/README.md)
 SUITE=sessions
 source "$(dirname "$0")/lib/common.sh"
 
-ENV_NAME=${ENV_NAME:-e2eui}
+# Sessions use the default environment, which every server has.
+ENV_NAME=default
 
 need node python3
 [ -e internal/web/dist/index.html ] || { echo "run make web build first" >&2; exit 2; }
@@ -21,7 +22,7 @@ ensure_users
   { echo "Playwright is missing or alice cannot read it: see e2e/README.md" >&2; exit 2; }
 fresh_state
 
-# GitHub is faked: the API here, its repositories as bare ones in the environment.
+# GitHub is faked: the API here, its repositories as bare ones in the build.
 GHPORT=7799 GHTOKEN=github_pat_e2e
 python3 e2e/lib/fake-github.py "$GHPORT" "$GHTOKEN" &
 at_exit "kill $!"
@@ -36,32 +37,36 @@ start_web() {
 browse() { runuser -u alice -- env HOME=/home/alice node e2e/browser/run.mjs "$1" "http://$WEB" "$ARTIFACTS"; }
 
 section "starting cotd (web UI on http://$WEB)"
-fresh_environment "$ENV_NAME"
+fresh_environment
 start_web
 cot user add alice --unix-uid 2001 --git-name Alice --git-email alice@example.com >/dev/null
 cot user add bob --unix-uid 2002 >/dev/null
 
-section "browser as alice: a server without environments"
-if browse empty; then ok "a new server asks for an environment"; else bad "a new server asks for an environment"; fi
+section "browser as alice: a new server"
+if browse environment; then ok "a new server has a default environment"; else bad "a new server has a default environment"; fi
 
-section "environment $ENV_NAME (base image + cot-agent with the echo harness)"
-t0=$(date +%s)
-cot environment create "$ENV_NAME" --image debian/12 --agents none >/dev/null
-environment_proxy "$ENV_NAME"
-cot environment shell "$ENV_NAME" -- sh -c '
-for i in $(seq 30); do getent hosts deb.debian.org >/dev/null && break; sleep 1; done # it may still wait for its network
-apt-get update -qq && apt-get install -y -qq git' >"$ARTIFACTS/apt.log" 2>&1 || { cat "$ARTIFACTS/apt.log" >&2; exit 1; }
-# Enough for Cot to find Claude in the environment, and no other agent.
-cot environment shell "$ENV_NAME" -- ln -s /bin/false /usr/local/bin/claude-agent-acp >/dev/null
-cot environment shell "$ENV_NAME" -- su dev -c 'set -e; mkdir -p /home/dev/.hub/acme && cd /home/dev/.hub
+section "environment $ENV_NAME: git, and the fake GitHub's repositories"
+{
+  proxy_setup
+  cat <<'EOS'
+set -euo pipefail
+apt-get update -qq && apt-get install -y -qq git >/dev/null
+su dev -c 'set -e; mkdir -p /home/dev/.hub/acme && cd /home/dev/.hub
 git config --global user.name T; git config --global user.email t@example.com; git config --global init.defaultBranch main
 git config --global url./home/dev/.hub/.insteadOf https://github.com/
 git init -q seed; cd seed; printf "one\ntwo\nthree\n" >README.md; git add .; git commit -qm "First commit"
 for r in app web; do git init -q --bare ../acme/$r; git push -q ../acme/$r main; mv ../acme/$r ../acme/$r.git; done
-rm -rf ../seed; git init -q /home/dev/notes; cd /home/dev/notes; echo n >n; git add .; git commit -qm notes; git init -q /home/dev/other
-git config --global --unset user.name; git config --global --unset user.email' >/dev/null
-cot snapshot create "$ENV_NAME" --notes "e2e: debian with git" >/dev/null
-echo "    ready in $(( $(date +%s) - t0 ))s"
+cd /home/dev; rm -rf .hub/seed
+git config --global --unset user.name; git config --global --unset user.email'
+EOS
+} >"$ARTIFACTS/setup.sh"
+cot environment set "$ENV_NAME" --setup "$ARTIFACTS/setup.sh" >/dev/null
+# Built once here, so that the browser flows do not wait for it.
+t0=$(date +%s)
+as alice sandbox clone "$ENV_NAME" --name warm >"$ARTIFACTS/build.log" 2>&1 || { cat "$ARTIFACTS/build.log" >&2; exit 1; }
+as alice sandbox rm warm >/dev/null
+echo "    built in $(( $(date +%s) - t0 ))s"
+check "the build is stopped once ready" test "$(incus list '^bld-' -c s -f csv)" = STOPPED
 
 echo "$GHTOKEN" | runuser -u alice -- cot auth set-token gh >/dev/null
 
@@ -193,18 +198,13 @@ for _ in $(seq 1 60); do [ "$(state)" = Stopped ] && break; sleep 2; done
 check "the idle session's sandbox is stopped" test "$(state)" = Stopped
 if browse paused; then ok "paused session resumes, then is deleted"; else bad "paused session resumes, then is deleted"; fi
 check "deleting the session removed its sandbox" bash -c "! incus info $REF"
-env_state() { incus list "^env-$ENV_NAME\$" -c s -f csv; }
-for _ in $(seq 1 90); do [ "$(env_state)" = STOPPED ] && break; sleep 2; done
-check "the idle environment is stopped" test "$(env_state)" = STOPPED
 
 section "secrets and the startup script"
 write() { local u=$1 m=$2 p=$3; shift 3; runuser -u "$u" -- curl -s -o /dev/null -w '%{http_code}' -X "$m" -H 'X-Cot-Request: 1' "http://$WEB/api/v1/$p" "$@"; }
 check "an admin shares a secret" test "$(write root PUT secrets -d '{"scope":"team","name":"E2E_TEAM","value":"team-hunter2"}')" = 200
 check "a member cannot share one" test "$(write alice PUT secrets -d '{"scope":"team","name":"X","value":"x"}')" = 403
-check "a member cannot change the startup script" test "$(write alice PUT "environments/$ENV_NAME/startup" -d '{"script":"true"}')" = 403
+check "a member cannot change the startup script" test "$(write alice PUT "environments/$ENV_NAME" -d '{"startup_script":"true"}')" = 403
 write root PUT "environments/$ENV_NAME/maintainers/alice" >/dev/null
-cot environment shell "$ENV_NAME" -- sh -c 'echo x >/root/.netrc' >/dev/null
-cot environment unlock "$ENV_NAME" >/dev/null
 if browse startup; then ok "secret and startup script set in the UI reach a session"; else bad "secret and startup script set in the UI reach a session"; fi
 SID=$(sed -n 's#.*/sessions/##p' "$ARTIFACTS/session-url")
 SBX=$(runuser -u alice -- curl -s "http://$WEB/api/v1/sessions/$SID" | sed -n 's/.*"sandbox": *"\([^"]*\)".*/\1/p')

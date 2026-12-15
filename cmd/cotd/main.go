@@ -54,7 +54,8 @@ func main() {
 		agentBin    = flag.String("agent-binary", "/usr/lib/cot/cot-agent", "static cot-agent binary installed into Environments")
 		trust       = flag.String("trust-bundle", "", "PEM CA bundle installed into Environments (TLS-intercepting proxies)")
 		mirror      = flag.String("registry-mirror", "https://mirror.gcr.io", "Docker registry mirror configured in Environments (empty: none)")
-		imageServer = flag.String("image-server", "https://images.linuxcontainers.org", "simplestreams image server for Environment base images")
+		imageServer = flag.String("image-server", "https://images.linuxcontainers.org", "simplestreams image server for the base image")
+		baseImage   = flag.String("base-image", service.DefaultBaseImage, "image on the image server that every environment is built from")
 		bootstrap   = flag.String("bootstrap-admin", "", "create this admin on first start, as <id>:<unix uid>")
 		maxRunning  = flag.Int("max-running", 4, "default running-sandbox cap per user")
 		cpu         = flag.String("default-cpu", "2", "default sandbox CPU limit")
@@ -80,7 +81,7 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
-		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, noLocal: *noLocal,
+		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, noLocal: *noLocal, baseImage: *baseImage,
 		publicListen: *pubListen, publicURL: strings.TrimSuffix(*pubURL, "/"), googleID: *googleID, googleSecretFile: *googleKey, googleDomain: *googleHD, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
 		driver: incus.Config{
 			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
@@ -112,6 +113,7 @@ type config struct {
 	tailscale                  string
 	funnel                     bool
 	noLocal                    bool
+	baseImage                  string
 	publicListen, publicURL    string
 	googleID, googleSecretFile string
 	googleDomain               string
@@ -180,7 +182,7 @@ func run(log *slog.Logger, cfg config) error {
 	runners := &pool.Pool{Local: local, Log: log}
 	svc := &service.Service{
 		Store: st, Runner: runners, Pool: runners, RunnerID: pool.LocalID, Harnesses: harness.Builtin(),
-		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log, NoSandboxes: cfg.noLocal,
+		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log, NoSandboxes: cfg.noLocal, BaseImage: cfg.baseImage,
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
@@ -245,6 +247,9 @@ func run(log *slog.Logger, cfg config) error {
 	}
 	if err := svc.Reconcile(ctx); err != nil {
 		log.Warn("reconcile failed", "err", err)
+	}
+	if err := svc.EnsureDefaultEnvironment(ctx); err != nil {
+		return fmt.Errorf("default environment: %w", err)
 	}
 	// Runners keep secrets in memory only.
 	svc.RestoreSecrets(ctx, "")

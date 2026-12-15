@@ -224,24 +224,21 @@ func (s *Service) RemoveRunner(ctx context.Context, actor *store.User, name stri
 	if r.Mode != store.RunnerRemote {
 		return invalid("%s is this machine's own runner", r.Name)
 	}
-	envs, err := s.Store.ListEnvironments(ctx)
+	// Its builds go with it; if it is offline, they stay on its disk.
+	builds, err := s.Store.ListBuilds(ctx, "", r.ID)
 	if err != nil {
 		return err
 	}
-	var on []string
-	for _, t := range envs {
-		if t.OriginRunnerID == r.ID {
-			on = append(on, t.Name)
+	if r.Status == store.RunnerOnline {
+		for _, b := range builds {
+			s.deleteBuild(ctx, b)
 		}
-	}
-	if len(on) > 0 && r.Status == store.RunnerOnline {
-		return invalid("environments %v are on %s; delete them first", on, r.Name)
 	}
 	if err := s.Store.DeleteRunner(ctx, r.ID); err != nil {
 		return err
 	}
 	s.disconnectRunner(r.ID)
-	s.Audit.Record(ctx, actor.ID, "runner.remove", "runner", r.Name, map[string]any{"forgotten_environments": on})
+	s.Audit.Record(ctx, actor.ID, "runner.remove", "runner", r.Name, map[string]any{"builds": len(builds)})
 	return nil
 }
 
@@ -262,24 +259,6 @@ func (s *Service) SetRunnerUsers(ctx context.Context, actor *store.User, name st
 	}
 	s.Audit.Record(ctx, actor.ID, "runner.users", "runner", r.Name, map[string]any{"users": users})
 	return s.Store.GetRunner(ctx, r.ID)
-}
-
-// defaultRunner is where an environment goes when its maker picks no runner:
-// this machine, or without sandboxes here, the first runner open to them.
-func (s *Service) defaultRunner(ctx context.Context, actor *store.User) (string, error) {
-	if !s.NoSandboxes {
-		return s.RunnerID, nil
-	}
-	rs, err := s.Store.ListRunners(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, r := range rs {
-		if r.Mode == store.RunnerRemote && r.Status == store.RunnerOnline && r.Allows(actor.ID) {
-			return r.ID, nil
-		}
-	}
-	return "", invalid("this Cot server runs no sandboxes itself, and no runner open to you is online; an admin adds one under Settings → Runners")
 }
 
 // usableRunner checks that actor may start sandboxes on runner id now.

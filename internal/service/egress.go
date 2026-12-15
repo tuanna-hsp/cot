@@ -22,8 +22,8 @@ type EgressReq struct {
 	Allow []string `json:"allow"`
 }
 
-// SetEgress changes an environment's egress profile. Like the startup script
-// it is not part of the environment's disk, so it needs no edit lock.
+// SetEgress changes an environment's egress profile. It is not part of its
+// builds: sessions get it when their sandbox starts.
 func (s *Service) SetEgress(ctx context.Context, actor *store.User, name string, req EgressReq) (*store.Environment, error) {
 	t, err := s.editableEnvironment(ctx, actor, name)
 	if err != nil {
@@ -36,7 +36,7 @@ func (s *Service) SetEgress(ctx context.Context, actor *store.User, name string,
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
-	if err := s.Store.SetEnvironmentEgress(ctx, t.ID, req.Mode, allow); err != nil {
+	if err := s.Store.UpdateEnvironment(ctx, t.ID, actor.ID, store.EnvironmentUpdate{EgressMode: &req.Mode, EgressAllow: allow}); err != nil {
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "environment.egress", "environment", name, map[string]any{"mode": req.Mode, "allow": allow})

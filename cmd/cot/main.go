@@ -20,7 +20,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tuanna-hsp/cot/internal/client"
-	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/runner"
 	"github.com/tuanna-hsp/cot/internal/service"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -31,13 +30,11 @@ const usage = `cot: drive isolated, replicated dev environments
 Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
-  environment  create <name> [--image debian/12] [--agents claude,codex|none] [--runner NAME] | ls | show <name> | shell <name> [--user dev] [-- cmd...]
+  environment  create <name> [--setup FILE] [--startup FILE] | ls | show <name> | rm <name>
+               set <name> [--setup FILE] [--startup FILE] [--setup-timeout SEC] [--startup-timeout SEC]   (FILE - is stdin)
                egress <name> open | allowlist [host ...]
-            agents <name> [--agents claude,codex|all] | lock <name> | unlock <name> [--force] | rm <name>
-            maintainer add|rm <name> <user>
-  snapshot  create <environment> [--label v3] [--notes ..] [--allow-path P --reason ..] | ls [environment]
-            rm <environment>@<label>
-  sandbox   clone <environment>[@label] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
+               maintainer add|rm <name> <user>
+  sandbox   clone <environment> [--agent ID] [--name N] [--cpu 2] [--memory 4GiB] [--disk 20GiB] | ls
             show <name> | shell <name> [--root] [-- cmd...] | exec <name> [--root] -- <cmd...>
             start <name> | stop <name> | rm <name>
   auth      ls | login <harness> | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
@@ -75,21 +72,7 @@ func main() {
 	app := &cli{c: c, json: *asJSON, ctx: ctx, out: os.Stdout}
 	code, err := app.run(gfs.Args())
 	if err != nil {
-		var ae *client.Error
-		var findings []any
-		if errors.As(err, &ae) {
-			findings, _ = ae.Body.Findings.([]any)
-		}
-		if len(findings) > 0 {
-			fmt.Fprintln(os.Stderr, "error: credential scan blocked the snapshot:")
-			for _, f := range findings {
-				m, _ := f.(map[string]any)
-				fmt.Fprintf(os.Stderr, "  %v  (%v)\n", m["path"], m["why"])
-			}
-			fmt.Fprintln(os.Stderr, "remove these files from the environment (or ask an admin to override with --allow-path ... --reason ...)")
-		} else {
-			fmt.Fprintln(os.Stderr, "error:", err)
-		}
+		fmt.Fprintln(os.Stderr, "error:", err)
 		if code == 0 {
 			code = 1
 		}
@@ -162,8 +145,6 @@ func (a *cli) run(args []string) (int, error) {
 		return 0, a.print(u, func(w *tabwriter.Writer) { fmt.Fprintf(w, "%s\t%s\n", u.ID, u.Role) })
 	case "environment", "environments", "env":
 		return 0, a.environment(sub, args)
-	case "snapshot", "snapshots", "snap":
-		return 0, a.snapshot(sub, args)
 	case "sandbox", "sandboxes", "sbx":
 		return a.sandbox(sub, args)
 	case "auth":
@@ -213,36 +194,46 @@ func (a *cli) run(args []string) (int, error) {
 
 func printEnvironments(a *cli, ts []store.Environment) error {
 	return a.print(ts, func(w *tabwriter.Writer) {
-		fmt.Fprintln(w, "NAME\tSTATUS\tIMAGE\tMAINTAINERS\tLOCKED BY")
+		fmt.Fprintln(w, "NAME\tSETUP\tSTARTUP\tNETWORK\tMAINTAINERS")
 		for _, t := range ts {
-			status := t.Status
-			if status == store.EnvironmentRunning || status == store.EnvironmentStopped {
-				status = "ready" // Cot starts and stops it as needed
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, status, t.Image, strings.Join(t.Maintainers, ","), t.LockHolder)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, lines(t.SetupScript), lines(t.StartupScript), t.EgressMode, strings.Join(t.Maintainers, ","))
 		}
 	})
 }
 
-// agentList reads --agents; nil leaves the choice to the server.
-func agentList(v string) []string {
-	switch v {
-	case "", "all":
-		return nil
-	case "none":
-		return []string{}
+func lines(script string) string {
+	if script == "" {
+		return "-"
 	}
-	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+	return fmt.Sprintf("%d lines", strings.Count(script, "\n")+1)
+}
+
+// readScript reads a script from a file, or stdin for "-"; nil if unset.
+func readScript(path string) (*string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	var b []byte
+	var err error
+	if path == "-" {
+		b, err = io.ReadAll(os.Stdin)
+	} else {
+		b, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s := string(b)
+	return &s, nil
 }
 
 func (a *cli) environment(sub string, args []string) error {
 	fs := flag.NewFlagSet("environment", flag.ContinueOnError)
-	image := fs.String("image", "debian/12", "base image alias")
-	force := fs.Bool("force", false, "break another user's lock (admin)")
-	user := fs.String("user", "root", "shell user: root or dev")
-	agents := fs.String("agents", "", "agents to install: a list such as claude,codex, or all or none")
-	onRunner := fs.String("runner", "", "make it on this remote runner (default: this machine)")
-	pos, rest, err := parse(fs, args)
+	setup := fs.String("setup", "", "setup script file (- for stdin)")
+	startup := fs.String("startup", "", "startup script file (- for stdin)")
+	setupLimit := fs.Int("setup-timeout", 0, "time limit of the setup script in seconds")
+	startupLimit := fs.Int("startup-timeout", 0, "time limit of the startup script in seconds")
+	pos, _, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
@@ -254,13 +245,42 @@ func (a *cli) environment(sub string, args []string) error {
 		}
 		return printEnvironments(a, []store.Environment{t})
 	}
+	req := func() (service.EnvironmentReq, error) {
+		var r service.EnvironmentReq
+		var err error
+		if r.SetupScript, err = readScript(*setup); err != nil {
+			return r, err
+		}
+		if r.StartupScript, err = readScript(*startup); err != nil {
+			return r, err
+		}
+		if *setupLimit != 0 {
+			r.SetupTimeout = setupLimit
+		}
+		if *startupLimit != 0 {
+			r.StartupTimeout = startupLimit
+		}
+		return r, nil
+	}
 	switch sub {
 	case "create":
-		if err := need(pos, 1, "cot environment create <name> [--image debian/12] [--agents claude,codex|none] [--runner NAME]"); err != nil {
+		if err := need(pos, 1, "cot environment create <name> [--setup FILE] [--startup FILE]"); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "creating environment %s from %s (first use downloads the image)...\n", pos[0], *image)
-		return one(a.do("POST", base, service.CreateEnvironmentReq{Name: pos[0], Image: *image, Agents: agentList(*agents), Runner: *onRunner}, &t))
+		r, err := req()
+		if err != nil {
+			return err
+		}
+		return one(a.do("POST", base, service.CreateEnvironmentReq{Name: pos[0], EnvironmentReq: r}, &t))
+	case "set":
+		if err := need(pos, 1, "cot environment set <name> [--setup FILE] [--startup FILE]"); err != nil {
+			return err
+		}
+		r, err := req()
+		if err != nil {
+			return err
+		}
+		return one(a.do("PUT", base+"/"+pos[0], r, &t))
 	case "ls", "list", "":
 		var ts []store.Environment
 		if err := a.do("GET", base, nil, &ts); err != nil {
@@ -275,36 +295,6 @@ func (a *cli) environment(sub string, args []string) error {
 			return err
 		}
 		return a.print(t, nil)
-	case "lock":
-		if err := need(pos, 1, "cot environment lock <name>"); err != nil {
-			return err
-		}
-		return one(a.do("POST", base+"/"+pos[0]+"/lock", nil, &t))
-	case "agents":
-		if err := need(pos, 1, "cot environment agents <name> [--agents claude,codex|all]"); err != nil {
-			return err
-		}
-		// Without --agents: the current versions of those that are there.
-		req := service.InstallAgentsReq{Agents: agentList(*agents)}
-		if *agents == "all" {
-			var hs []harness.Harness
-			if err := a.do("GET", "/api/v1/harnesses", nil, &hs); err != nil {
-				return err
-			}
-			req.Agents = []string{}
-			for _, h := range hs {
-				if h.Installable() {
-					req.Agents = append(req.Agents, h.ID)
-				}
-			}
-		}
-		fmt.Fprintf(os.Stderr, "installing the agents in %s (you hold its edit lock; `cot snapshot create %s` releases it and gives them to new sessions)\n", pos[0], pos[0])
-		return one(a.do("POST", base+"/"+pos[0]+"/agents", req, &t))
-	case "unlock":
-		if err := need(pos, 1, "cot environment unlock <name> [--force]"); err != nil {
-			return err
-		}
-		return one(a.do("POST", base+"/"+pos[0]+"/unlock?force="+strconv.FormatBool(*force), nil, &t))
 	case "rm", "delete":
 		if err := need(pos, 1, "cot environment rm <name>"); err != nil {
 			return err
@@ -324,70 +314,15 @@ func (a *cli) environment(sub string, args []string) error {
 			m = "DELETE"
 		}
 		return one(a.do(m, base+"/"+pos[1]+"/maintainers/"+pos[2], nil, &t))
-	case "shell":
-		if err := need(pos, 1, "cot environment shell <name> [--user dev]"); err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "editing environment %s (you hold its edit lock; `cot snapshot create %s` releases it)\n", pos[0], pos[0])
-		_, err := a.shell(base+"/"+pos[0]+"/shell", *user != "dev", rest)
-		return err
 	}
 	return fmt.Errorf("unknown environment command %q", sub)
 }
 
-func (a *cli) snapshot(sub string, args []string) error {
-	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
-	label := fs.String("label", "", "snapshot label (default v<N>)")
-	notes := fs.String("notes", "", "notes")
-	reason := fs.String("reason", "", "justification for --allow-path (admin)")
-	var allow multiFlag
-	fs.Var(&allow, "allow-path", "override a credential-scan finding (admin, repeatable)")
-	pos, _, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
-	switch sub {
-	case "create", "take":
-		if err := need(pos, 1, "cot snapshot create <environment> [--label L]"); err != nil {
-			return err
-		}
-		var sn store.Snapshot
-		if err := a.do("POST", "/api/v1/snapshots", service.CreateSnapshotReq{Environment: pos[0], Label: *label, Notes: *notes, AllowPaths: allow, Reason: *reason}, &sn); err != nil {
-			return err
-		}
-		return a.print(sn, func(w *tabwriter.Writer) {
-			fmt.Fprintf(w, "snapshot %s@%s created (credential scan passed; edit lock released)\n", sn.EnvironmentName, sn.Label)
-		})
-	case "ls", "list", "":
-		q := ""
-		if len(pos) == 1 {
-			q = "?environment=" + url.QueryEscape(pos[0])
-		}
-		var ss []store.Snapshot
-		if err := a.do("GET", "/api/v1/snapshots"+q, nil, &ss); err != nil {
-			return err
-		}
-		return a.print(ss, func(w *tabwriter.Writer) {
-			fmt.Fprintln(w, "SNAPSHOT\tCREATED BY\tCREATED\tNOTES")
-			for _, s := range ss {
-				fmt.Fprintf(w, "%s@%s\t%s\t%s\t%s\n", s.EnvironmentName, s.Label, s.CreatedByUserID, s.CreatedAt[:19], s.Notes)
-			}
-		})
-	case "rm", "delete":
-		if len(pos) != 1 || !strings.Contains(pos[0], "@") {
-			return errors.New("usage: cot snapshot rm <environment>@<label>")
-		}
-		env, l, _ := strings.Cut(pos[0], "@")
-		return a.do("DELETE", "/api/v1/snapshots/"+env+"/"+l, nil, nil)
-	}
-	return fmt.Errorf("unknown snapshot command %q", sub)
-}
-
 func printSandboxes(a *cli, xs []store.Sandbox) error {
 	return a.print(xs, func(w *tabwriter.Writer) {
-		fmt.Fprintln(w, "NAME\tSTATUS\tSNAPSHOT\tINSTANCE\tERROR")
+		fmt.Fprintln(w, "NAME\tSTATUS\tENVIRONMENT\tINSTANCE\tERROR")
 		for _, x := range xs {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", x.Name, x.Status, x.Snapshot, x.DriverRef, x.Error)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", x.Name, x.Status, x.Environment, x.DriverRef, x.Error)
 		}
 	})
 }
@@ -399,6 +334,7 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 	mem := fs.String("memory", "", "memory limit")
 	disk := fs.String("disk", "", "disk quota")
 	root := fs.Bool("root", false, "run as root instead of dev")
+	agent := fs.String("agent", "", "agent to install if the environment lacks it")
 	pos, rest, err := parse(fs, args)
 	if err != nil {
 		return 2, err
@@ -413,11 +349,11 @@ func (a *cli) sandbox(sub string, args []string) (int, error) {
 	}
 	switch sub {
 	case "clone", "new", "create":
-		if err := need(pos, 1, "cot sandbox clone <environment>[@label] [--name N]"); err != nil {
+		if err := need(pos, 1, "cot sandbox clone <environment> [--agent ID] [--name N]"); err != nil {
 			return 2, err
 		}
-		env, label, _ := strings.Cut(pos[0], "@")
-		return one(a.do("POST", base, service.CloneReq{Name: *name, Environment: env, Label: label,
+		fmt.Fprintf(os.Stderr, "cloning %s (the first sandbox after a change to its setup script builds it)...\n", pos[0])
+		return one(a.do("POST", base, service.CloneReq{Name: *name, Environment: pos[0], Agent: *agent,
 			Limits: runner.Limits{CPU: *cpu, Memory: *mem, DiskSize: *disk}}, &x))
 	case "ls", "list", "":
 		var xs []store.Sandbox

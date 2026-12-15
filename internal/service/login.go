@@ -1,14 +1,11 @@
 package service
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,22 +44,18 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 	if len(h.LoginCmd) == 0 {
 		return nil, invalid("%s has no sign-in: %s", h.DisplayName, h.LoginHint)
 	}
-	envName, err := s.loginEnvironment(ctx, actor, h)
-	if err != nil {
-		return nil, err
-	}
 	return func(ctx context.Context, stream io.ReadWriter) (int, error) {
 		ctx, cancel := context.WithTimeout(ctx, loginTTL)
 		defer cancel()
 		say := func(format string, a ...any) {
 			fmt.Fprintf(stream, "\x1b[2m"+strings.ReplaceAll(format, "\n", "\r\n")+"\x1b[0m", a...)
 		}
-		say("Starting a sandbox for the sign-in…\n")
+		say("Starting a sandbox for the sign-in (the first one installs %s, which takes a minute)…\n", h.DisplayName)
 		if err := s.freeSlot(ctx, actor, ""); err != nil {
 			say("%s\n", err)
 			return 1, nil
 		}
-		x, err := s.CreateSandbox(ctx, actor, CloneReq{Environment: envName, managed: true})
+		x, err := s.CreateSandbox(ctx, actor, CloneReq{Environment: DefaultEnvironment, Agent: h.ID, managed: true})
 		if err != nil {
 			say("Could not start a sandbox: %s\n", err)
 			return 1, nil
@@ -131,7 +124,7 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 		}
 		// Incus says so in an error, a shell with exit code 127.
 		if code == 127 || err != nil && strings.Contains(err.Error(), "Command not found") {
-			say("\nThe environment %s does not have %s. Add it with Agents in Settings → Environments, take a snapshot, then sign in again.\n", envName, h.DisplayName)
+			say("\n%s could not be found in the sandbox. Sign in again.\n", h.DisplayName)
 			return 1, nil
 		}
 		switch {
@@ -162,40 +155,6 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 		say("\nSigned in to %s. Your sessions use this login from now on.\n", h.DisplayName)
 		return 0, nil
 	}, nil
-}
-
-// loginEnvironment picks the environment whose newest snapshot is known to
-// have the harness's CLI, the most recent one. Without one, it tries a
-// snapshot from before Cot recorded agents.
-func (s *Service) loginEnvironment(ctx context.Context, actor *store.User, h harness.Harness) (string, error) {
-	envs, err := s.Store.ListEnvironments(ctx)
-	if err != nil {
-		return "", err
-	}
-	var known, unknown, knownAt, unknownAt string
-	for _, t := range envs {
-		if _, err := s.usableRunner(ctx, actor, t.OriginRunnerID); err != nil {
-			continue
-		}
-		sn, err := s.Store.GetSnapshot(ctx, t.ID, "")
-		if err != nil {
-			continue
-		}
-		var ids []string
-		switch {
-		case len(sn.Agents) == 0 || json.Unmarshal(sn.Agents, &ids) != nil:
-			if sn.CreatedAt > unknownAt {
-				unknown, unknownAt = t.Name, sn.CreatedAt
-			}
-		case slices.Contains(ids, h.ID) && sn.CreatedAt > knownAt:
-			known, knownAt = t.Name, sn.CreatedAt
-		}
-	}
-	best := cmp.Or(known, unknown)
-	if best == "" {
-		return "", invalid("no environment has %s yet. Add it with Agents in Settings → Environments, then sign in again", h.DisplayName)
-	}
-	return best, nil
 }
 
 // screen keeps the recent output of a terminal, to find a token the CLI

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tuanna-hsp/cot/internal/proto"
 	"github.com/tuanna-hsp/cot/internal/runner"
@@ -18,40 +17,7 @@ import (
 // They run before the agent does, each time the session's sandbox has booted:
 // nothing that ran before a pause is still there after it.
 
-const (
-	maxStartupScript  = 64 << 10
-	maxStartupTimeout = 30 * time.Minute
-)
-
-// StartupReq is an environment's startup script. An empty one is none.
-type StartupReq struct {
-	Script  string `json:"script"`
-	Timeout int    `json:"timeout"` // seconds, 0 = 5 minutes
-}
-
-// SetStartup changes an environment's startup script. It needs no edit lock or
-// snapshot: the script is not part of the environment's disk.
-func (s *Service) SetStartup(ctx context.Context, actor *store.User, name string, req StartupReq) (*store.Environment, error) {
-	t, err := s.editableEnvironment(ctx, actor, name)
-	if err != nil {
-		return nil, err
-	}
-	script := strings.TrimSpace(strings.ReplaceAll(req.Script, "\r\n", "\n"))
-	if len(script) > maxStartupScript || strings.ContainsRune(script, 0) || !utf8.ValidString(script) {
-		return nil, invalid("the startup script must be text of at most %d KB", maxStartupScript>>10)
-	}
-	if req.Timeout == 0 {
-		req.Timeout = 300
-	}
-	if req.Timeout < 1 || req.Timeout > int(maxStartupTimeout.Seconds()) {
-		return nil, invalid("the time limit must be between 1 second and %d minutes", int(maxStartupTimeout.Minutes()))
-	}
-	if err := s.Store.SetEnvironmentStartup(ctx, t.ID, script, req.Timeout); err != nil {
-		return nil, err
-	}
-	s.Audit.Record(ctx, actor.ID, "environment.startup", "environment", name, map[string]any{"set": script != "", "timeout": req.Timeout})
-	return s.Store.GetEnvironment(ctx, t.ID)
-}
+const maxStartupTimeout = 30 * time.Minute
 
 // /dev/shm is emptied when the sandbox stops, so a mark there means "already
 // done since the last boot". The log goes to disk: programs that the script

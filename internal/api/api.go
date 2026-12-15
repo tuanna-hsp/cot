@@ -81,13 +81,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 var hijacked = new(struct{})
 
 func toError(err error) (int, ErrorBody) {
-	var sf service.ScanFailed
 	var uw service.UnsavedWork
 	switch {
 	case errors.As(err, &uw):
 		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "unsaved_work"}
-	case errors.As(err, &sf):
-		return http.StatusUnprocessableEntity, ErrorBody{Error: err.Error(), Code: "scan_failed", Findings: sf.Findings}
 	case errors.Is(err, auth.ErrSignIn):
 		return http.StatusUnauthorized, ErrorBody{Error: err.Error(), Code: "signin"}
 	case errors.Is(err, auth.ErrUnauthenticated):
@@ -96,8 +93,6 @@ func toError(err error) (int, ErrorBody) {
 		return http.StatusForbidden, ErrorBody{Error: err.Error(), Code: "denied"}
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, runner.ErrNotFound):
 		return http.StatusNotFound, ErrorBody{Error: err.Error(), Code: "not_found"}
-	case errors.Is(err, store.ErrLocked):
-		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "locked"}
 	case errors.Is(err, store.ErrConflict):
 		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "conflict"}
 	case errors.Is(err, store.ErrQuota):
@@ -284,40 +279,15 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GetEnvironment(r.Context(), u, r.PathValue("name"))
 	}))
-	m.HandleFunc("GET "+v+"/environments/{name}/agents", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.EnvironmentAgents(r.Context(), u, r.PathValue("name"))
-	}))
-	m.HandleFunc("DELETE "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return nil, svc.DeleteEnvironment(r.Context(), u, r.PathValue("name"))
-	}))
-	m.HandleFunc("POST "+v+"/environments/{name}/{action}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		ctx, name := r.Context(), r.PathValue("name")
-		switch r.PathValue("action") {
-		case "lock":
-			return svc.LockEnvironment(ctx, u, name)
-		case "unlock":
-			return svc.UnlockEnvironment(ctx, u, name, r.URL.Query().Get("force") == "true")
-		case "agents":
-			var req service.InstallAgentsReq
-			if err := decode(r, &req); err != nil {
-				return nil, err
-			}
-			return svc.InstallAgents(ctx, u, name, req)
-		case "shell":
-			f, err := svc.EnvironmentShell(ctx, u, name, shellReq(r))
-			if err != nil {
-				return nil, err
-			}
-			return s.upgrade(w, r, f)
-		}
-		return nil, store.ErrNotFound
-	}))
-	m.HandleFunc("PUT "+v+"/environments/{name}/startup", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		var req service.StartupReq
+	m.HandleFunc("PUT "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req service.EnvironmentReq
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
-		return svc.SetStartup(r.Context(), u, r.PathValue("name"), req)
+		return svc.UpdateEnvironment(r.Context(), u, r.PathValue("name"), req)
+	}))
+	m.HandleFunc("DELETE "+v+"/environments/{name}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return nil, svc.DeleteEnvironment(r.Context(), u, r.PathValue("name"))
 	}))
 	m.HandleFunc("PUT "+v+"/environments/{name}/egress", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req service.EgressReq
@@ -331,21 +301,6 @@ func (s *Server) Handler() http.Handler {
 	}))
 	m.HandleFunc("DELETE "+v+"/environments/{name}/maintainers/{user}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SetMaintainer(r.Context(), u, r.PathValue("name"), r.PathValue("user"), false)
-	}))
-
-	// Snapshots
-	m.HandleFunc("GET "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return svc.ListSnapshots(r.Context(), u, r.URL.Query().Get("environment"))
-	}))
-	m.HandleFunc("POST "+v+"/snapshots", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		var req service.CreateSnapshotReq
-		if err := decode(r, &req); err != nil {
-			return nil, err
-		}
-		return svc.CreateSnapshot(r.Context(), u, req)
-	}))
-	m.HandleFunc("DELETE "+v+"/snapshots/{environment}/{label}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return nil, svc.DeleteSnapshot(r.Context(), u, r.PathValue("environment"), r.PathValue("label"))
 	}))
 
 	// Sandboxes (always the caller's own)
