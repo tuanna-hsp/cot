@@ -75,7 +75,9 @@ function NewEnvironmentModal({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState<string[]>();
   const agents = picked ?? harnesses.data?.filter(installable).map((h) => h.id);
   const runners = useRunners();
-  const [runner, setRunner] = useState("local");
+  const [runnerPick, setRunner] = useState("");
+  // Empty lets Cot choose: this machine, or a runner when it runs no sandboxes.
+  const runner = runnerPick || (runners.data?.some((r) => r.mode === "embedded") ? "local" : "");
   const toast = useToast();
   const shown = useShown();
   const create = useMutation({
@@ -100,6 +102,7 @@ function NewEnvironmentModal({ onClose }: { onClose: () => void }) {
         {(runners.data?.length ?? 0) > 1 && (
           <Field label="Machine" hint="Its sessions run there too. It cannot move later.">
             <select className={inputCls} value={runner} onChange={(e) => setRunner(e.target.value)} disabled={create.isPending}>
+              {!runner && <option value="">The first that is online</option>}
               {runners.data!.map((r) => (
                 <option key={r.id} value={r.mode === "embedded" ? "local" : r.name} disabled={r.status !== "online"}>
                   {r.mode === "embedded" ? "This machine" : r.name}{r.status !== "online" ? " (offline)" : ""}

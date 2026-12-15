@@ -30,12 +30,14 @@ import (
 	"github.com/tuanna-hsp/cot/internal/github"
 	"github.com/tuanna-hsp/cot/internal/harness"
 	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/hub"
 	"github.com/tuanna-hsp/cot/internal/runner/pool"
 	"github.com/tuanna-hsp/cot/internal/runner/remote"
 	"github.com/tuanna-hsp/cot/internal/seal"
 	"github.com/tuanna-hsp/cot/internal/service"
 	"github.com/tuanna-hsp/cot/internal/store"
 	"github.com/tuanna-hsp/cot/internal/tailnet"
+	"github.com/tuanna-hsp/cot/internal/vault"
 	"github.com/tuanna-hsp/cot/internal/web"
 )
 
@@ -64,13 +66,14 @@ func main() {
 		webHosts    = flag.String("web-host", "", "extra comma-separated Host values the web UI accepts (e.g. devbox:7780)")
 		tailscale   = flag.String("tailscale-hostname", "", "join your tailnet as a device with this name, such as cot, and serve the web UI there (empty: disabled)")
 		funnel      = flag.Bool("tailscale-funnel", false, "serve /hooks/ (GitHub and Slack triggers of automations), and nothing else, to the internet through Tailscale Funnel on port 8443")
+		noLocal     = flag.Bool("no-local-runner", false, "run no sandboxes on this machine, and need no Incus: environments go on remote runners, and this machine keeps only the users' logins, sealed with the secrets key (for a cotd in a cloud)")
 		hooksURL    = flag.String("hooks-url", "", "public base URL whose /hooks/ a proxy forwards to the web listener, for GitHub and Slack triggers (instead of --tailscale-funnel)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
-		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
+		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, noLocal: *noLocal, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
 		driver: incus.Config{
 			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), CADir: filepath.Join(*dataDir, "egress-ca"), AgentBinary: *agentBin, TrustBundle: *trust,
@@ -100,6 +103,7 @@ type config struct {
 	webListen                  string
 	tailscale                  string
 	funnel                     bool
+	noLocal                    bool
 	hooksURL                   string
 	webHosts                   []string
 	driver                     incus.Config
@@ -133,26 +137,39 @@ func run(log *slog.Logger, cfg config) error {
 	}
 	defer st.Close()
 
-	drv, err := incus.New(cfg.driver)
-	if err != nil {
-		return err
-	}
-	rep, err := drv.Preflight(ctx)
-	if err != nil {
-		return fmt.Errorf("preflight: %w", err)
-	}
-	log.Info("preflight", "incus", rep.ServerVersion, "storage", rep.StorageDriver, "firewall", rep.Firewall, "idmapped_mounts", rep.IdmappedMounts)
-	for _, w := range rep.Warnings {
-		log.Warn("preflight", "warning", w)
-	}
-	if err := drv.EnsureNetworkPolicy(ctx); err != nil {
-		return fmt.Errorf("network policy: %w", err)
+	// The key is needed before the runner when the vault is sealed.
+	box, boxErr := openSecrets(ctx, st, cfg.secretsKey)
+	var local runner.Runner
+	var drv *incus.Driver
+	if cfg.noLocal {
+		if boxErr != nil {
+			return fmt.Errorf("--no-local-runner keeps logins sealed with the secrets key: %w", boxErr)
+		}
+		name, _ := os.Hostname()
+		local = &hub.Runner{Name: name, Vault: vault.Vault{Root: cfg.driver.VaultRoot}, Box: box}
+		log.Info("this machine runs no sandboxes; environments go on remote runners")
+	} else {
+		if drv, err = incus.New(cfg.driver); err != nil {
+			return err
+		}
+		rep, err := drv.Preflight(ctx)
+		if err != nil {
+			return fmt.Errorf("preflight: %w", err)
+		}
+		log.Info("preflight", "incus", rep.ServerVersion, "storage", rep.StorageDriver, "firewall", rep.Firewall, "idmapped_mounts", rep.IdmappedMounts)
+		for _, w := range rep.Warnings {
+			log.Warn("preflight", "warning", w)
+		}
+		if err := drv.EnsureNetworkPolicy(ctx); err != nil {
+			return fmt.Errorf("network policy: %w", err)
+		}
+		local = drv
 	}
 
-	runners := &pool.Pool{Local: drv, Log: log}
+	runners := &pool.Pool{Local: local, Log: log}
 	svc := &service.Service{
 		Store: st, Runner: runners, Pool: runners, RunnerID: pool.LocalID, Harnesses: harness.Builtin(),
-		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log,
+		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log, NoSandboxes: cfg.noLocal,
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
@@ -185,10 +202,12 @@ func run(log *slog.Logger, cfg config) error {
 		}
 		return ""
 	}
-	drv.OnEgressDenied = svc.EgressDenied
-	if svc.Secrets, err = openSecrets(ctx, st, cfg.secretsKey); err != nil {
+	if drv != nil {
+		drv.OnEgressDenied = svc.EgressDenied
+	}
+	if svc.Secrets = box; boxErr != nil {
 		// Sessions still work, without the saved secrets.
-		log.Error("secrets are not available", "err", err)
+		log.Error("secrets are not available", "err", boxErr)
 	}
 	if err := svc.RegisterRunner(ctx); err != nil {
 		return fmt.Errorf("register runner: %w", err)
@@ -227,6 +246,9 @@ func run(log *slog.Logger, cfg config) error {
 
 	// Refresh the host-address deny list periodically (addresses can change).
 	go func() {
+		if drv == nil {
+			return
+		}
 		t := time.NewTicker(5 * time.Minute)
 		defer t.Stop()
 		for {

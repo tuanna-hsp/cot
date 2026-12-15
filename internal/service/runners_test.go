@@ -205,3 +205,37 @@ func TestTunnelRunner(t *testing.T) {
 		t.Fatalf("a removed runner connected: %v", err)
 	}
 }
+
+// A cotd that runs no sandboxes puts environments on runners.
+func TestNoSandboxes(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.svc.Pool = &pool.Pool{Local: e.fr, Locate: e.svc.LocateRef}
+	e.svc.Runner = e.svc.Pool
+	e.svc.NoSandboxes = true
+	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("made an environment with no runner: %v", err)
+	}
+	if _, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}, Runner: pool.LocalID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("made an environment here: %v", err)
+	}
+	far := fake.New()
+	srv := &remote.Server{R: far, Harnesses: harness.Builtin()}
+	hs := httptest.NewServer(srv.Handler())
+	defer hs.Close()
+	inv, _ := e.svc.AddRunner(ctx, e.admin, AddRunnerReq{Name: "home"})
+	res, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: strings.TrimPrefix(hs.URL, "http://")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Secret = res.Secret
+	defer e.svc.disconnectRunner(res.ID) // its event stream, before hs closes
+	e.svc.CheckRunners(ctx)
+	if rs, _ := e.svc.ListRunners(ctx, e.admin); len(rs) != 1 || rs[0].Name != "home" {
+		t.Fatalf("runners: %+v", rs)
+	}
+	env, err := e.svc.CreateEnvironment(ctx, e.alice, CreateEnvironmentReq{Name: "web", Agents: []string{}})
+	if err != nil || env.OriginRunnerID != res.ID {
+		t.Fatalf("%+v %v", env, err)
+	}
+}

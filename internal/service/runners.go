@@ -264,6 +264,24 @@ func (s *Service) SetRunnerUsers(ctx context.Context, actor *store.User, name st
 	return s.Store.GetRunner(ctx, r.ID)
 }
 
+// defaultRunner is where an environment goes when its maker picks no runner:
+// this machine, or without sandboxes here, the first runner open to them.
+func (s *Service) defaultRunner(ctx context.Context, actor *store.User) (string, error) {
+	if !s.NoSandboxes {
+		return s.RunnerID, nil
+	}
+	rs, err := s.Store.ListRunners(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rs {
+		if r.Mode == store.RunnerRemote && r.Status == store.RunnerOnline && r.Allows(actor.ID) {
+			return r.ID, nil
+		}
+	}
+	return "", invalid("this Cot server runs no sandboxes itself, and no runner open to you is online; an admin adds one under Settings → Runners")
+}
+
 // usableRunner checks that actor may start sandboxes on runner id now.
 func (s *Service) usableRunner(ctx context.Context, actor *store.User, id string) (*store.Runner, error) {
 	if id == "" {
@@ -272,6 +290,9 @@ func (s *Service) usableRunner(ctx context.Context, actor *store.User, id string
 	r, err := s.Store.GetRunner(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("runner %s: %w", id, err)
+	}
+	if r.Mode != store.RunnerRemote && s.NoSandboxes {
+		return nil, invalid("this Cot server runs no sandboxes itself; pick a runner")
 	}
 	if !r.Allows(actor.ID) {
 		return nil, fmt.Errorf("%w: runner %s is not open to you; ask an admin", authz.ErrDenied, r.Name)

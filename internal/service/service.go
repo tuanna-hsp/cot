@@ -4,7 +4,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,6 +68,9 @@ type Service struct {
 	PublicURL func() string
 	// HooksURL is where GitHub and Slack reach cotd's /hooks/, if anywhere.
 	HooksURL func() string
+	// NoSandboxes is set when the embedded runner runs no sandboxes (package
+	// hub): every environment is on a remote runner.
+	NoSandboxes bool
 	// SlackAPI replaces https://slack.com/api in tests.
 	SlackAPI string
 
@@ -104,6 +106,10 @@ func (s *Service) Bootstrap(ctx context.Context, id string, unixUID int) error {
 
 // RegisterRunner records the embedded runner's capabilities.
 func (s *Service) RegisterRunner(ctx context.Context) error {
+	if s.NoSandboxes {
+		// Nothing to offer: it is not listed, so no one picks it.
+		return nil
+	}
 	info, err := s.Runner.Capabilities(ctx)
 	if err != nil {
 		return err
@@ -125,6 +131,10 @@ func (s *Service) ListRunners(ctx context.Context, actor *store.User) ([]*store.
 		s.Log.Warn("runner refresh failed", "err", err)
 	}
 	rs, err := s.Store.ListRunners(ctx)
+	if s.NoSandboxes {
+		// Left from when this machine ran sandboxes.
+		rs = slices.DeleteFunc(rs, func(r *store.Runner) bool { return r.Mode != store.RunnerRemote })
+	}
 	if err != nil || actor.Role == store.RoleAdmin {
 		return rs, err
 	}
@@ -484,7 +494,12 @@ func (s *Service) CreateEnvironment(ctx context.Context, actor *store.User, req 
 	if req.VM {
 		typ = "vm"
 	}
-	rn, err := s.usableRunner(ctx, actor, cmp.Or(req.Runner, s.RunnerID))
+	if req.Runner == "" {
+		if req.Runner, err = s.defaultRunner(ctx, actor); err != nil {
+			return nil, err
+		}
+	}
+	rn, err := s.usableRunner(ctx, actor, req.Runner)
 	if err != nil {
 		return nil, err
 	}
