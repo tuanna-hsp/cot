@@ -19,52 +19,55 @@ Cot is built around five deliberate architectural bets (informed by studying Box
 
 ```mermaid
 flowchart TB
-    subgraph Clients["Remote Clients (Teammates over Tailscale)"]
-        WEB["Web / PWA Client\n(React + Vite)"]
-        DESK["Desktop App\n(Tauri v2)"]
-        CLI["cot CLI\n(Go)"]
-        MOB["Future: Native Mobile\n(Expo / RN)"]
+    subgraph Clients["Clients"]
+        WEB["Web UI / PWA<br/>(React + Vite)"]
+        DESK["Desktop app<br/>(Tauri v2)"]
+        CLI["cot CLI<br/>(Go, Unix socket)"]
+    end
+    HOOKS["GitHub / Slack<br/>webhooks"]
+
+    subgraph CP["cotd: control plane"]
+        TS["tsnet + loopback listeners<br/>(WhoIs or uid → user)"]
+        FUN["Webhook endpoint /hooks/<br/>(Funnel or --hooks-url)"]
+        AUTHZ["authz.Can + audit log"]
+        SVC["Use cases (internal/service):<br/>sessions, environments, secrets,<br/>skills, MCP servers"]
+        AUTO["Automations<br/>(cron + event triggers)"]
+        DB[("SQLite (WAL):<br/>session event log, users,<br/>automations, audit")]
+        POOL["Runner pool router<br/>(internal/runner/pool)"]
     end
 
-    subgraph CP["cotd — Control Plane (Single Lightweight Node)"]
-        TS["tsnet Listener\n(WhoIs → User)"]
-        AUTHZ["authz.Can(user, action, resource)\n+ Audit Log"]
-        API["HTTP / WebSocket API"]
-        SCHED["Scheduler & Runner Registry\n(Label Matching + Capacity + Quotas)"]
-        SESS["Event-Sourced Session\nManager + SQLite (WAL)"]
-        SECR["Shared Secrets + Auth Connections\n(Credential Adapter Registry)"]
-        EXT["Future Extensions\n(Customize + Automations)"]
+    subgraph LOCAL["Local runner (in cotd, Incus + btrfs)"]
+        ENV["Environment<br/>(maintainers, edit lock,<br/>no credentials)"]
+        SNAP[("Snapshots<br/>(credential-scanned)")]
+        SBX1["Alice's session sandbox<br/>cot-agent → Claude Code (ACP)"]
+        SBX2["Bob's session sandbox<br/>cot-agent → Codex (ACP)"]
+        PROXY["Egress proxy<br/>(allowlist + token injection)"]
     end
 
-    subgraph Pool["Runner Pool (Embedded Local Runner in v1 → Multi-Device Pool later)"]
-        subgraph R1["Runner #1: hetzner-1 [linux, amd64, incus, docker] (embedded or remote)"]
-            R1D["cot-runner (Incus + btrfs)\n+ Per-User Auth Vaults"]
-            ENV["Shared Environment: myapp\n(maintainer edit lock, no credentials)\n└─ cot-agent"]
-            SNAP[("Shared Snapshots\nmyapp@v1, myapp@v2\n(credential-scanned)")]
-            SBX1["Alice's Sandbox #1\nfeat/auth (:3000, Compose)\n+ Alice's credentials only\n└─ cot-agent (Claude ACP)"]
-            SBX2["Bob's Sandbox #2\nfix/billing (:3000, Compose)\n+ Bob's credentials only\n└─ cot-agent (Codex ACP)"]
-        end
-
-        subgraph R2["Future Runner #2: homelab-gpu\n[linux, amd64, incus, gpu]"]
-            R2D["cot-runner\n(Lazy btrfs Snapshot Sync)"]
-        end
-
-        subgraph R3["Future Runner #3: mac-mini\n[macos, arm64, tart, xcode]"]
-            R3D["cot-runner\n(Tart APFS CoW Driver)"]
-        end
+    subgraph REMOTE["Remote runner (cot-runner)"]
+        RR["Same Incus driver<br/>serving runner.Runner"]
+        RSBX["Session sandboxes"]
     end
 
-    WEB & DESK & CLI & MOB <-->|HTTPS / WSS over Tailnet| TS
-    TS --> AUTHZ --> API
-    API <--> SCHED & SESS & SECR & EXT
-    SCHED & SESS <-->|In-Process (v1) or Outbound gRPC + Yamux Tunnel| R1D & R2D & R3D
-    R1D --- ENV
-    ENV -.->|Pause + Scan + CoW Snapshot| SNAP
-    SNAP -.->|Instant CoW Clone| SBX1 & SBX2
-    SNAP -.->|Incremental Sync| R2D
-    R1D <-->|Host Unix socket via Incus proxy device\n(containers) or vsock (VMs)| SBX1 & SBX2
-    SBX1 x--x SBX2
+    Clients <-->|"HTTPS + SSE / WebSocket over the tailnet"| TS
+    HOOKS -->|"signed POST"| FUN
+    TS --> AUTHZ --> SVC
+    FUN --> AUTO
+    AUTO -->|"StartSession as owner"| SVC
+    SVC <--> DB
+    SVC --> POOL
+    POOL -->|"in process"| LOCAL
+    POOL <-->|"tunnel the runner opened (WebSocket + yamux), or HTTP to its tailnet address"| RR
+    RR --- RSBX
+    ENV -.->|"freeze, scan, snapshot"| SNAP
+    SNAP -.->|"CoW clone per session"| SBX1
+    SNAP -.->|"CoW clone per session"| SBX2
+    SBX1 -->|"internet via proxy"| PROXY
+    SBX2 --> PROXY
+    SBX1 x--x|"port isolation"| SBX2
 ```
+
+The runner reaches each `cot-agent` through a host Unix socket (an Incus proxy device), never over the network. Sandboxes cannot reach the host, each other or the tailnet (§3.5).
 
 ---
 
@@ -74,7 +77,7 @@ flowchart TB
 Single lightweight binary running as a `systemd` service (either co-located on your primary dev box with `--with-local-runner` enabled by default, or standalone on a small VPS coordinating remote runners).
 
 **Responsibilities:**
-- **Scheduler & Runner Registry (`internal/scheduler` + `internal/runner`):**
+- **Scheduler & Runner Registry (`internal/scheduler` + `internal/runner`):** *(planned; today `internal/runner/pool` sends each call to the runner that holds the instance, with no label matching or placement — see Milestone 5)*
   - Tracks all registered Runners (the embedded `"local"` runner in v1 plus any remote `cot-runner` nodes later), their advertised capability labels (`os`, `arch`, `driver`, `gpu`, `xcode`), live CPU/RAM/disk capacity, cached snapshot replicas, and which users may schedule onto them.
   - Enforces per-user running-sandbox caps and storage-pool headroom before placing a Sandbox.
   - Selects the best online Runner for a new Sandbox by matching required labels, preferring warm snapshot replicas + user affinity (see Section 3.2), and respecting explicit user runner selection.
@@ -185,9 +188,9 @@ type Runner interface {
 - **Trust bundle:** an admin-managed CA bundle (for TLS-intercepting corporate proxies) is pushed into Environments and clones at create time and installed with `update-ca-certificates`, so registries, package managers and harness CLIs work behind such proxies.
 - **Credential delivery is runner-owned:** `CloneReq` carries `owner_user_id` and the harness list—never a filesystem path. The runner computes `/var/lib/cot/auth/<owner_user_id>/<harness>` itself and refuses to attach anything else, so an API-layer bug cannot mount Bob's vault into Alice's Sandbox. A dedicated test attempts exactly that.
 - **Embedded Mode (v1 Default):** `cotd --with-local-runner` instantiates the Incus driver directly in-process as the `"local"` runner—zero extra services, zero network hops.
-- **Remote Runner Mode (later):** Run `cot-runner join --server https://cot.<tailnet>.ts.net --token … --labels linux,amd64,gpu` on any extra machine.
-  - **Outbound-only connection:** The runner (a tagged Tailscale node) dials *out* to `cotd` and establishes a persistent multiplexed tunnel (**gRPC + Yamux** or WebSocket-backed Yamux). Home servers and laptops behind NAT need zero inbound ports or firewall rules.
-  - **Per-runner user allowance:** Admins choose which users may schedule onto each remote runner; only those users' auth bundles are ever synced there. Cross-runner auth sync (`SyncUserAuth`) is added to the interface when remote runners ship, not in v1.
+- **Remote Runner Mode (built, see Milestone 5):** An admin invites a runner under Settings → Runners, and `cot-runner join --server https://cot.<tailnet>.ts.net --token …` runs once on the extra machine.
+  - **Outbound connection by default:** The runner dials *out* to `cotd` (`/api/v1/runners/connect`) and keeps one WebSocket open with **yamux** streams inside it. `cotd` opens a stream for each call; the runner opens none, so it cannot call `cotd`. Runners behind NAT, or a `cotd` outside their tailnet, need no open port. With `--listen`, the runner instead serves on its Tailscale address and `cotd` dials it.
+  - **Per-runner user allowance:** Admins choose which users may use each remote runner. A user's directory logins are carried to a runner only for their own sandboxes there (`Harness.CarryFiles`).
   - **Pluggable Compute Drivers:**
     - `internal/driver/incus` *(v1)*: Official Incus Go SDK (`github.com/lxc/incus/v6/client`) over `/var/lib/incus/unix.socket` — system containers with nested Docker (`btrfs`) + optional KVM VMs (`--vm`).
     - `internal/driver/tart` *(future)*: Native Apple Silicon macOS VMs via Tart (APFS CoW clones) for iOS/Xcode workflows on a Mac mini runner.
@@ -287,12 +290,12 @@ Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effort
 - **Linux Dev VM on macOS (`scripts/dev-vm/`):** A reproducible **Lima** config provisions an Ubuntu ARM64 VM on Apple Silicon with:
   - Incus initialized with a loopback `btrfs` CoW storage pool (e.g., 40 GB sparse file).
   - The local `~/dev/cot` repo mounted into the VM via `virtiofs`.
-  - Port forwarding for `cotd` (e.g., `127.0.0.1:7700`) from the VM to macOS localhost.
+  - Port forwarding for `cotd` (`127.0.0.1:7780`) from the VM to macOS localhost. The checkout is mounted read-only, so `gofmt` and `npm` run on the Mac.
   - *(OrbStack machines are not a supported path until nested Incus is verified to work there.)*
 - **Fast Mac Dev Loop:**
   - Edit Go + TypeScript code natively on macOS.
   - Cross-compile `cotd` and `cot-agent` for `linux/arm64` in ~1s (or run `go run` directly inside the VM over the shared mount).
-  - Run `cot` CLI, `apps/web` (`vite dev`), and `apps/desktop` (Tauri) **natively on macOS**, pointing at `http://127.0.0.1:7700` (local dev VM, dev build with `--dev-user` for multi-user testing) or your remote Linux box over Tailscale.
+  - Run `cot` CLI, `apps/web` (`vite dev`), and `apps/desktop` (Tauri) **natively on macOS**, pointing at `http://127.0.0.1:7780` (local dev VM, dev build with `--dev-user` for multi-user testing) or your remote Linux box over Tailscale.
   - Because Incus system containers + nested Docker Compose do **not** require nested `/dev/kvm`, the full Environment → Snapshot → Clone → `docker compose up` → ACP workflow runs at near-native speed on Apple Silicon Macs.
 
 ### 3.7 Client Layer (Web PWA + Tauri Desktop + CLI)
@@ -327,7 +330,8 @@ Because Cot's sandbox engine is Linux Incus, testing on macOS should feel effort
 - `auth_connections` (`user_id`, `harness_id`, `strategy`, `status [ok|expired|error]`, `account_label`, `last_verified_at`, `updated_at`)
 - `secret_sets` (`id`, `name`, `scope [shared|environment|user]`, `environment_id`, `owner_user_id`, `encrypted_blob`, `updated_at`)
 - `audit_events` (`id`, `ts`, `actor_user_id`, `action`, `resource_type`, `resource_id`, `details_json`) — *append-only*
-- *(v2)* `profiles` (shared team & personal rules, skills, hooks, MCP definitions) & `automations` + `automation_runs` (scoped to `owner_user_id` so automated runs authenticate against the creator's own credentials)
+- `skills` (global or one user's; `SKILL.md` plus a tar of its files) and `mcp_servers` (global or one user's; values name secrets as `${NAME}`)
+- `automations` + `automation_runs` (scoped to `owner_user_id` so runs use the owner's own credentials), `hook_secrets` and `hook_deliveries` for GitHub and Slack triggers
 
 Harness definitions and Credential Adapters live in a versioned registry file shipped with `cotd` (plus admin-registered custom entries), not in per-user tables.
 
@@ -368,15 +372,15 @@ Port preview / HTTP reverse proxying into Sandboxes is intentionally **not** par
 
 ---
 
-## 5. Designing Now for Future Extensions (Customize & Automations)
+## 5. Customize & Automations
 
-Even though **Customize** and **Automations** are v2 features, two small design choices in v1 make them almost effortless to add later:
+Both are built on the session machinery rather than beside it (status in Milestone 6):
 
-1. **Mountable Customization Overlay (`/etc/cot/overlay`):**
-   - On Sandbox boot, `cotd` can project a versioned bundle of **Skills and MCP configs** into the Sandbox without rebuilding the Snapshot—and run a lightweight adapter that maps them to each harness's expected paths (e.g., `CLAUDE.md`, `AGENTS.md`, MCP config JSON).
-2. **Headless Session API = Automation Engine:**
-   - Because `cotd` owns the entire lifecycle (`CloneFromSnapshot` → `StartSession` → `SendPrompt` → `WaitTurnComplete` → `ReadDiff/Push` → `StopOrDestroy`), an **Automation** is just a scheduler/webhook listener calling the exact same internal Go service methods that the UI calls—through the same `authz.Can` checks, acting as the Automation's owner.
-   - Because every Automation produces a normal `sandbox` + `session` in SQLite, its owner can click into a running or failed Automation from desktop/phone and take over the thread.
+1. **Skills and MCP servers at session start, not in the Snapshot:**
+   - Each time a session's agent starts, `cotd` writes the global and personal skills into that agent's own skills directory (`Harness.SkillsDir`) and passes the MCP servers in ACP `session/new` / `session/load`. Nothing is baked into a Snapshot, so a change applies to the next start. Repository rules stay in each repository's `AGENTS.md` or `CLAUDE.md`.
+2. **An Automation is a session started for its owner:**
+   - A cron schedule, or a signed GitHub or Slack event at `/hooks/<hook_id>`, calls the same `StartSession` that the UI calls, as the Automation's owner and through the same `authz.Can` checks.
+   - Every run is a normal session with its own Sandbox, so its owner sees it in their list and can take over the thread, approve a request, or stop it. Pushing, opening a PR and stopping the Sandbox after a run are not automated yet.
 
 ---
 
@@ -395,46 +399,41 @@ Even though **Customize** and **Automations** are v2 features, two small design 
 
 ---
 
-## 7. Proposed Monorepo Layout
+## 7. Repository Layout
 
 ```text
 cot/
 ├── cmd/
-│   ├── cotd/           # Control plane daemon (includes embedded local runner by default)
-│   ├── cot-runner/     # Standalone remote compute runner (joins cotd outbound)
-│   ├── cot-agent/      # Static binary injected into environments & sandboxes
-│   └── cot/            # CLI client
+│   ├── cotd/           # Control plane daemon (with the embedded local runner)
+│   ├── cot-runner/     # Remote runner: join once, then serve runner.Runner
+│   ├── cot-agent/      # Static binary inside environments & sandboxes
+│   └── cot/            # CLI client (Unix socket)
 ├── internal/
-│   ├── auth/               # tsnet WhoIs identity, Unix-socket peer identity, dev-user (dev builds only)
-│   ├── authz/              # authz.Can policy + table-driven matrix tests
-│   ├── audit/              # Append-only audit log
-│   ├── users/              # Allowlist, roles, onboarding & offboarding workflows
-│   ├── runner/             # Runner interface, embedded local runner & remote gRPC/Yamux tunnel
-│   ├── scheduler/          # Label matching, quotas, warm-replica & user-affinity runner placement
-│   ├── driver/
-│   │   ├── incus/          # Incus driver (btrfs CoW, nested Docker, idmap isolation, ACLs, optional KVM)
-│   │   └── tart/           # (Future) macOS Apple Silicon Tart APFS CoW driver
-│   ├── harness/            # Harness registry & Credential Adapters (strategies, login/status commands)
-│   ├── credscan/           # Pre-snapshot credential scanner & patterns
-│   ├── acp/                # ACP JSON-RPC 2.0 client & harness bridges
-│   ├── outbox/             # Agent-side durable event outbox with seq/ack
-│   ├── pty/                # PTY allocation, scrollback ring buffer, WebSocket bridge
-│   ├── session/            # Event-sourced session coordinator
+│   ├── auth/ tailnet/      # Caller identity: tsnet WhoIs, Unix uid, dev-user (dev builds only)
+│   ├── authz/ audit/       # authz.Can policy + matrix tests, append-only audit log
+│   ├── service/            # Use cases: sessions, environments, secrets, skills, MCP, automations, runners
+│   ├── api/ client/        # HTTP API (and its client), hooks endpoint
+│   ├── web/                # Guarded web handler with the embedded UI
 │   ├── store/              # SQLite migrations & queries
-│   ├── secrets/            # Encrypted secret sets, vault management (v2: egress injection proxy)
-│   ├── api/                # HTTP + WebSocket handlers + OpenAPI spec
-│   └── proto/              # Shared RPC contracts (cotd <-> cot-runner <-> cot-agent)
+│   ├── runner/             # Runner interface; pool (routing), remote (HTTP + tunnel), fake (tests)
+│   ├── driver/incus/       # Incus driver: btrfs CoW, nested Docker, idmap isolation, ACLs
+│   ├── egress/             # Per-sandbox egress proxy, allowlists, credential injection
+│   ├── harness/            # Harness registry & Credential Adapters
+│   ├── vault/ seal/        # Per-user credential vault, encryption of saved secrets
+│   ├── credscan/           # Pre-snapshot credential scanner
+│   ├── acp/ agentd/        # ACP JSON-RPC client; cot-agent's session runtime and outbox
+│   ├── proto/              # cotd <-> cot-agent contract
+│   ├── cron/               # Five-field cron schedules for automations
+│   ├── github/ keycheck/   # GitHub API calls; checks of saved API keys
+│   └── ident/              # Validation of client-supplied identifiers
 ├── apps/
-│   ├── web/                # React + Vite + Tailwind PWA client
-│   └── desktop/            # Tauri v2 desktop wrapper (Milestone 4)
-├── images/
-│   └── auth-helper/        # Minimal image for ephemeral Auth Helper instances
-├── docs/
-│   ├── requirements.md
-│   └── architecture.md
+│   ├── web/                # React + Vite + Tailwind PWA
+│   └── desktop/            # Tauri v2 desktop app
+├── e2e/                    # isolation.sh (CLI) and sessions.sh (browser) suites
+├── docs/                   # requirements, architecture, deploy
 └── scripts/
-    ├── dev-vm/             # Lima macOS local Linux dev VM (Incus + btrfs)
-    └── host-setup/         # Linux dev box & runner bootstrap (Incus + btrfs + Tailscale)
+    ├── dev-vm/             # Lima VM for macOS development (Incus + btrfs)
+    └── host-setup/         # Linux box bootstrap (Incus + btrfs + Tailscale)
 ```
 
 ---
@@ -536,8 +535,8 @@ cot/
 ### Milestone 5 — Multi-Device Runner Pool (`cot-runner`)
 *Goal: Add extra Linux boxes, GPU homelabs, or Mac minis behind the same control plane.*
 
-> **Status (2026-12-14):** remote Linux runners are built, more simply than planned below. An admin invites a runner by name (`runner_joins` keeps the sha256 of a one-time token for an hour). Settings → Runners lists the invitations that are still valid, and an admin can cancel one (`runner.invite_cancel` in the audit log). `cot-runner join` sends the token and the runner's Tailscale or loopback address; cotd answers with a secret, keeps it sealed in `runners.secret`, and from then on calls the runner. The runner does not dial out. `cot-runner serve` runs the same Incus driver and serves `runner.Runner` over HTTP on that address only: `/v1/call/<Method>` with JSON arguments, `/v1/attach` and `/v1/agent` as upgraded raw streams, and `/v1/events` for egress denials (`internal/runner/remote`). cotd reaches it through its tsnet node. `internal/runner/pool` routes each call by the instance's runner (`sandboxes.runner_id`, `environments.origin_runner_id`). It carries a user's directory login files (`Harness.CarryFiles`) to the runner before a sandbox starts, and back after it stops if they changed. Token logins travel in the sandbox environment as before. An environment, its snapshots and its sessions stay on the runner where it was made. There is no scheduler, replication or label matching. Each runner has a user allowlist. cotd checks every runner each 30 s, and Reconcile leaves alone the rows of runners that are offline. Instances carry `user.cot.runner`, and each bridge has its own nftables table, so two runners can share one Incus. Not built: snapshot sync, Tart, and capacity-aware placement.
-- Standalone `cot-runner` joining `cotd` outbound over Tailscale with join tokens and tags (gRPC + Yamux multiplexed tunnel).
+> **Status (2026-12-14):** remote Linux runners are built, more simply than planned below. An admin invites a runner by name (`runner_joins` keeps the sha256 of a one-time token for an hour). Settings → Runners lists the invitations that are still valid, and an admin can cancel one (`runner.invite_cancel` in the audit log). `cot-runner join` sends the token; cotd answers with a secret and keeps it sealed in `runners.secret`. `cot-runner serve` runs the same Incus driver and serves `runner.Runner` over HTTP: `/v1/call/<Method>` with JSON arguments, `/v1/attach` and `/v1/agent` as upgraded raw streams, and `/v1/events` for egress denials (`internal/runner/remote`). By default the runner connects out to cotd at `/api/v1/runners/connect` with its ID and secret, checked before the WebSocket is accepted, and keeps that one connection open with yamux streams inside it (keep-alive every 20 s, reconnect with backoff). cotd opens a stream for each call and the runner serves the same API on it; the runner opens no streams, so it cannot call cotd. Removing a runner closes its tunnel. `join` refuses plain http outside the tailnet and this machine. A runner joined with `--listen` serves on its Tailscale address instead, and cotd dials it through its tsnet node. `internal/runner/pool` routes each call by the instance's runner (`sandboxes.runner_id`, `environments.origin_runner_id`). It carries a user's directory login files (`Harness.CarryFiles`) to the runner before a sandbox starts, and back after it stops if they changed. Token logins travel in the sandbox environment as before. An environment, its snapshots and its sessions stay on the runner where it was made. There is no scheduler, replication or label matching. Each runner has a user allowlist. cotd checks every runner each 30 s, and Reconcile leaves alone the rows of runners that are offline. Instances carry `user.cot.runner`, and each bridge has its own nftables table, so two runners can share one Incus. Not built: snapshot sync, Tart, and capacity-aware placement.
+- Standalone `cot-runner` joining `cotd` with a join token, then connecting out (WebSocket + yamux) or serving on its tailnet address.
 - Label-based scheduler (capability matching, per-runner user allowance, warm-replica preference, user-runner affinity, capacity reporting) + Runner Pool status UI.
 - Lazy incremental `btrfs`/Incus snapshot sync between compatible Linux runners + `SyncUserAuth` for allowed users only.
 - Optional second driver: **Tart** (`internal/driver/tart`) for native macOS Apple Silicon VMs on a Mac mini runner.
@@ -547,7 +546,7 @@ cot/
 
 > **Status:** skills are built: global ones that admins manage and each user's own, stored in `skills` and written as `<name>/SKILL.md`, with any files that an uploaded zip brought beside it (kept as a tar in the row), into the skills directory of the session's agent (`Harness.SkillsDir`) whenever it starts, with a `.cot-skills` list so that deleted ones go and the environment's own stay. Rules are dropped: each repository's `AGENTS.md` or `CLAUDE.md` covers them. MCP servers are built too: global and personal ones in `mcp_servers`, passed in ACP `session/new` and `session/load` (`proto.StartSessionReq.MCPServers`). Their env and header values name secrets as `${NAME}`, which `cot-agent` fills in from the session's in-memory environment, so no secret is stored with a server and a shared server uses each user's own token. MCP servers on the host, forwarded into sandboxes, are not built. Automations are built for cron schedules: `automations` holds each one's schedule, time zone and session spec, and cotd starts the due ones at the start of each minute through `StartSession` as their owner, claiming each run first so that it starts once (`automation_runs` records it). Runs late because cotd was not running are skipped; a run whose last session still works or waits for its owner is skipped too. GitHub and Slack triggers are built too: an event automation has a random `hook_id`, and GitHub or Slack posts to `/hooks/<hook_id>`, which needs no user. The request's signature, made with a secret sealed in `hook_secrets`, is the proof. `hook_deliveries` keeps delivery IDs so a retry starts nothing, and a hook starts at most 20 runs an hour. The event's text follows the task in the run's first message. cotd serves `/hooks/` alone to the internet through Tailscale Funnel on port 8443, or a proxy forwards it (`--hooks-url`). Agent hooks are dropped. Other automation triggers and the follow-through after a run are deferred. Egress allowlists are built (§3.5), and so are remote runners (Milestone 5) and credential injection for agent tokens (§3.5). So are network secrets, which bind any secret to hosts in the same way, and phone use (Milestone 3).
 - **Customize:** Central Skills and Host/Sandbox MCP registry projected into every Sandbox.
-- **Automations:** Cron, GitHub and Slack triggers → schedule onto best matching Runner → ephemeral clone → headless ACP run → PR + human takeover.
+- **Automations:** Cron, GitHub and Slack triggers → session as the owner → headless ACP run → human takeover (PR and cleanup after a run: not built).
 - **Security Hardening:** Centralized **Credential Injection Proxy** (placeholder tokens, eliminating OAuth refresh races and keeping raw keys out of sandboxes).
 - *(Optional)* Native Expo/React Native mobile app + self-hosted encrypted relay; revisit safe port preview on a separate origin.
 
