@@ -75,6 +75,8 @@ type Service struct {
 	SlackAPI string
 	// BaseImage is what builds start from (default DefaultBaseImage).
 	BaseImage string
+	// Version is cotd's release, such as v0.1.0 ("dev" when built from source).
+	Version string
 
 	liveOnce    sync.Once
 	live        *live

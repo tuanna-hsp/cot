@@ -32,7 +32,7 @@ export type Runner = {
 // An invitation no machine has used yet.
 export type PendingRunner = { name: string; users: string[] | null; created_by: string; expires_at: string };
 
-export type RunnerInvite = { name: string; server?: string; token: string; expires_at: string };
+export type RunnerInvite = { name: string; server?: string; token: string; expires_at: string; version?: string };
 
 // The environment every new session uses unless another is picked.
 export const defaultEnvironment = "default";

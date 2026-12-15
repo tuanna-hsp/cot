@@ -7,7 +7,7 @@ PREFIX ?= /usr/local
 # Build output directory (the dev VM builds from a read-only mount).
 BIN ?= bin
 
-.PHONY: build build-dev web web-dev test test-dev vet install desktop e2e e2e-isolation e2e-sessions clean
+.PHONY: build build-dev web web-dev test test-dev vet install dist desktop e2e e2e-isolation e2e-sessions clean
 
 # The web UI is embedded into cotd; run `make web` before `make build` to
 # include it (without it cotd serves a placeholder page).
@@ -46,6 +46,20 @@ install:
 	test -e $(DESTDIR)/etc/cot/cotd.env || { install -D -m0644 scripts/host-setup/cotd.env $(DESTDIR)/etc/cot/cotd.env && \
 		sed -i "s/@ADMIN@/$${SUDO_USER:-root}:$${SUDO_UID:-0}/" $(DESTDIR)/etc/cot/cotd.env; }
 
+# A release archive for one architecture, as the release workflow publishes
+# it: run `make web` first. scripts/install.sh installs it.
+GOARCH ?= $(shell $(GO) env GOARCH)
+DIST := dist/cot_linux_$(GOARCH)
+dist:
+	rm -rf $(DIST) $(DIST).tar.gz
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/bin/ ./cmd/cotd ./cmd/cot ./cmd/cot-runner
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/lib/ ./cmd/cot-agent
+	install -D -m0644 -t $(DIST)/systemd scripts/host-setup/cotd.service scripts/host-setup/cot-runner.service
+	install -m0644 scripts/host-setup/cotd.env $(DIST)/
+	install -m0755 scripts/host-setup/host-setup.sh scripts/install.sh $(DIST)/
+	echo $(VERSION) > $(DIST)/VERSION
+	tar -C dist -czf $(DIST).tar.gz cot_linux_$(GOARCH)
+
 # The desktop app for this computer (needs Rust and Node).
 desktop:
 	cd apps/desktop && npm ci --no-audit --no-fund && npm run build
@@ -60,4 +74,4 @@ e2e-sessions: web build
 	e2e/sessions.sh
 
 clean:
-	rm -rf bin
+	rm -rf bin dist

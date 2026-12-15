@@ -41,18 +41,20 @@ function AddRunnerModal({ onClose }: { onClose: () => void }) {
   if (inv) {
     // The runner reaches cotd through the tailnet, not at this page's address.
     const server = inv.server || location.origin;
-    const join = `sudo cot-runner join --server ${server} --token ${inv.token}`;
+    // A release of cotd installs the same release on the runner.
+    const release = inv.version && /^v\d+\.\d+\.\d+$/.test(inv.version) ? ` --version ${inv.version}` : "";
+    const join = `curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --runner --server ${server} --token ${inv.token}${release}`;
     return (
       <Modal title={`Join ${inv.name}`} onClose={onClose}>
         <div className="space-y-4">
-          <p>On the new machine, install Cot (<code className="font-mono text-code-small">sudo make install</code>). Then run, within an hour:</p>
+          <p>On the new machine (Debian 12+ or Ubuntu 24.04+), run this within an hour. It installs Incus and Cot, joins, and starts the runner:</p>
           <div className="flex items-start gap-2 rounded-tile bg-fill p-3">
             <code className="min-w-0 flex-1 font-mono text-code-small break-all">{join}</code>
             <CopyButton text={() => join} />
           </div>
           <p className="text-ink-soft">The runner connects to Cot at this address and keeps the connection open, so it needs no open port of its own.</p>
           {!inv.server && <p className="text-caption text-warning-text">Cot has no address that other machines reach, so this one may not work there. Start cotd with --tailscale-hostname or --public-url, or put in an address that the runner reaches.</p>}
-          <p className="text-ink-soft">Then <code className="font-mono text-code-small">sudo systemctl enable --now cot-runner</code>. The token works once, and Cot does not show it again.</p>
+          <p className="text-ink-soft">The token works once, and Cot does not show it again.</p>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>
       </Modal>
@@ -61,7 +63,7 @@ function AddRunnerModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Add runner" onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
-        <p className="text-ink-soft">A runner is another Linux machine in your tailnet with Incus. Environments made on it, and their sessions, run there.</p>
+        <p className="text-ink-soft">A runner is another Linux machine that runs sessions, such as one with more memory. Any environment can run there.</p>
         <Field label="Name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="gpu-box" autoFocus autoCapitalize="off" spellCheck={false} /></Field>
         <UsersChoice value={users} onChange={setUsers} />
         <ErrorText error={add.error} />

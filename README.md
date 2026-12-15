@@ -80,19 +80,40 @@ Environments, secrets and skills set up what every session needs:
 
 Cot runs on one box. People reach it there, with `ssh -L`, or [through Tailscale](docs/deploy.md), in a browser, the [desktop app](#desktop-app) or [on a phone](docs/deploy.md#5-open-it-on-your-phone), where it installs to the home screen. More CLI commands and offboarding extras are deferred.
 
-## Getting started (Linux host)
+## Install
+
+On a Debian 12+ or Ubuntu 24.04+ machine (x86-64 or ARM):
+
+```bash
+curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash
+```
+
+It installs Incus and Cot, makes you the first admin, and starts Cot at http://localhost:7780. Then:
+
+```bash
+cot auth login claude                          # your own credentials, kept in your vault
+cot environment set default --setup setup.sh   # optional: toolchains, Docker images... (no logins!)
+```
+
+Add `-s -- --tailscale-hostname cot` after `bash` to use it from your other computers through Tailscale: [Run Cot on a Linux box and use it from your Mac](docs/deploy.md). Run the same command again to upgrade. The Mac app is `Cot-macos.zip` on the [releases page](https://github.com/tuanna-hsp/cot/releases).
+
+### From source
 
 ```bash
 sudo scripts/host-setup/host-setup.sh        # Incus >= 6.0.7 (Zabbly), btrfs pool, nftables
 make web build && sudo make install          # you become the first admin; options are in /etc/cot/cotd.env
 sudo systemctl enable --now cotd
-cot whoami
-cot environment set default --setup setup.sh   # optional: install toolchains, Docker images... (no logins!)
-cot auth login claude                    # your own credentials, kept in your vault
-open http://localhost:7780                   # start a session
 ```
 
-To use it from another computer, follow [Run Cot on a Linux box and use it from your Mac](docs/deploy.md).
+### Releases
+
+Push a tag, or run the Release workflow in the Actions tab with a version:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) tests, then publishes `cot_linux_amd64.tar.gz`, `cot_linux_arm64.tar.gz`, `install.sh` and `SHA256SUMS`, and adds the Mac app when it is built. A tag with a dash, such as `v0.2.0-rc.1`, is a pre-release, which `latest` skips. `make web dist` builds an archive locally; unpacked, `sudo ./install.sh` installs it without a download.
 
 ### macOS (Lima VM)
 
@@ -160,5 +181,7 @@ The end-to-end suites are in [`e2e/`](e2e/README.md). `sudo make e2e-isolation` 
 | `internal/authz`, `internal/auth`, `internal/audit` | Policy, caller identity, audit log |
 | `internal/store` | SQLite schema and queries |
 | `internal/vault`, `internal/credscan`, `internal/harness` | Credential vault, build scanner, harness registry |
-| `scripts/host-setup` | Host bootstrap |
+| `scripts/install.sh` | The installer that releases publish |
+| `scripts/host-setup` | Host bootstrap (Incus), systemd units |
+| `.github/workflows` | CI, and releases on a version tag |
 | `e2e` | End-to-end suites: isolation (CLI) and sessions (browser) |

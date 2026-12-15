@@ -1,0 +1,91 @@
+# Publishes a release when a tag such as v0.1.0 is pushed:
+#   git tag v0.1.0 && git push origin v0.1.0
+# or from the Actions tab (Release → Run workflow), which makes the tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to release, such as v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the version
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::$VERSION is not a version such as v0.1.0"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: make vet
+      - run: make test
+      - run: make web
+      - name: Build the archives
+        run: |
+          make dist GOARCH=amd64
+          make dist GOARCH=arm64
+          cp scripts/install.sh dist/
+          cd dist && sha256sum cot_linux_amd64.tar.gz cot_linux_arm64.tar.gz install.sh > SHA256SUMS
+      - name: Try the installer on the archive
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf dist/cot_linux_amd64.tar.gz
+          "$RUNNER_TEMP/cot_linux_amd64/bin/cotd" --version | grep -qx "$VERSION"
+          "$RUNNER_TEMP/cot_linux_amd64/bin/cot" version | grep -qx "$VERSION"
+          bash -n "$RUNNER_TEMP/cot_linux_amd64/install.sh"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          [[ "$VERSION" == *-* ]] && prerelease="--prerelease"
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "Cot $VERSION" --generate-notes $prerelease \
+            dist/cot_linux_amd64.tar.gz dist/cot_linux_arm64.tar.gz dist/install.sh dist/SHA256SUMS
+
+  # The Mac app, added to the release once the Linux part is out. Ad-hoc
+  # signed, so macOS asks once before opening it (see docs/deploy.md).
+  macos:
+    needs: linux
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build --bundles app --target universal-apple-darwin --config "{\"version\":\"${VERSION#v}\"}"
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          app=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Cot.app
+          ditto -c -k --keepParent "$app" Cot-macos.zip
+          gh release upload "$VERSION" Cot-macos.zip --clobber

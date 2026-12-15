@@ -30,6 +30,7 @@ const usage = `cot: drive isolated, replicated dev environments
 Usage: cot [--socket PATH] [--json] <command> ...
 
   whoami
+  version
   environment  create <name> [--setup FILE] [--startup FILE] | ls | show <name> | rm <name>
                set <name> [--setup FILE] [--startup FILE] [--setup-timeout SEC] [--startup-timeout SEC]   (FILE - is stdin)
                egress <name> open | allowlist [host ...]
@@ -51,6 +52,9 @@ type cli struct {
 	ctx  context.Context
 	out  io.Writer
 }
+
+// version is set with -ldflags "-X main.version=..."
+var version = "dev"
 
 func main() {
 	gfs := flag.NewFlagSet("cot", flag.ContinueOnError)
@@ -183,6 +187,9 @@ func (a *cli) run(args []string) (int, error) {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s:%s\t%s\n", e.TS[:19], e.ActorUserID, e.Action, e.ResourceType, e.ResourceID, e.DetailsJSON)
 			}
 		})
+	case "version", "--version":
+		fmt.Fprintln(a.out, version)
+		return 0, nil
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return 0, nil
@@ -500,7 +507,11 @@ func (a *cli) runner(sub string, args []string) error {
 		if a.json {
 			return a.print(inv, nil)
 		}
-		fmt.Fprintf(a.out, "On the new machine, within an hour, as root:\n\n  cot-runner join --server <this cotd's URL> --token %s --listen <its tailscale ip>:7790\n  systemctl enable --now cot-runner\n", inv.Token)
+		server := inv.Server
+		if server == "" {
+			server = "<this cotd's URL>"
+		}
+		fmt.Fprintf(a.out, "On the new machine, within an hour:\n\n  %s\n", runnerInstall(inv.Version, server, inv.Token))
 		return nil
 	case "users":
 		if len(pos) < 1 || len(pos) > 2 {
@@ -654,3 +665,13 @@ type multiFlag []string
 
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// runnerInstall is the command that installs Cot on a new runner and joins
+// it, with cotd's release when it is one.
+func runnerInstall(version, server, token string) string {
+	opts := ""
+	if strings.HasPrefix(version, "v") && !strings.ContainsAny(version, "-+") {
+		opts = " --version " + version
+	}
+	return "curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --runner --server " + server + " --token " + token + opts
+}

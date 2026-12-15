@@ -41,6 +41,8 @@ type RunnerInvite struct {
 	Server    string `json:"server,omitempty"`
 	Token     string `json:"token"`
 	ExpiresAt string `json:"expires_at"`
+	// Version is cotd's release, which the runner should install too.
+	Version string `json:"version,omitempty"`
 }
 
 // AddRunnerReq invites a runner.
@@ -78,7 +80,7 @@ func (s *Service) AddRunner(ctx context.Context, actor *store.User, req AddRunne
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "runner.invite", "runner", req.Name, map[string]any{"users": users})
-	inv := &RunnerInvite{Name: req.Name, Token: token, ExpiresAt: exp}
+	inv := &RunnerInvite{Name: req.Name, Token: token, ExpiresAt: exp, Version: s.Version}
 	if s.PublicURL != nil {
 		inv.Server = s.PublicURL()
 	}

@@ -43,6 +43,9 @@ import (
 	"github.com/tuanna-hsp/cot/internal/webauth"
 )
 
+// version is set with -ldflags "-X main.version=..."
+var version = "dev"
+
 func main() {
 	var (
 		socket      = flag.String("socket", client.DefaultSocket, "API Unix socket")
@@ -77,7 +80,12 @@ func main() {
 		googleHD    = flag.String("google-domain", "", "admit only Google Workspace accounts of this domain (still one Cot user each)")
 		hooksURL    = flag.String("hooks-url", "", "public base URL whose /hooks/ a proxy forwards to the web listener, for GitHub and Slack triggers (instead of --tailscale-funnel)")
 	)
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
@@ -182,7 +190,7 @@ func run(log *slog.Logger, cfg config) error {
 	runners := &pool.Pool{Local: local, Log: log}
 	svc := &service.Service{
 		Store: st, Runner: runners, Pool: runners, RunnerID: pool.LocalID, Harnesses: harness.Builtin(),
-		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log, NoSandboxes: cfg.noLocal, BaseImage: cfg.baseImage,
+		Audit: &audit.Log{Store: st, Log: log}, Defaults: cfg.defaults, Log: log, NoSandboxes: cfg.noLocal, BaseImage: cfg.baseImage, Version: version,
 		// Overridden only by the end-to-end tests.
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
@@ -409,7 +417,7 @@ func run(log *slog.Logger, cfg config) error {
 		}
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("cotd listening", "socket", cfg.socket)
+	log.Info("cotd listening", "socket", cfg.socket, "version", version)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -71,4 +71,4 @@ EOF
 fi
 
 incus version
-echo "host ready: now run make install and start cotd"
+echo "Incus is ready"

@@ -34,9 +34,13 @@ func TestRemoteRunner(t *testing.T) {
 	if _, err := e.svc.AddRunner(ctx, e.alice, AddRunnerReq{Name: "gpu"}); !errors.Is(err, authz.ErrDenied) {
 		t.Fatalf("a member invited a runner: %v", err)
 	}
+	e.svc.Version = "v1.2.3"
 	inv, err := e.svc.AddRunner(ctx, e.admin, AddRunnerReq{Name: "gpu", Users: []string{"alice"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if inv.Version != "v1.2.3" {
+		t.Fatalf("the invite names release %q, not cotd's", inv.Version)
 	}
 	if _, err := e.svc.JoinRunner(ctx, JoinReq{Token: inv.Token, Addr: "192.168.1.5:7790"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("joined with a LAN address: %v", err)

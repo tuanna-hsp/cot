@@ -2,31 +2,23 @@
 
 Cot runs on the Linux box. Your Mac opens it through your tailnet, in the desktop app or a browser. Nothing is open to the internet or the local network.
 
-You need Ubuntu 24.04 or Debian 12 with root access, Git, Go 1.21 or later (it downloads the version Cot needs) and Node 22, and a Tailscale account whose tailnet your Mac is in.
+You need Ubuntu 24.04 or Debian 12 (or later) with root access, on x86-64 or ARM, and a Tailscale account whose tailnet your Mac is in.
 
 ## 1. Install Cot on the box
 
 ```bash
-git clone https://github.com/tuanna-hsp/cot.git && cd cot
-sudo scripts/host-setup/host-setup.sh 100GiB   # Incus, and a storage pool of this size
-make web build
-sudo make install
+curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --tailscale-hostname cot --pool-size 100GiB
 ```
 
-`make install` writes `/etc/cot/cotd.env` with you as the first admin. Open that file and add the name that Cot gets in your tailnet:
-
-```bash
-COT_FLAGS="--bootstrap-admin you:1000 --tailscale-hostname cot"
-```
+This installs Incus with a storage pool of that size, installs Cot, and starts it. You become the first admin. `cot` is the name that Cot gets in your tailnet. Its options are in `/etc/cot/cotd.env`.
 
 ## 2. Join the tailnet
 
 1. In the [DNS page](https://login.tailscale.com/admin/dns) of the Tailscale admin console, turn on MagicDNS and HTTPS certificates. Tailscale lists certificate names in a public log, so the name of your tailnet and `cot` become public. The address still works only inside the tailnet. Without HTTPS, Cot uses `http://cot`. Tailscale encrypts that too, but browsers then refuse notifications and copy buttons.
-2. Start Cot and open the link it logs:
+2. Open the link that Cot logs:
 
    ```bash
-   sudo systemctl enable --now cotd
-   sudo journalctl -u cotd -f | grep tailscale
+   sudo journalctl -u cotd | grep -m1 login.tailscale.com
    ```
 
 3. Approve the device. In the [list of machines](https://login.tailscale.com/admin/machines), turn off key expiry for `cot`, or it leaves the tailnet after some months.
@@ -46,12 +38,13 @@ Use the login that the Tailscale admin console shows, such as `you@example.com` 
 
 ## 4. Open it on your Mac
 
-Build the desktop app once, on the Mac, from the same repository. It needs [Rust](https://rustup.rs), Node 22 and Xcode's command line tools:
+Download `Cot-macos.zip` from the [latest release](https://github.com/tuanna-hsp/cot/releases/latest), unzip it and drag Cot to Applications. The app is not notarized by Apple, so macOS refuses it the first time. Allow it once:
 
 ```bash
-make desktop
-open apps/desktop/src-tauri/target/release/bundle/macos   # drag Cot to Applications
+xattr -dr com.apple.quarantine /Applications/Cot.app
 ```
+
+To build it yourself instead, you need [Rust](https://rustup.rs), Node 22 and Xcode's command line tools: `make desktop`, then `open apps/desktop/src-tauri/target/release/bundle/macos`.
 
 Enter `cot` as the address. The app remembers it and connects by itself the next time. **Server > Change Server…** switches to another one, such as `http://localhost:7780` for Cot on the Mac itself. Turn on notifications in the menu under your name.
 
@@ -67,7 +60,8 @@ Sessions keep running while the phone is away. When you open one, its whole thre
 
 ## Look after it
 
-- **Upgrade:** `git pull && make web build && sudo make install && sudo systemctl daemon-reload && sudo systemctl restart cotd`. This keeps `/etc/cot/cotd.env`.
+- **Upgrade:** run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
+- **Uninstall:** the same command with `-s -- --uninstall`. It keeps the data and the sandboxes.
 - **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
 - **Add a teammate:** `cot user add bob --tailscale-login bob@example.com`. A Unix account on the box is not needed.
 
@@ -99,16 +93,15 @@ The event's details follow the task in the run's first message. GitHub and Slack
 
 A runner is another Linux machine, such as one with a GPU or more memory. Environments made on it, and their sessions, run there. The runner connects out to Cot, so it needs no open port, and it can be in another network than Cot.
 
-1. On the runner, install Incus and Cot as in step 1 (you do not need to start `cotd` there). If Cot is in your tailnet, join Tailscale with the system client (`tailscale up`).
+1. If Cot is in your tailnet, join the runner to it with the system client (`tailscale up`).
 2. On the box: Settings → Runners → **Add runner**, or `cot runner add gpu --users alice,bob`. Leave out `--users` to let everyone use it.
-3. On the runner, within an hour, run the join command that Cot shows, then start the service:
+3. On the runner, within an hour, run the command that Cot shows. It installs Incus and the same release of Cot, joins, and starts the runner:
 
    ```bash
-   sudo cot-runner join --server https://cot.<tailnet>.ts.net --token <token>
-   sudo systemctl enable --now cot-runner
+   curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --runner --server https://cot.<tailnet>.ts.net --token <token>
    ```
 
-4. Pick the runner under **Machine** when you make an environment, or use `cot environment create <name> --runner gpu`.
+Any environment can run on any runner. A runner builds an environment the first time a session needs it there.
 
 The runner keeps one connection open to Cot, authenticated with the secret it got when it joined, and Cot sends its requests over it. A runner outside the tailnet needs an `https://` address of Cot. Your agent logins go to it while one of your sessions runs there, and come back when the session stops. `cot runner rm gpu` removes it. If the machine is gone and the runner is offline, that also makes Cot forget its environments and their sessions.
 
@@ -116,7 +109,12 @@ The runner keeps one connection open to Cot, authenticated with the secret it go
 
 Cot can also run on a cloud machine, such as an AWS EC2 instance, without a tailnet. People open it at a public `https://` address and sign in with Google. Sessions run on your own machines, which connect out to it as runners. The cloud machine runs no sandboxes and needs no Incus. It keeps your agent logins encrypted, and gives them to a runner while one of your sessions runs there.
 
-1. **Install Cot** on the cloud machine as in step 1, without Incus.
+1. **Install Cot** on the cloud machine, without Incus:
+
+   ```bash
+   curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --cloud
+   ```
+
 2. **Put a TLS proxy in front.** cotd serves plain HTTP on a local port, and the proxy serves `https://cot.example.com` and forwards everything to it. It must pass the `Host` header and allow WebSocket connections. With [Caddy](https://caddyserver.com), which gets the certificate itself:
 
    ```
@@ -132,7 +130,7 @@ Cot can also run on a cloud machine, such as an AWS EC2 instance, without a tail
    sudo install -m 600 /dev/stdin /etc/cot/google-client-secret <<< 'GOCSPX-...'
    ```
 
-4. **Start cotd** with these flags in `/etc/default/cot`, and restart it:
+4. **Give cotd these flags** in `/etc/cot/cotd.env`, and restart it with `sudo systemctl restart cotd`:
 
    ```bash
    COT_FLAGS="--bootstrap-admin you:1000 --no-local-runner --public-listen 127.0.0.1:7781 --public-url https://cot.example.com --google-client-id 1234-abc.apps.googleusercontent.com"
@@ -140,7 +138,7 @@ Cot can also run on a cloud machine, such as an AWS EC2 instance, without a tail
 
    Add `--google-domain example.com` to admit only accounts of your Google Workspace.
 5. **Say which Google account is yours.** Over SSH on the cloud machine: `cot user set-email you you@example.com`. For teammates, an admin adds each one with their email: `cot user add bob --email bob@example.com`, or Settings → Users. No one can sign up alone.
-6. **Add your machines as runners**, as in [Add another machine](#add-another-machine), with `--server https://cot.example.com`. Then make environments on them.
+6. **Add your machines as runners**, as in [Add another machine](#add-another-machine). The command that Cot shows has `--server https://cot.example.com`.
 
 Open `https://cot.example.com` in a browser, or type it in the Mac app, and sign in with Google. The Mac app opens your browser for the sign-in and shows a code: check that the browser shows the same one before you confirm. A browser stays signed in for 30 days. Settings → General has **Sign out**. Changing or removing a user's Google account signs them out everywhere, and so does offboarding.
 
@@ -154,7 +152,8 @@ Events from GitHub and Slack reach Cot at the same address, under `/hooks/`.
 | "belongs to no active Cot user" | Run the `cot user set-tailscale` command that the page shows, with your user id. |
 | "comes from the machine that runs Cot" | Every account on the box shares its Tailscale device, so Cot cannot tell them apart there. On the box itself, use `http://localhost:7780`. |
 | "is tagged" | The device has a tag instead of a person. Use a device that is signed in as you. |
-| A runner is offline | Settings → Runners shows why. On the runner, read `sudo journalctl -u cot-runner`. |
+| A runner is offline | Settings → Runners shows why. On the runner, read `sudo journalctl -u cot-runner`. Check that it runs the same release as Cot (`cot-runner version`). |
+| The installer says the download does not match | The download was cut off or changed on the way. Run it again. |
 | The first page takes long | Tailscale gets the HTTPS certificate on the first visit. It can take a minute. |
 | "unknown host" on the public address | The proxy changes the `Host` header. Make it pass the header on, or make `--public-url` the address people open. |
 | "This account is not a Cot user" | An admin must set that Google account on a user: `cot user set-email <user> <email>`. |

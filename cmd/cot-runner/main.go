@@ -42,11 +42,15 @@ const usage = `cot-runner: run sandboxes for a cotd on another machine
   cot-runner join --server URL --token TOKEN [--listen ADDR] join once (an admin makes the token under Runners);
                                                             without --listen, the runner connects out to cotd
   cot-runner serve [flags]                                   serve cotd (the cot-runner service runs this)
+  cot-runner version
 
 Flags of serve (as for cotd): --pool --environment-network --sandbox-bridge
 --sandbox-cidr --agent-binary --trust-bundle --registry-mirror --image-server
 --min-free --deny-cidrs --data-dir. Both take --config (default /etc/cot-runner/runner.json).
 `
+
+// version is set with -ldflags "-X main.version=..."
+var version = "dev"
 
 // config is what join keeps for serve.
 type config struct {
@@ -69,6 +73,9 @@ func main() {
 		err = join(os.Args[2:])
 	case "serve":
 		err = serve(log, os.Args[2:])
+	case "version", "--version":
+		fmt.Println(version)
+		return
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return
