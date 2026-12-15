@@ -74,7 +74,7 @@ fi
 # Use the files next to this script when it runs from an unpacked archive,
 # otherwise download the archive for this machine.
 SRC=""
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd)" || HERE=""
 if [ -n "$HERE" ] && [ -x "$HERE/bin/cotd" ] && [ -x "$HERE/lib/cot-agent" ]; then
   SRC="$HERE"
 else
