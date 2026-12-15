@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -39,6 +40,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/tailnet"
 	"github.com/tuanna-hsp/cot/internal/vault"
 	"github.com/tuanna-hsp/cot/internal/web"
+	"github.com/tuanna-hsp/cot/internal/webauth"
 )
 
 func main() {
@@ -67,13 +69,19 @@ func main() {
 		tailscale   = flag.String("tailscale-hostname", "", "join your tailnet as a device with this name, such as cot, and serve the web UI there (empty: disabled)")
 		funnel      = flag.Bool("tailscale-funnel", false, "serve /hooks/ (GitHub and Slack triggers of automations), and nothing else, to the internet through Tailscale Funnel on port 8443")
 		noLocal     = flag.Bool("no-local-runner", false, "run no sandboxes on this machine, and need no Incus: environments go on remote runners, and this machine keeps only the users' logins, sealed with the secrets key (for a cotd in a cloud)")
+		pubListen   = flag.String("public-listen", "", "address for a TLS proxy in front of cotd, such as 127.0.0.1:7781, serving Cot outside the tailnet with Google sign-in (needs --public-url and --google-client-id)")
+		pubURL      = flag.String("public-url", "", "the https address people open, such as https://cot.example.com; the proxy must pass its Host")
+		googleID    = flag.String("google-client-id", "", "OAuth client ID of a Google Cloud web application, for sign-in on --public-listen")
+		googleKey   = flag.String("google-client-secret-file", "/etc/cot/google-client-secret", "file with that client's secret")
+		googleHD    = flag.String("google-domain", "", "admit only Google Workspace accounts of this domain (still one Cot user each)")
 		hooksURL    = flag.String("hooks-url", "", "public base URL whose /hooks/ a proxy forwards to the web listener, for GitHub and Slack triggers (instead of --tailscale-funnel)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log, config{
 		socket: *socket, dataDir: *dataDir, secretsKey: *secretsKey, bootstrap: *bootstrap,
-		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, noLocal: *noLocal, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
+		webListen: *webListen, webHosts: splitList(*webHosts), tailscale: *tailscale, funnel: *funnel, noLocal: *noLocal,
+		publicListen: *pubListen, publicURL: strings.TrimSuffix(*pubURL, "/"), googleID: *googleID, googleSecretFile: *googleKey, googleDomain: *googleHD, hooksURL: strings.TrimSuffix(*hooksURL, "/"),
 		driver: incus.Config{
 			Pool: *pool, EnvironmentNetwork: *envNet, SandboxBridge: *sbxBridge, SandboxCIDR: *sbxCIDR,
 			VaultRoot: filepath.Join(*dataDir, "auth"), CADir: filepath.Join(*dataDir, "egress-ca"), AgentBinary: *agentBin, TrustBundle: *trust,
@@ -104,6 +112,9 @@ type config struct {
 	tailscale                  string
 	funnel                     bool
 	noLocal                    bool
+	publicListen, publicURL    string
+	googleID, googleSecretFile string
+	googleDomain               string
 	hooksURL                   string
 	webHosts                   []string
 	driver                     incus.Config
@@ -187,6 +198,9 @@ func run(log *slog.Logger, cfg config) error {
 		return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
 	}
 	svc.PublicURL = func() string {
+		if cfg.publicURL != "" {
+			return cfg.publicURL
+		}
 		if u := tsURL.Load(); u != nil {
 			return *u
 		}
@@ -199,6 +213,10 @@ func run(log *slog.Logger, cfg config) error {
 		}
 		if u := funnelURL.Load(); u != nil {
 			return *u
+		}
+		// The public listener serves /hooks/ too.
+		if cfg.publicListen != "" {
+			return cfg.publicURL
 		}
 		return ""
 	}
@@ -342,6 +360,11 @@ func run(log *slog.Logger, cfg config) error {
 		}()
 		log.Info("web UI listening", "url", "http://"+wl.Addr().String())
 	}
+	if cfg.publicListen != "" {
+		if err := servePublic(ctx, log, cfg, st, svc, apiHandler, hooks); err != nil {
+			return err
+		}
+	}
 	if cfg.funnel && cfg.tailscale == "" {
 		return errors.New("--tailscale-funnel needs --tailscale-hostname")
 	}
@@ -385,5 +408,46 @@ func run(log *slog.Logger, cfg config) error {
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	return nil
+}
+
+// servePublic serves Cot to a TLS proxy, for people outside the tailnet.
+// Only a Google sign-in identifies callers there.
+func servePublic(ctx context.Context, log *slog.Logger, cfg config, st *store.Store, svc *service.Service, apiHandler, hooks http.Handler) error {
+	if cfg.publicURL == "" || cfg.googleID == "" {
+		return errors.New("--public-listen needs --public-url and --google-client-id: outside the tailnet, people sign in with Google")
+	}
+	secret, err := os.ReadFile(cfg.googleSecretFile)
+	if err != nil {
+		return fmt.Errorf("the Google client secret: %w (put it in %s, readable by root only)", err, cfg.googleSecretFile)
+	}
+	signin, err := webauth.New(webauth.Config{
+		PublicURL: cfg.publicURL, ClientID: cfg.googleID, ClientSecret: strings.TrimSpace(string(secret)), Domain: cfg.googleDomain,
+		Store: st, Audit: svc.Audit, Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	u, _ := url.Parse(cfg.publicURL)
+	ln, err := net.Listen("tcp", cfg.publicListen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           signin.Identify(web.Handler(web.Config{API: apiHandler, Hooks: hooks, Auth: signin.Handler(), Hosts: []string{u.Host}})),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("public listener", "err", err)
+		}
+	}()
+	log.Info("serving Cot for a proxy, with Google sign-in", "listen", ln.Addr().String(), "url", cfg.publicURL)
 	return nil
 }

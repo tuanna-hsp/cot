@@ -5,6 +5,7 @@ export type User = {
   id: string;
   unix_uid?: number;
   tailscale_login?: string;
+  signin_email?: string;
   display_name?: string;
   git_name?: string;
   git_email?: string;
@@ -12,6 +13,7 @@ export type User = {
   status: string;
   max_running_sandboxes: number;
   created_at: string;
+  signed_in?: boolean; // whoami only: through Google sign-in
 };
 
 export type Runner = {

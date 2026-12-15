@@ -15,6 +15,7 @@ import { McpServersPage } from "./McpServers";
 import { SkillsPage } from "./Skills";
 import { RunnersPage } from "./Runners";
 import { UsersPage } from "./Users";
+import { signOut } from "./SignIn";
 
 // Settings is a screen of its own: the sidebar lists its sections in place of
 // the sessions, and Back returns to the page that was open before.
@@ -201,6 +202,11 @@ export function GeneralSettings() {
                 <span className="text-ink-soft">{u.git_name || u.git_email ? `${u.git_name ?? ""} ${u.git_email ? `<${u.git_email}>` : ""}`.trim() : "Not set"}</span>
               </Row>
               <RunningRow />
+              {u.signed_in && (
+                <Row label="Sign out" hint="Of this browser. Your sessions keep running.">
+                  <Button size="sm" onClick={() => signOut()}>Sign out</Button>
+                </Row>
+              )}
               {dev && <div className="px-4 py-3.5"><DevSwitcher /></div>}
             </Card>
           </section>

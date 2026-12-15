@@ -97,20 +97,54 @@ The event's details follow the task in the run's first message. GitHub and Slack
 
 ## Add another machine
 
-A runner is another Linux machine in your tailnet, such as one with a GPU or more memory. Environments made on it, and their sessions, run there.
+A runner is another Linux machine, such as one with a GPU or more memory. Environments made on it, and their sessions, run there. The runner connects out to Cot, so it needs no open port, and it can be in another network than Cot.
 
-1. On the runner, install Incus and Cot as in step 1 (you do not need to start `cotd` there), and join Tailscale with the system client (`tailscale up`).
+1. On the runner, install Incus and Cot as in step 1 (you do not need to start `cotd` there). If Cot is in your tailnet, join Tailscale with the system client (`tailscale up`).
 2. On the box: Settings → Runners → **Add runner**, or `cot runner add gpu --users alice,bob`. Leave out `--users` to let everyone use it.
 3. On the runner, within an hour, run the join command that Cot shows, then start the service:
 
    ```bash
-   sudo cot-runner join --server https://cot.<tailnet>.ts.net --token <token> --listen "$(tailscale ip -4):7790"
+   sudo cot-runner join --server https://cot.<tailnet>.ts.net --token <token>
    sudo systemctl enable --now cot-runner
    ```
 
 4. Pick the runner under **Machine** when you make an environment, or use `cot environment create <name> --runner gpu`.
 
-The runner listens only on its Tailscale address, and only `cotd`, with the secret it got when it joined, may call it. Your agent logins go to it while one of your sessions runs there, and come back when the session stops. `cot runner rm gpu` removes it. If the machine is gone and the runner is offline, that also makes Cot forget its environments and their sessions.
+The runner keeps one connection open to Cot, authenticated with the secret it got when it joined, and Cot sends its requests over it. A runner outside the tailnet needs an `https://` address of Cot. Your agent logins go to it while one of your sessions runs there, and come back when the session stops. `cot runner rm gpu` removes it. If the machine is gone and the runner is offline, that also makes Cot forget its environments and their sessions.
+
+## Run Cot in a cloud, with runners at home
+
+Cot can also run on a cloud machine, such as an AWS EC2 instance, without a tailnet. People open it at a public `https://` address and sign in with Google. Sessions run on your own machines, which connect out to it as runners. The cloud machine runs no sandboxes and needs no Incus. It keeps your agent logins encrypted, and gives them to a runner while one of your sessions runs there.
+
+1. **Install Cot** on the cloud machine as in step 1, without Incus.
+2. **Put a TLS proxy in front.** cotd serves plain HTTP on a local port, and the proxy serves `https://cot.example.com` and forwards everything to it. It must pass the `Host` header and allow WebSocket connections. With [Caddy](https://caddyserver.com), which gets the certificate itself:
+
+   ```
+   cot.example.com {
+       reverse_proxy 127.0.0.1:7781
+   }
+   ```
+
+   An AWS load balancer works too. Do not expose port 7781 itself.
+3. **Make a Google sign-in client.** In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type *Web application*, with the redirect URI `https://cot.example.com/auth/google/callback`. Put its secret in a file that only root reads:
+
+   ```bash
+   sudo install -m 600 /dev/stdin /etc/cot/google-client-secret <<< 'GOCSPX-...'
+   ```
+
+4. **Start cotd** with these flags in `/etc/default/cot`, and restart it:
+
+   ```bash
+   COT_FLAGS="--bootstrap-admin you:1000 --no-local-runner --public-listen 127.0.0.1:7781 --public-url https://cot.example.com --google-client-id 1234-abc.apps.googleusercontent.com"
+   ```
+
+   Add `--google-domain example.com` to admit only accounts of your Google Workspace.
+5. **Say which Google account is yours.** Over SSH on the cloud machine: `cot user set-email you you@example.com`. For teammates, an admin adds each one with their email: `cot user add bob --email bob@example.com`, or Settings → Users. No one can sign up alone.
+6. **Add your machines as runners**, as in [Add another machine](#add-another-machine), with `--server https://cot.example.com`. Then make environments on them.
+
+Open `https://cot.example.com` in a browser, or type it in the Mac app, and sign in with Google. The Mac app opens your browser for the sign-in and shows a code: check that the browser shows the same one before you confirm. A browser stays signed in for 30 days. Settings → General has **Sign out**. Changing or removing a user's Google account signs them out everywhere, and so does offboarding.
+
+Events from GitHub and Slack reach Cot at the same address, under `/hooks/`.
 
 ## When it does not work
 
@@ -122,3 +156,6 @@ The runner listens only on its Tailscale address, and only `cotd`, with the secr
 | "is tagged" | The device has a tag instead of a person. Use a device that is signed in as you. |
 | A runner is offline | Settings → Runners shows why. On the runner, read `sudo journalctl -u cot-runner`. |
 | The first page takes long | Tailscale gets the HTTPS certificate on the first visit. It can take a minute. |
+| "unknown host" on the public address | The proxy changes the `Host` header. Make it pass the header on, or make `--public-url` the address people open. |
+| "This account is not a Cot user" | An admin must set that Google account on a user: `cot user set-email <user> <email>`. |
+| Google says `redirect_uri_mismatch` | The client's redirect URI must be exactly `https://<your address>/auth/google/callback`. |

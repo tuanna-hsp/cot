@@ -8,6 +8,7 @@ import { Button, cx, Panel, Spinner, Tooltips } from "./components/ui";
 import { Keyboard } from "./components/Keyboard";
 import { NewSessionPage } from "./pages/NewSession";
 import { SessionList, SessionPage, useSessions } from "./pages/Session";
+import { SignInPage } from "./pages/SignIn";
 import { DevSwitcher, rememberPage, SettingsNav, SettingsPage, settingsLink } from "./pages/Settings";
 
 function GearIcon() {
@@ -56,7 +57,7 @@ function PlusIcon() {
 
 const iconButtonCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink";
 
-function Logo() {
+export function Logo() {
   return (
     <div className="flex items-center gap-2">
       <img src="/favicon.svg" alt="" className="size-6" />
@@ -105,6 +106,7 @@ export function App() {
       </div>
     );
   }
+  if (me.error?.code === "signin") return <SignInPage logo={<Logo />} />;
   if (me.error) {
     return (
       <div data-tauri-drag-region className="flex h-full items-center justify-center p-1.5">

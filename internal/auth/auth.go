@@ -25,7 +25,31 @@ type ctxKey int
 const (
 	peerKey ctxKey = iota
 	tailnetKey
+	webKey
 )
+
+// webCaller is what a sign-in cookie says about the caller.
+type webCaller struct {
+	userID string
+	err    error
+}
+
+// WithWebSession marks a request as one from the public listener, where
+// only a sign-in cookie identifies the caller: userID, or err when there is
+// none.
+func WithWebSession(ctx context.Context, userID string, err error) context.Context {
+	return context.WithValue(ctx, webKey, webCaller{userID, err})
+}
+
+// SignedIn reports whether the caller came in with a sign-in cookie, and so
+// can sign out.
+func SignedIn(ctx context.Context) bool {
+	w, ok := ctx.Value(webKey).(webCaller)
+	return ok && w.err == nil
+}
+
+// ErrSignIn is returned on the public listener when the caller must sign in.
+var ErrSignIn = fmt.Errorf("%w: sign in first", ErrUnauthenticated)
 
 // tailnetCaller is what Tailscale knows about the caller.
 type tailnetCaller struct {
@@ -88,7 +112,18 @@ func DevBuild() bool { return devBuild }
 // Resolve maps a request to an active user.
 func Resolve(r *http.Request, s *store.Store) (*store.User, error) {
 	ctx := r.Context()
-	// Before anything else: no header or socket may stand in for the login.
+	// Before anything else: no header or socket may stand in for the cookie
+	// or the login.
+	if w, ok := ctx.Value(webKey).(webCaller); ok {
+		if w.err != nil {
+			return nil, w.err
+		}
+		u, err := s.GetUser(ctx, w.userID)
+		if err != nil || u.Status != store.UserActive {
+			return nil, ErrSignIn
+		}
+		return u, nil
+	}
 	if t, ok := ctx.Value(tailnetKey).(tailnetCaller); ok {
 		if t.err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrUnauthenticated, t.err)

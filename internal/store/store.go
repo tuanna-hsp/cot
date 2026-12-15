@@ -142,6 +142,7 @@ const (
 type User struct {
 	ID                  string `json:"id"`
 	TailscaleLogin      string `json:"tailscale_login,omitempty"`
+	SignInEmail         string `json:"signin_email,omitempty"` // for Google sign-in
 	UnixUID             *int   `json:"unix_uid,omitempty"`
 	DisplayName         string `json:"display_name,omitempty"`
 	GitName             string `json:"git_name,omitempty"`
@@ -155,16 +156,16 @@ type User struct {
 // IsAdmin reports whether u is an active admin.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin && u.Status == UserActive }
 
-const userCols = `id, tailscale_login, unix_uid, display_name, git_name, git_email, role, status, max_running_sandboxes, created_at`
+const userCols = `id, tailscale_login, unix_uid, display_name, git_name, git_email, role, status, max_running_sandboxes, created_at, signin_email`
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	var login sql.NullString
+	var login, email sql.NullString
 	var uid sql.NullInt64
-	if err := sc.Scan(&u.ID, &login, &uid, &u.DisplayName, &u.GitName, &u.GitEmail, &u.Role, &u.Status, &u.MaxRunningSandboxes, &u.CreatedAt); err != nil {
+	if err := sc.Scan(&u.ID, &login, &uid, &u.DisplayName, &u.GitName, &u.GitEmail, &u.Role, &u.Status, &u.MaxRunningSandboxes, &u.CreatedAt, &email); err != nil {
 		return nil, mapErr(err)
 	}
-	u.TailscaleLogin = login.String
+	u.TailscaleLogin, u.SignInEmail = login.String, email.String
 	if uid.Valid {
 		v := int(uid.Int64)
 		u.UnixUID = &v
@@ -192,15 +193,15 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		u.Status = UserActive
 	}
 	u.CreatedAt = now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		u.ID, nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, u.CreatedAt)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		u.ID, nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, u.CreatedAt, nullStr(u.SignInEmail))
 	return mapErr(err)
 }
 
 // UpdateUser updates mutable fields.
 func (s *Store) UpdateUser(ctx context.Context, u *User) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET tailscale_login=?, unix_uid=?, display_name=?, git_name=?, git_email=?, role=?, status=?, max_running_sandboxes=? WHERE id=?`,
-		nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, u.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET tailscale_login=?, unix_uid=?, display_name=?, git_name=?, git_email=?, role=?, status=?, max_running_sandboxes=?, signin_email=? WHERE id=?`,
+		nullStr(u.TailscaleLogin), nullInt(u.UnixUID), u.DisplayName, u.GitName, u.GitEmail, u.Role, u.Status, u.MaxRunningSandboxes, nullStr(u.SignInEmail), u.ID)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -223,6 +224,11 @@ func (s *Store) UserByUnixUID(ctx context.Context, uid int) (*User, error) {
 // UserByTailscaleLogin resolves a tsnet WhoIs login to an active user.
 func (s *Store) UserByTailscaleLogin(ctx context.Context, login string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE tailscale_login=? AND status='active'`, login))
+}
+
+// UserBySignInEmail resolves a verified sign-in email to an active user.
+func (s *Store) UserBySignInEmail(ctx context.Context, email string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE signin_email=? AND status='active'`, email))
 }
 
 // ListUsers lists all users.

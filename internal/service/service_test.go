@@ -397,6 +397,45 @@ func TestSetTailscaleLogin(t *testing.T) {
 	}
 }
 
+func TestSetSignInEmail(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.SetSignInEmail(ctx, e.alice, "alice", "alice@example.com"); err == nil {
+		t.Fatal("a member set an email")
+	}
+	u, err := e.svc.SetSignInEmail(ctx, e.admin, "alice", " Alice@Example.com ")
+	if err != nil || u.SignInEmail != "alice@example.com" {
+		t.Fatalf("%+v %v", u, err)
+	}
+	for id, email := range map[string]string{"bob": "alice@example.com", "alice": "alice", "carol": "a@b"} {
+		if _, err := e.svc.SetSignInEmail(ctx, e.admin, id, email); err == nil {
+			t.Fatalf("%s as %q", id, email)
+		}
+	}
+	// A new email ends the browser sessions of the old.
+	_ = e.svc.Store.AddWebSession(ctx, &store.WebSession{TokenHash: "h1", UserID: "alice", ExpiresAt: "9999-01-01T00:00:00Z"})
+	if _, err := e.svc.SetSignInEmail(ctx, e.admin, "alice", "alice@new.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Store.WebSessionUser(ctx, "h1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("the session outlived its email")
+	}
+	// The email alone can be the way in.
+	if _, err := e.svc.AddUser(ctx, e.admin, AddUserReq{ID: "dave", SignInEmail: "dave@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetSignInEmail(ctx, e.admin, "dave", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("locked out: %v", err)
+	}
+	_ = e.svc.Store.AddWebSession(ctx, &store.WebSession{TokenHash: "h2", UserID: "dave", ExpiresAt: "9999-01-01T00:00:00Z"})
+	if _, err := e.svc.RemoveUser(ctx, e.admin, "dave"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Store.WebSessionUser(ctx, "h2"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("an offboarded user is still signed in")
+	}
+}
+
 func TestOffboarding(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

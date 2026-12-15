@@ -140,7 +140,7 @@ Then connect your credentials in Settings → Credentials:
 
 **Sign in** opens a terminal that runs the agent's own login in a temporary sandbox: open the link, sign in, and paste the code back if it asks for one. It needs an environment that has the agent, and stops after 10 minutes. For GitHub, create a fine-grained token with read and write access to Contents and Pull requests. Read access to Checks is optional and shows the check results of your pull requests.
 
-To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
+To add a teammate, an admin runs `cot user add bob --unix-uid 1001` (or `--tailscale-login bob@example.com`, or `--email bob@example.com` for Google sign-in on a Cot in a cloud). Bob then uses his own `cot` against the same socket. Behind a TLS-intercepting proxy, start `cotd` with `--trust-bundle /path/ca.pem`.
 
 The end-to-end suites are in [`e2e/`](e2e/README.md). `sudo make e2e-isolation` checks environments, isolation between two users' sandboxes, credentials and offboarding through the CLI. `sudo make e2e-sessions` drives sessions through the web UI in a real browser. `sudo make e2e` runs both.
 

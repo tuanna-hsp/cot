@@ -37,6 +37,10 @@ type Config struct {
 	Hosts []string
 	// Hooks serves /hooks/, if set.
 	Hooks http.Handler
+	// Auth serves /auth/ (Google sign-in), if set. Google's answer arrives
+	// as a cross-site navigation, so it skips the cross-origin checks and
+	// guards its own requests.
+	Auth http.Handler
 	// Port is the loopback listener's port. Empty: no loopback Host names.
 	Port string
 }
@@ -65,6 +69,10 @@ func Handler(cfg Config) http.Handler {
 		host := strings.ToLower(r.Host)
 		if !allowed[host] {
 			http.Error(w, "unknown host "+r.Host+" (add it with cotd --web-host)", http.StatusMisdirectedRequest)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/auth/") && cfg.Auth != nil {
+			cfg.Auth.ServeHTTP(w, r)
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host && o != "https://"+r.Host {

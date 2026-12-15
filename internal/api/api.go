@@ -88,6 +88,8 @@ func toError(err error) (int, ErrorBody) {
 		return http.StatusConflict, ErrorBody{Error: err.Error(), Code: "unsaved_work"}
 	case errors.As(err, &sf):
 		return http.StatusUnprocessableEntity, ErrorBody{Error: err.Error(), Code: "scan_failed", Findings: sf.Findings}
+	case errors.Is(err, auth.ErrSignIn):
+		return http.StatusUnauthorized, ErrorBody{Error: err.Error(), Code: "signin"}
 	case errors.Is(err, auth.ErrUnauthenticated):
 		return http.StatusUnauthorized, ErrorBody{Error: err.Error(), Code: "unauthenticated"}
 	case errors.Is(err, authz.ErrDenied):
@@ -135,7 +137,10 @@ func (s *Server) Handler() http.Handler {
 	svc := s.Svc
 
 	m.HandleFunc("GET "+v+"/whoami", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		return u, nil
+		return struct {
+			*store.User
+			SignedIn bool `json:"signed_in,omitempty"` // with a cookie, which Sign out ends
+		}{u, auth.SignedIn(r.Context())}, nil
 	}))
 	m.HandleFunc("GET "+v+"/quota", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GetQuota(r.Context(), u)
@@ -251,6 +256,15 @@ func (s *Server) Handler() http.Handler {
 			return nil, err
 		}
 		return svc.SetTailscaleLogin(r.Context(), u, r.PathValue("id"), req.Login)
+	}))
+	m.HandleFunc("PUT "+v+"/users/{id}/signin-email", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Email string `json:"email"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetSignInEmail(r.Context(), u, r.PathValue("id"), req.Email)
 	}))
 	m.HandleFunc("DELETE "+v+"/users/{id}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.RemoveUser(r.Context(), u, r.PathValue("id"))

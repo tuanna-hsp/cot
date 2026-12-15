@@ -6,7 +6,7 @@ import { Badge, Button, Card, ConfirmModal, cx, ErrorText, Field, inputCls, menu
 
 function AddUserModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ id: "", unix_uid: "", tailscale_login: "", display_name: "", git_name: "", git_email: "", role: "member" });
+  const [f, setF] = useState({ id: "", unix_uid: "", tailscale_login: "", signin_email: "", display_name: "", git_name: "", git_email: "", role: "member" });
   const add = useMutation({
     mutationFn: () => post("/users", { ...f, unix_uid: f.unix_uid ? Number(f.unix_uid) : undefined }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); onClose(); },
@@ -16,8 +16,9 @@ function AddUserModal({ onClose }: { onClose: () => void }) {
     <Modal title="Add user" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <Field label="User id"><input className={inputCls} value={f.id} onChange={set("id")} autoFocus /></Field>
-        <Field label="Unix uid" hint="Their account on this machine (id -u). Cot identifies them by it, or by their Tailscale login."><input className={inputCls} value={f.unix_uid} onChange={set("unix_uid")} inputMode="numeric" /></Field>
+        <Field label="Unix uid" hint="Their account on this machine (id -u). Cot identifies them by it, their Tailscale login or their Google account."><input className={inputCls} value={f.unix_uid} onChange={set("unix_uid")} inputMode="numeric" /></Field>
         <Field label="Tailscale login" hint="For access from their own devices, such as alice@example.com."><input className={inputCls} value={f.tailscale_login} onChange={set("tailscale_login")} autoCapitalize="off" spellCheck={false} /></Field>
+        <Field label="Google account" hint="Where Cot is open outside the tailnet, they sign in with Google as this email."><input className={inputCls} type="email" value={f.signin_email} onChange={set("signin_email")} autoCapitalize="off" spellCheck={false} /></Field>
         <Field label="Display name"><input className={inputCls} value={f.display_name} onChange={set("display_name")} /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Git name"><input className={inputCls} value={f.git_name} onChange={set("git_name")} /></Field>
@@ -36,19 +37,27 @@ function AddUserModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function TailscaleModal({ user, onClose }: { user: User; onClose: () => void }) {
+const identities = {
+  tailscale: { title: "Tailscale login", path: "tailscale", key: "login", field: "tailscale_login", saved: "Tailscale login saved",
+    hint: (id: string) => `Devices signed in to Tailscale with it open Cot as ${id}. Leave it empty to stop that.` },
+  google: { title: "Google account", path: "signin-email", key: "email", field: "signin_email", saved: "Google account saved",
+    hint: (id: string) => `Where Cot is open outside the tailnet, signing in with Google as this email opens Cot as ${id}. Leave it empty to stop that. A change signs ${id} out of their browsers.` },
+} as const;
+
+function IdentityModal({ user, kind, onClose }: { user: User; kind: keyof typeof identities; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [login, setLogin] = useState(user.tailscale_login ?? "");
+  const k = identities[kind];
+  const [value, setValue] = useState(user[k.field] ?? "");
   const save = useMutation({
-    mutationFn: () => put(`/users/${user.id}/tailscale`, { login }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); toast("Tailscale login saved"); onClose(); },
+    mutationFn: () => put(`/users/${user.id}/${k.path}`, { [k.key]: value }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); toast(k.saved); onClose(); },
   });
   return (
-    <Modal title={`Tailscale login of ${user.id}`} onClose={onClose}>
+    <Modal title={`${k.title} of ${user.id}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <Field label="Login" hint={`Devices signed in to Tailscale with it open Cot as ${user.id}. Leave it empty to stop that.`}>
-          <input className={inputCls} value={login} onChange={(e) => setLogin(e.target.value)} placeholder="alice@example.com" autoCapitalize="off" spellCheck={false} />
+        <Field label={kind === "google" ? "Email" : "Login"} hint={k.hint(user.id)}>
+          <input className={inputCls} value={value} onChange={(e) => setValue(e.target.value)} placeholder="alice@example.com" autoCapitalize="off" spellCheck={false} autoFocus />
         </Field>
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">
@@ -95,7 +104,7 @@ export function UsersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
     onError: (e) => toast((e as Error).message, "error"),
   });
-  const [tailscale, setTailscale] = useState<User | null>(null);
+  const [identity, setIdentity] = useState<{ user: User; kind: keyof typeof identities } | null>(null);
   const [cap, setCap] = useState<User | null>(null);
   const [leaving, setLeaving] = useState<string | null>(null);
   const offboard = (id: string) => del<{ sandboxes_destroyed: string[]; errors?: string[] }>(`/users/${id}`)
@@ -108,7 +117,7 @@ export function UsersPage() {
           <table className="w-full">
             <thead className="text-left text-caption text-ink-soft">
               <tr className="border-b border-line">
-                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Tailscale login</th><th className="px-4 py-2 font-medium whitespace-nowrap">Sessions at once</th><th />
+                <th className="px-4 py-2 font-medium">User</th><th className="px-4 py-2 font-medium">Role</th><th className="px-4 py-2 font-medium">Signs in with</th><th className="px-4 py-2 font-medium whitespace-nowrap">Sessions at once</th><th />
               </tr>
             </thead>
             <tbody>
@@ -119,7 +128,12 @@ export function UsersPage() {
                     <div className="text-caption text-ink-soft">{[u.id, u.unix_uid != null && `uid ${u.unix_uid}`, u.git_email].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td className="px-4 py-2"><Badge status={u.role} /></td>
-                  <td className="px-4 py-2">{u.tailscale_login || <span className="text-ink-soft">Not set</span>}</td>
+                  <td className="px-4 py-2">
+                    {u.tailscale_login || u.signin_email ? <>
+                      {u.tailscale_login && <div>{u.tailscale_login} <span className="text-caption text-ink-soft">Tailscale</span></div>}
+                      {u.signin_email && <div>{u.signin_email} <span className="text-caption text-ink-soft">Google</span></div>}
+                    </> : <span className="text-ink-soft">{u.unix_uid != null ? "This machine only" : "Nothing"}</span>}
+                  </td>
                   <td className="px-4 py-2 tabular-nums">{u.max_running_sandboxes || <span className="text-ink-soft">No limit</span>}</td>
                   <td className="px-2 py-2 text-right">
                     {u.status === "active" && (
@@ -128,7 +142,8 @@ export function UsersPage() {
                         button={<svg className="size-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden><circle cx="3.5" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="12.5" cy="8" r="1.2" /></svg>}>
                         {(close) => (
                           <>
-                            <button type="button" className={menuItemCls} onClick={() => { close(); setTailscale(u); }}>Set Tailscale login…</button>
+                            <button type="button" className={menuItemCls} onClick={() => { close(); setIdentity({ user: u, kind: "tailscale" }); }}>Set Tailscale login…</button>
+                            <button type="button" className={menuItemCls} onClick={() => { close(); setIdentity({ user: u, kind: "google" }); }}>Set Google account…</button>
                             <button type="button" className={menuItemCls} onClick={() => { close(); setCap(u); }}>Set session limit…</button>
                             {u.id !== me.data?.id && <>
                               <button type="button" className={menuItemCls} onClick={() => { close(); role.mutate({ id: u.id, role: u.role === "admin" ? "member" : "admin" }); }}>Make {u.role === "admin" ? "member" : "admin"}</button>
@@ -150,7 +165,7 @@ export function UsersPage() {
           This permanently deletes their sessions and credentials.
         </ConfirmModal>
       )}
-      {tailscale && <TailscaleModal user={tailscale} onClose={() => setTailscale(null)} />}
+      {identity && <IdentityModal user={identity.user} kind={identity.kind} onClose={() => setIdentity(null)} />}
       {open && <AddUserModal onClose={() => setOpen(false)} />}
     </Page>
   );

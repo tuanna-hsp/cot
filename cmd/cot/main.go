@@ -43,8 +43,8 @@ Usage: cot [--socket PATH] [--json] <command> ...
   auth      ls | login <harness> | set-token <harness> [--label L]  (token read from stdin) | rm <harness>
   harness   ls
   runner    ls | add <name> [--users alice,bob] | users <name> [alice,bob] | rm <name>
-  user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--git-name ..] [--git-email ..]
-            ls | set-role <id> <role> | set-tailscale <id> [login] | rm <id>   (admin)
+  user      add <id> [--role member|admin] [--unix-uid N] [--tailscale-login L] [--email E] [--git-name ..] [--git-email ..]
+            ls | set-role <id> <role> | set-tailscale <id> [login] | set-email <id> [email] | rm <id>   (admin)
   audit     [--limit 50]   (admin)
 `
 
@@ -593,6 +593,7 @@ func (a *cli) user(sub string, args []string) error {
 	role := fs.String("role", "member", "admin or member")
 	uid := fs.Int("unix-uid", -1, "local Unix uid that authenticates as this user")
 	login := fs.String("tailscale-login", "", "Tailscale login name")
+	email := fs.String("email", "", "Google account email for signing in outside the tailnet")
 	gitName := fs.String("git-name", "", "Git author name")
 	gitEmail := fs.String("git-email", "", "Git author email")
 	maxRun := fs.Int("max-running", 0, "running sandbox cap (0: default)")
@@ -602,13 +603,13 @@ func (a *cli) user(sub string, args []string) error {
 	}
 	printUsers := func(us []store.User) error {
 		return a.print(us, func(w *tabwriter.Writer) {
-			fmt.Fprintln(w, "ID\tROLE\tSTATUS\tUNIX UID\tTAILSCALE\tMAX RUNNING")
+			fmt.Fprintln(w, "ID\tROLE\tSTATUS\tUNIX UID\tTAILSCALE\tSIGN-IN EMAIL\tMAX RUNNING")
 			for _, u := range us {
 				uidS := "-"
 				if u.UnixUID != nil {
 					uidS = strconv.Itoa(*u.UnixUID)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Role, u.Status, uidS, u.TailscaleLogin, u.MaxRunningSandboxes)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Role, u.Status, uidS, u.TailscaleLogin, u.SignInEmail, u.MaxRunningSandboxes)
 			}
 		})
 	}
@@ -617,7 +618,7 @@ func (a *cli) user(sub string, args []string) error {
 		if err := need(pos, 1, "cot user add <id> [--unix-uid N] [--role member]"); err != nil {
 			return err
 		}
-		req := service.AddUserReq{ID: pos[0], Role: *role, TailscaleLogin: *login, GitName: *gitName, GitEmail: *gitEmail, MaxRunning: *maxRun}
+		req := service.AddUserReq{ID: pos[0], Role: *role, TailscaleLogin: *login, SignInEmail: *email, GitName: *gitName, GitEmail: *gitEmail, MaxRunning: *maxRun}
 		if *uid >= 0 {
 			req.UnixUID = uid
 		}
@@ -650,6 +651,18 @@ func (a *cli) user(sub string, args []string) error {
 		}
 		var u store.User
 		if err := a.do("PUT", "/api/v1/users/"+pos[0]+"/tailscale", map[string]string{"login": pos[1]}, &u); err != nil {
+			return err
+		}
+		return printUsers([]store.User{u})
+	case "set-email":
+		if len(pos) == 1 {
+			pos = append(pos, "")
+		}
+		if err := need(pos, 2, "cot user set-email <id> [email] (without an email: remove it)"); err != nil {
+			return err
+		}
+		var u store.User
+		if err := a.do("PUT", "/api/v1/users/"+pos[0]+"/signin-email", map[string]string{"email": pos[1]}, &u); err != nil {
 			return err
 		}
 		return printUsers([]store.User{u})

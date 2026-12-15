@@ -243,6 +243,7 @@ type AddUserReq struct {
 	Role           string `json:"role"`
 	UnixUID        *int   `json:"unix_uid,omitempty"`
 	TailscaleLogin string `json:"tailscale_login,omitempty"`
+	SignInEmail    string `json:"signin_email,omitempty"`
 	DisplayName    string `json:"display_name,omitempty"`
 	GitName        string `json:"git_name,omitempty"`
 	GitEmail       string `json:"git_email,omitempty"`
@@ -268,18 +269,21 @@ func (s *Service) AddUser(ctx context.Context, actor *store.User, req AddUserReq
 		return nil, err
 	}
 	req.TailscaleLogin = login
-	if req.UnixUID == nil && req.TailscaleLogin == "" {
-		return nil, invalid("give a unix uid and/or a tailscale login so the user can authenticate")
+	if req.SignInEmail, err = signInEmail(req.SignInEmail); err != nil {
+		return nil, err
+	}
+	if req.UnixUID == nil && req.TailscaleLogin == "" && req.SignInEmail == "" {
+		return nil, invalid("give a Unix uid, a Tailscale login or a sign-in email so the user can sign in")
 	}
 	if req.MaxRunning <= 0 {
 		req.MaxRunning = s.Defaults.MaxRunning
 	}
-	u := &store.User{ID: req.ID, Role: req.Role, UnixUID: req.UnixUID, TailscaleLogin: req.TailscaleLogin,
+	u := &store.User{ID: req.ID, Role: req.Role, UnixUID: req.UnixUID, TailscaleLogin: req.TailscaleLogin, SignInEmail: req.SignInEmail,
 		DisplayName: req.DisplayName, GitName: req.GitName, GitEmail: req.GitEmail, MaxRunningSandboxes: req.MaxRunning}
 	if err := s.Store.CreateUser(ctx, u); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, "user.add", "user", u.ID, map[string]any{"role": u.Role, "unix_uid": u.UnixUID, "tailscale_login": u.TailscaleLogin})
+	s.Audit.Record(ctx, actor.ID, "user.add", "user", u.ID, map[string]any{"role": u.Role, "unix_uid": u.UnixUID, "tailscale_login": u.TailscaleLogin, "signin_email": u.SignInEmail})
 	return u, nil
 }
 
@@ -343,8 +347,8 @@ func (s *Service) SetTailscaleLogin(ctx context.Context, actor *store.User, id, 
 	if u.Status != store.UserActive {
 		return nil, invalid("user %s is not active", id)
 	}
-	if login == "" && u.UnixUID == nil {
-		return nil, invalid("%s has no Unix uid, so they could not sign in any more; offboard them instead", id)
+	if login == "" && u.UnixUID == nil && u.SignInEmail == "" {
+		return nil, invalid("%s has no other way to sign in, so they could not any more; offboard them instead", id)
 	}
 	old := u.TailscaleLogin
 	u.TailscaleLogin = login
@@ -354,6 +358,56 @@ func (s *Service) SetTailscaleLogin(ctx context.Context, actor *store.User, id, 
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "user.set_tailscale_login", "user", id, map[string]any{"from": old, "to": login})
+	return u, nil
+}
+
+// signInEmail checks a sign-in email and writes it the way it is looked up.
+func signInEmail(email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return "", nil
+	}
+	at := strings.LastIndex(email, "@")
+	if at < 1 || at == len(email)-1 || !strings.Contains(email[at:], ".") || strings.ContainsAny(email, " \t\n,<>") || len(email) > 254 {
+		return "", invalid("%q is not an email address, such as alice@example.com", email)
+	}
+	return email, nil
+}
+
+// SetSignInEmail sets the Google account email a user signs in with outside
+// the tailnet, or removes it with "" (admin only). Their browser sessions
+// end either way.
+func (s *Service) SetSignInEmail(ctx context.Context, actor *store.User, id, email string) (*store.User, error) {
+	if err := authz.Can(actor, authz.UserManage, authz.Resource{}); err != nil {
+		return nil, err
+	}
+	email, err := signInEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Store.GetUser(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Status != store.UserActive {
+		return nil, invalid("user %s is not active", id)
+	}
+	if email == "" && u.UnixUID == nil && u.TailscaleLogin == "" {
+		return nil, invalid("%s has no other way to sign in, so they could not any more; offboard them instead", id)
+	}
+	old := u.SignInEmail
+	u.SignInEmail = email
+	if err := s.Store.UpdateUser(ctx, u); errors.Is(err, store.ErrConflict) {
+		return nil, invalid("%s already belongs to another user", email)
+	} else if err != nil {
+		return nil, err
+	}
+	if old != email {
+		if err := s.Store.DeleteUserWebSessions(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	s.Audit.Record(ctx, actor.ID, "user.set_signin_email", "user", id, map[string]any{"from": old, "to": email})
 	return u, nil
 }
 
@@ -405,8 +459,11 @@ func (s *Service) RemoveUser(ctx context.Context, actor *store.User, id string) 
 
 	// 1. Revoke access immediately, and free the identities for reuse.
 	u.Status = store.UserRemoved
-	u.UnixUID, u.TailscaleLogin = nil, ""
+	u.UnixUID, u.TailscaleLogin, u.SignInEmail = nil, "", ""
 	if err := s.Store.UpdateUser(ctx, u); err != nil {
+		return nil, err
+	}
+	if err := s.Store.DeleteUserWebSessions(ctx, id); err != nil {
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "user.offboard.start", "user", id, nil)

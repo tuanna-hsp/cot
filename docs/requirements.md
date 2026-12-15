@@ -27,7 +27,7 @@ Developers who rely heavily on AI coding agents today face an awkward tradeoff:
 
 ### Current focus (decided 2026-12-12, updated 2026-12-14)
 
-Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app, Tailscale access and phone use (Journey D, the installable PWA of FR-5.1) are built. Still deferred, without being dropped from the design:
+Everything works on a **single box**, used on it or from another computer through Tailscale ([guide](deploy.md)). Startup hooks, secrets, the desktop app, Tailscale access and phone use (Journey D, the installable PWA of FR-5.1) are built. So is a second shape (built 2026-12-15): `cotd` in a cloud, such as on EC2, outside any tailnet, behind a TLS proxy (`--public-listen`, `--public-url`), with Google sign-in for people whose verified email an admin set on their user, and no sandboxes of its own (`--no-local-runner`). Runners connect out to it over one WebSocket, and it keeps the users' logins sealed and hands them to runners as on a single box. The desktop app signs in through the system browser, confirmed with a code. Still deferred, without being dropped from the design:
 
 - Further CLI work (FR-5.3); the existing admin and setup commands stay
 - Further offboarding work (FR-4.7): grace period and retained transcripts

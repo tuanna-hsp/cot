@@ -452,6 +452,7 @@ cot/
 | Credentials baked into a shared Snapshot | No credentials in Environments; pre-snapshot credential scan; audited overrides | Unknown credential formats can slip past the scan; patterns are extensible. |
 | Malicious/compromised Environment edit backdoors everyone's Sandboxes | Maintainer-only editing, edit lock, audit log of snapshots | Maintainers are trusted; review Environment changes like code. |
 | Spoofed identity | `tsnet` WhoIs only; tagged nodes rejected; dev-user only in dev builds on loopback | — |
+| Spoofed identity on the public listener | Only a sign-in cookie counts there; Google's ID token comes straight from its token endpoint, with state, nonce and PKCE, and its verified email must be one an admin set; the desktop handoff needs a code the person confirms in their browser | Google account compromise |
 | Stolen disk / backup | Secrets and vaults encrypted with a master key stored off the data disk | Live-host compromise exposes everything (host is trusted). |
 | Departed teammate keeps access | Offboarding revokes, stops, wipes vault; audit trail | Users should also revoke tokens at each provider. |
 | Remote runner (later) receives everyone's credentials | Per-runner user allowance; only allowed users' bundles synced | — |
