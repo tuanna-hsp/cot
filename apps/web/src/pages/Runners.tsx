@@ -41,16 +41,17 @@ function AddRunnerModal({ onClose }: { onClose: () => void }) {
   if (inv) {
     // The runner reaches cotd through the tailnet, not at this page's address.
     const server = inv.server || location.origin;
-    const join = `sudo cot-runner join --server ${server} --token ${inv.token} --listen "$(tailscale ip -4):7790"`;
+    const join = `sudo cot-runner join --server ${server} --token ${inv.token}`;
     return (
       <Modal title={`Join ${inv.name}`} onClose={onClose}>
         <div className="space-y-4">
-          <p>On the new machine, install Cot (<code className="font-mono text-code-small">sudo make install</code>) and join Tailscale. Then run, within an hour:</p>
+          <p>On the new machine, install Cot (<code className="font-mono text-code-small">sudo make install</code>). Then run, within an hour:</p>
           <div className="flex items-start gap-2 rounded-tile bg-fill p-3">
             <code className="min-w-0 flex-1 font-mono text-code-small break-all">{join}</code>
             <CopyButton text={() => join} />
           </div>
-          {!inv.server && <p className="text-caption text-warning-text">Cot is not in a tailnet, so this address may not work from another machine. Start cotd with --tailscale, or put in its tailnet address.</p>}
+          <p className="text-ink-soft">The runner connects to Cot at this address and keeps the connection open, so it needs no open port of its own.</p>
+          {!inv.server && <p className="text-caption text-warning-text">Cot has no address that other machines reach, so this one may not work there. Start cotd with --tailscale-hostname or --public-url, or put in an address that the runner reaches.</p>}
           <p className="text-ink-soft">Then <code className="font-mono text-code-small">sudo systemctl enable --now cot-runner</code>. The token works once, and Cot does not show it again.</p>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>

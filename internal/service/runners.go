@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/hashicorp/yamux"
 
 	"github.com/tuanna-hsp/cot/internal/authz"
 	"github.com/tuanna-hsp/cot/internal/ident"
@@ -135,9 +138,11 @@ func (s *Service) checkUsers(ctx context.Context, users []string) ([]string, err
 
 // JoinReq is what a machine sends to join as a runner.
 type JoinReq struct {
-	Token string      `json:"token"`
-	Addr  string      `json:"addr"` // where cotd reaches it: a tailnet or loopback address and port
-	Info  runner.Info `json:"info"`
+	Token string `json:"token"`
+	// Addr is where cotd reaches it: a tailnet or loopback address and
+	// port. Empty: the runner connects to cotd instead (remote.TunnelPath).
+	Addr string      `json:"addr"`
+	Info runner.Info `json:"info"`
 }
 
 // JoinResult is what a joined runner keeps.
@@ -174,8 +179,10 @@ func checkRunnerAddr(addr string) error {
 // JoinRunner turns an invitation into a runner. It needs no user: the token
 // is the proof.
 func (s *Service) JoinRunner(ctx context.Context, req JoinReq) (*JoinResult, error) {
-	if err := checkRunnerAddr(req.Addr); err != nil {
-		return nil, err
+	if req.Addr != "" {
+		if err := checkRunnerAddr(req.Addr); err != nil {
+			return nil, err
+		}
 	}
 	j, err := s.Store.TakeRunnerJoin(ctx, tokenHash(req.Token))
 	if errors.Is(err, store.ErrNotFound) {
@@ -290,11 +297,70 @@ func (s *Service) LocateRef(ctx context.Context, ref string) (string, error) {
 type runnerConns struct {
 	mu     sync.Mutex
 	cancel map[string]context.CancelFunc
+	// tunnels of the runners that connect out, by ID
+	tunnels map[string]*yamux.Session
 }
 
 func (s *Service) conns() *runnerConns {
-	s.runnersOnce.Do(func() { s.runners = &runnerConns{cancel: map[string]context.CancelFunc{}} })
+	s.runnersOnce.Do(func() {
+		s.runners = &runnerConns{cancel: map[string]context.CancelFunc{}, tunnels: map[string]*yamux.Session{}}
+	})
 	return s.runners
+}
+
+// TunnelRunner checks a runner that connects out to cotd. Any failure looks
+// the same to the caller.
+func (s *Service) TunnelRunner(ctx context.Context, id, secret string) (*store.Runner, error) {
+	denied := fmt.Errorf("%w: this runner is unknown or its secret is wrong; join it again", authz.ErrDenied)
+	r, err := s.Store.GetRunner(ctx, id)
+	if err != nil || r.ID != id || r.Mode != store.RunnerRemote || r.Addr != "" {
+		return nil, denied
+	}
+	want, err := s.Secrets.Open(runnerLabel(r.ID), r.Secret)
+	if err != nil || subtle.ConstantTimeCompare([]byte(want), []byte(secret)) != 1 {
+		return nil, denied
+	}
+	return r, nil
+}
+
+// UseTunnel makes sess the way to reach runner id, replacing an older one,
+// until it closes.
+func (s *Service) UseTunnel(r *store.Runner, sess *yamux.Session) {
+	cs := s.conns()
+	cs.mu.Lock()
+	old := cs.tunnels[r.ID]
+	cs.tunnels[r.ID] = sess
+	cs.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	s.Log.Info("runner connected", "runner", r.Name, "from", sess.RemoteAddr())
+	go func() {
+		ctx := context.Background()
+		s.CheckRunners(ctx)
+		<-sess.CloseChan()
+		cs.mu.Lock()
+		if cs.tunnels[r.ID] == sess {
+			delete(cs.tunnels, r.ID)
+		}
+		cs.mu.Unlock()
+		s.Log.Info("runner disconnected", "runner", r.Name)
+		s.CheckRunners(ctx)
+	}()
+}
+
+// tunnelDial opens a stream to a runner that connects out.
+func (s *Service) tunnelDial(id, name string) remote.Dialer {
+	return func(ctx context.Context, _, _ string) (net.Conn, error) {
+		cs := s.conns()
+		cs.mu.Lock()
+		sess := cs.tunnels[id]
+		cs.mu.Unlock()
+		if sess == nil {
+			return nil, fmt.Errorf("runner %s is not connected: check that cot-runner runs there (systemctl status cot-runner) and reaches this server", name)
+		}
+		return sess.Open()
+	}
 }
 
 // ConnectRunners connects to every remote runner; call it at startup.
@@ -326,7 +392,12 @@ func (s *Service) connectRunner(r *store.Runner, secret string) {
 	if s.Pool == nil {
 		return
 	}
-	c := remote.NewClient(r.Name, r.Addr, secret, s.RunnerDial)
+	addr, dial := r.Addr, s.RunnerDial
+	if addr == "" {
+		// The host name is only for HTTP; streams go through the tunnel.
+		addr, dial = "runner", s.tunnelDial(r.ID, r.Name)
+	}
+	c := remote.NewClient(r.Name, addr, secret, dial)
 	s.Pool.Set(r.ID, c)
 	cs := s.conns()
 	cs.mu.Lock()
@@ -370,6 +441,10 @@ func (s *Service) disconnectRunner(id string) {
 	cs := s.conns()
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	if t := cs.tunnels[id]; t != nil {
+		_ = t.Close()
+		delete(cs.tunnels, id)
+	}
 	if stop := cs.cancel[id]; stop != nil {
 		stop()
 		delete(cs.cancel, id)

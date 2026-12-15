@@ -19,6 +19,7 @@ import (
 	"github.com/tuanna-hsp/cot/internal/auth"
 	"github.com/tuanna-hsp/cot/internal/authz"
 	"github.com/tuanna-hsp/cot/internal/runner"
+	"github.com/tuanna-hsp/cot/internal/runner/remote"
 	"github.com/tuanna-hsp/cot/internal/service"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
@@ -184,6 +185,23 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "runner", out.Name, "status", 200)
 		writeJSON(w, http.StatusOK, out)
+	})
+	// A runner that connects out to cotd. Like joining, it is no user: its
+	// secret is the proof, checked before the connection is taken.
+	m.HandleFunc("GET "+remote.TunnelPath, func(w http.ResponseWriter, r *http.Request) {
+		id, secret, _ := remote.ParseTunnelAuth(r.Header.Get("Authorization"))
+		rn, err := svc.TunnelRunner(r.Context(), id, secret)
+		if err != nil {
+			s.Log.Info("runner tunnel refused", "runner", id, "from", r.RemoteAddr)
+			writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: err.Error(), Code: "denied"})
+			return
+		}
+		sess, err := remote.AcceptTunnel(w, r)
+		if err != nil {
+			s.Log.Warn("runner tunnel", "runner", rn.Name, "err", err)
+			return
+		}
+		svc.UseTunnel(rn, sess)
 	})
 	m.HandleFunc("GET "+v+"/harnesses", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		if err := authz.Can(u, authz.ReadShared, authz.Resource{}); err != nil {

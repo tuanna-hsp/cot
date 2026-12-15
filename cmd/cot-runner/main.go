@@ -1,8 +1,10 @@
 // Command cot-runner runs sandboxes for a cotd on another machine
-// (Milestone 5). It joins once with a token that an admin made, then serves
-// the runner API on its Tailscale address, where only that cotd may call it.
+// (Milestone 5). It joins once with a token that an admin made. Then it
+// connects out to cotd and serves the runner API through that connection, or,
+// with --listen, serves it on its Tailscale address, where only that cotd may
+// call it.
 //
-//	cot-runner join --server https://cot.example.ts.net --token TOKEN --listen 100.x.y.z:7790
+//	cot-runner join --server https://cot.example.com --token TOKEN
 //	cot-runner serve
 package main
 
@@ -18,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,7 +39,8 @@ import (
 
 const usage = `cot-runner: run sandboxes for a cotd on another machine
 
-  cot-runner join --server URL --token TOKEN --listen ADDR   join once (an admin makes the token under Runners)
+  cot-runner join --server URL --token TOKEN [--listen ADDR] join once (an admin makes the token under Runners);
+                                                            without --listen, the runner connects out to cotd
   cot-runner serve [flags]                                   serve cotd (the cot-runner service runs this)
 
 Flags of serve (as for cotd): --pool --environment-network --sandbox-bridge
@@ -95,19 +99,49 @@ func checkListen(addr string) error {
 	return fmt.Errorf("--listen %s is not a Tailscale address; cot-runner serves only on the tailnet (tailscale ip -4)", host)
 }
 
+// checkServer accepts addresses where the runner's secret does not travel in
+// clear text: https, or http inside the tailnet or on this machine.
+func checkServer(server string) error {
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("--server %q is not an address such as https://cot.example.com", server)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		if h == "localhost" || strings.HasSuffix(h, ".ts.net") || !strings.Contains(h, ".") {
+			return nil
+		}
+		if ip, err := netip.ParseAddr(h); err == nil {
+			ip = ip.Unmap()
+			if ip.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip) {
+				return nil
+			}
+		}
+		return fmt.Errorf("--server %s is plain http on the internet, where the runner's secret could be read; use https", server)
+	}
+	return fmt.Errorf("--server %q must start with https://", server)
+}
+
 func join(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	server := fs.String("server", "", "cotd's address, such as https://cot.example.ts.net")
 	token := fs.String("token", "", "the join token from Runners → Add runner")
-	listen := fs.String("listen", "", "this machine's Tailscale address and a port, such as 100.101.102.103:7790")
+	listen := fs.String("listen", "", "serve cotd on this Tailscale address and port, such as 100.101.102.103:7790; empty: connect out to cotd instead")
 	path := fs.String("config", "/etc/cot-runner/runner.json", "where to keep what joining gives")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *server == "" || *token == "" || *listen == "" {
-		return errors.New("usage: cot-runner join --server URL --token TOKEN --listen ADDR")
+	if *server == "" || *token == "" {
+		return errors.New("usage: cot-runner join --server URL --token TOKEN [--listen ADDR]")
 	}
-	if err := checkListen(*listen); err != nil {
+	if *listen != "" {
+		if err := checkListen(*listen); err != nil {
+			return err
+		}
+	} else if err := checkServer(*server); err != nil {
 		return err
 	}
 	body, _ := json.Marshal(service.JoinReq{Token: *token, Addr: *listen, Info: runner.Info{Driver: "incus", OS: runtime.GOOS, Arch: runtime.GOARCH}})
@@ -174,8 +208,10 @@ func serve(log *slog.Logger, args []string) error {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
-	if err := checkListen(cfg.Listen); err != nil {
-		return err
+	if cfg.Listen != "" {
+		if err := checkListen(cfg.Listen); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return err
@@ -223,6 +259,10 @@ func serve(log *slog.Logger, args []string) error {
 			}
 		}
 	}()
+	if cfg.Listen == "" {
+		log.Info("runner connecting to cotd", "name", cfg.Name, "server", cfg.Server)
+		return remote.ServeTunnel(ctx, cfg.Server, cfg.ID, cfg.Secret, srv.Handler(), log)
+	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
