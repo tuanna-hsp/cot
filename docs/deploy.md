@@ -52,7 +52,7 @@ Enter `cot` as the address. The app remembers it and connects by itself the next
 
 A browser works too, at `https://cot.<tailnet>.ts.net`.
 
-Then make an environment and connect your credentials, as in the [README](../README.md#web-ui).
+Then make an environment and connect your credentials, as in the [README](../README.md#first-steps).
 
 ## 5. Open it on your phone
 

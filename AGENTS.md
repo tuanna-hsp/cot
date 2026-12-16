@@ -10,7 +10,7 @@ The app was called Twinbox until December 2026.
 - **Sessions, not sandboxes.** Users start, message and delete sessions. Cot manages the sandboxes, and the UI never mentions them.
 - **Backward compatibility is not a priority yet.** Prefer simple code to upgrade paths. Databases still upgrade through migrations.
 
-Read before larger changes: [requirements](docs/requirements.md) ("Current focus"), [architecture](docs/architecture.md), and [DESIGN.md](DESIGN.md) for anything visual. The repository layout is in the [README](README.md#repository-layout).
+Read before larger changes: [features](docs/features.md), [architecture](docs/architecture.md), and [DESIGN.md](DESIGN.md) for anything visual. The repository layout is in the [README](README.md#repository-layout).
 
 ## How it fits together
 
