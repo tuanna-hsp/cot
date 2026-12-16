@@ -41,7 +41,7 @@ EDITS=() # "set NAME[=VALUE]" or "unset NAME", in order
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
-need() { [ -n "${2:-}" ] && [ "${2#--}" = "$2" ] || die "$1 needs a value"; }
+need() { if [ -z "${2:-}" ] || [ "${2#--}" != "$2" ]; then die "$1 needs a value"; fi; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -318,7 +318,7 @@ fi
 if [ -z "$HAVE_SYSTEMD" ]; then
   say "Installed Cot $NEW_VERSION. This machine has no systemd, so start it yourself:"
   if [ -n "$RUNNER" ]; then
-    [ -e "$RUNNER_CONFIG" ] && [ -z "$TOKEN" ] || echo "  cot-runner join --server $SERVER --token <token>"
+    if ! [ -e "$RUNNER_CONFIG" ] || [ -n "$TOKEN" ]; then echo "  cot-runner join --server $SERVER --token <token>"; fi
     echo "  cot-runner serve"
   else
     echo "  . $ENV_FILE && cotd \$COT_FLAGS"
