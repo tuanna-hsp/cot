@@ -63,7 +63,7 @@ jobs:
             dist/cot_linux_amd64.tar.gz dist/cot_linux_arm64.tar.gz dist/install.sh dist/SHA256SUMS
 
   # The Mac app, added to the release once the Linux part is out. Ad-hoc
-  # signed, so macOS asks once before opening it (see docs/deploy.md).
+  # signed, so macOS asks once before opening it (see docs/install.md).
   macos:
     needs: linux
     runs-on: macos-latest
