@@ -100,6 +100,14 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if err := s.checkConnected(ctx, actor, h); err != nil {
 		return nil, err
 	}
+	// An agent whose limit is used up hands the new session over at once.
+	var fellBack *proto.AgentSwitchedPayload
+	if label, out := s.usedUp(ctx, actor.ID, h.ID); out {
+		if f, ok := s.fallbackAgent(ctx, actor.ID, h.ID); ok {
+			fellBack = &proto.AgentSwitchedPayload{From: h.ID, To: f.ID, Reason: "limit", Limit: label}
+			h, req.ModeID, req.Config = f, "", nil // the choices were for the other agent
+		}
+	}
 	if req.Prompt, err = checkMessage(req.Prompt, req.Images); err != nil {
 		return nil, err
 	}
@@ -154,6 +162,9 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 		return nil, err
 	}
 	s.Audit.Record(ctx, actor.ID, "session.create", "session", e.ID, map[string]any{"sandbox": x.Name, "harness": h.ID, "repos": len(repos)})
+	if fellBack != nil {
+		s.record(ctx, e.ID, proto.KindAgentSwitched, fellBack)
+	}
 
 	// Building and cloning can take minutes: the client follows them as
 	// session events.

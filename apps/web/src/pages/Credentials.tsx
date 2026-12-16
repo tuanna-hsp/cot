@@ -4,6 +4,7 @@ import { del, get, post, put, type AuthStatus } from "../lib/api";
 import { BrandIcon } from "../components/BrandIcon";
 import { PlanMeters } from "../components/PlanLimits";
 import { Terminal } from "../components/Terminal";
+import { useAgents } from "../components/Options";
 import { Badge, barCls, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 
 type Conn = NonNullable<AuthStatus["connection"]>;
@@ -173,10 +174,84 @@ export function CredentialsPage() {
           </div>
         </section>
       ))}
+      {!q.isLoading && <Fallback />}
       {connecting && (
         <ConnectModal h={connecting.h} replace={connecting.replace} onClose={() => setConnecting(null)}
           signIn={() => { setSigningIn(connecting.h); setConnecting(null); }} />
       )}
     </Page>
+  );
+}
+
+// Which agents continue a session when its agent's plan limit runs out.
+function Fallback() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { all, ready, limit, loading } = useAgents();
+  const q = useQuery({ queryKey: ["fallback"], queryFn: () => get<string[]>("/fallback") });
+  const save = useMutation({
+    mutationFn: (agents: string[]) => put<string[]>("/fallback", { agents }),
+    onSuccess: (list) => qc.setQueryData(["fallback"], list),
+    onError: (e) => toast((e as Error).message, "error"),
+  });
+  const [choosing, setChoosing] = useState(false);
+  if (q.isLoading || loading) return null;
+  const list = save.isPending ? save.variables : q.data ?? [];
+  const continuing = choosing || list.length > 0;
+  const name = (id: string) => all.find((h) => h.id === id)?.display_name ?? id;
+  const addable = ready.filter((h) => !list.includes(h.id));
+  const move = (i: number, by: number) => {
+    const next = list.slice();
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    save.mutate(next);
+  };
+  const iconCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-30";
+  return (
+    <section className="mt-8" aria-labelledby="fallback-title">
+      <h2 id="fallback-title" className="text-label">When a limit runs out</h2>
+      <p className="mt-0.5 mb-3 text-caption text-ink-soft">Continue with another agent when one's plan limit is used up. Sessions and automations both follow this.</p>
+      <ErrorText error={q.error} />
+      <div className="space-y-2">
+        <label className="flex items-center gap-2">
+          <input type="radio" name="fallback" checked={!continuing} disabled={save.isPending} onChange={() => { setChoosing(false); if (list.length) save.mutate([]); }} />
+          Wait for the limit to reset
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="fallback" checked={continuing} disabled={save.isPending} onChange={() => setChoosing(true)} />
+          Continue with, in this order:
+        </label>
+      </div>
+      {continuing && (
+        <div className="mt-2 ml-6 max-w-md">
+          {list.length > 0 && (
+            <ol className="mb-2 rounded-tile bg-raised shadow-hairline">
+              {list.map((id, i) => {
+                const signedIn = ready.some((h) => h.id === id);
+                const { out, note } = limit(id);
+                return (
+                  <li key={id} className="flex items-center gap-2.5 border-b border-line py-1.5 pr-1.5 pl-3 last:border-b-0">
+                    <span className="w-4 text-caption text-ink-soft tabular-nums">{i + 1}.</span>
+                    <BrandIcon id={id} name={name(id)} size="sm" />
+                    <span className="min-w-0 flex-1 truncate">{name(id)}</span>
+                    {!signedIn ? <span className="text-caption text-warning-text">Not signed in</span>
+                      : note && <span className={out ? "text-caption text-danger-text" : "text-caption text-ink-soft tabular-nums"}>{note}</span>}
+                    <button type="button" className={iconCls} aria-label={`Move ${name(id)} up`} disabled={i === 0 || save.isPending} onClick={() => move(i, -1)}>↑</button>
+                    <button type="button" className={iconCls} aria-label={`Move ${name(id)} down`} disabled={i === list.length - 1 || save.isPending} onClick={() => move(i, 1)}>↓</button>
+                    <button type="button" className={iconCls} aria-label={`Remove ${name(id)}`} disabled={save.isPending} onClick={() => save.mutate(list.filter((x) => x !== id))}>✕</button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {addable.length > 0 ? (
+            <select aria-label="Add an agent" className={inputCls.replace("w-full", "w-auto")} value="" disabled={save.isPending}
+              onChange={(e) => e.target.value && save.mutate([...list, e.target.value])}>
+              <option value="">+ Add an agent</option>
+              {addable.map((h) => <option key={h.id} value={h.id}>{h.display_name}</option>)}
+            </select>
+          ) : list.length === 0 && <p className="text-caption text-ink-soft">Sign in to another agent above first.</p>}
+        </div>
+      )}
+    </section>
   );
 }

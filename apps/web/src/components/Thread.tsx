@@ -36,7 +36,7 @@ type Item =
   | { t: "permission"; key: string; requestId: string; tool: Tool; options: PermOption[]; resolved?: { option_id?: string; outcome: string } }
   | { t: "notice"; key: string; text: string; level?: string }
   | { t: "turn"; key: string; stop?: string; error?: string }
-  | { t: "switched"; key: string; from: string; to: string };
+  | { t: "switched"; key: string; from: string; to: string; reason?: string; limit?: string; resent?: boolean };
 
 type State = {
   items: Item[];
@@ -135,7 +135,7 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
     case "session.agent":
       next.live = { agent: "", thought: "" };
       next.usage = undefined; // the new agent has its own context
-      push({ t: "switched", key, from: p.from, to: p.to });
+      push({ t: "switched", key, from: p.from, to: p.to, reason: p.reason, limit: p.limit, resent: p.resent });
       return next;
     case "system.notice":
       push({ t: "notice", key, text: p.text, level: p.level });
@@ -644,6 +644,17 @@ export function Thread({ id }: { id: string }) {
                   : it.level === "warn" ? <Caution key={it.key}>{it.text}</Caution>
                   : null; // progress: see below
               case "switched":
+                if (it.reason === "limit") {
+                  const what = it.limit ? it.limit.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : "plan limit";
+                  return (
+                    <div key={it.key} className="rounded-tile px-3.5 py-2.5 shadow-hairline" data-testid="fallback">
+                      <p className="text-label">⇄ Continued with {agentName(it.to)}</p>
+                      <p className="mt-0.5 text-ink-soft">
+                        {agentName(it.from)}'s {what} ran out. {agentName(it.to)} picked up from here{it.resent ? " and got your last message again." : "."}
+                      </p>
+                    </div>
+                  );
+                }
                 return (
                   <div key={it.key} className="flex items-center gap-3 text-caption text-ink-soft" role="separator" aria-label={`Switched from ${agentName(it.from)} to ${agentName(it.to)}`}>
                     <span className="h-px flex-1 bg-line" />

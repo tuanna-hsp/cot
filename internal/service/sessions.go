@@ -433,7 +433,11 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 		if p.StopReason != "cancelled" {
 			s.credentialUsed(ctx, sessionID, ev.Kind == proto.KindTurnFailed, p.Error)
 		}
-		defer func() { go s.turnEnded(sessionID, p.StopReason == "cancelled", ev.Kind == proto.KindTurnFailed) }()
+		var failure *proto.TurnPayload
+		if ev.Kind == proto.KindTurnFailed {
+			failure = &p
+		}
+		defer func() { go s.turnEnded(sessionID, p.StopReason == "cancelled", failure) }()
 	case proto.KindSessionEnded:
 		status = store.SessionEnded
 	}

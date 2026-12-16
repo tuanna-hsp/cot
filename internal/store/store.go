@@ -1048,6 +1048,31 @@ type AgentQuota struct {
 	UpdatedAt string          `json:"updated_at"`
 }
 
+// FallbackAgents returns the agents that continue a user's sessions when a
+// limit runs out, in order.
+func (s *Store) FallbackAgents(ctx context.Context, userID string) ([]string, error) {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT fallback_agents FROM users WHERE id=?`, userID).Scan(&raw); err != nil {
+		return nil, mapErr(err)
+	}
+	var ids []string
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &ids)
+	}
+	return ids, nil
+}
+
+// SetFallbackAgents replaces them; none means wait.
+func (s *Store) SetFallbackAgents(ctx context.Context, userID string, ids []string) error {
+	raw := ""
+	if len(ids) > 0 {
+		b, _ := json.Marshal(ids)
+		raw = string(b)
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents=? WHERE id=?`, raw, userID)
+	return err
+}
+
 // SetAgentQuota replaces an agent's limits for a user.
 func (s *Store) SetAgentQuota(ctx context.Context, userID, harnessID string, pools json.RawMessage) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_quotas (user_id, harness_id, pools_json, updated_at) VALUES (?,?,?,?)

@@ -218,11 +218,15 @@ type PermissionResolvedPayload struct {
 type AgentSwitchedPayload struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
-	Reason string `json:"reason"` // user
+	Reason string `json:"reason"`           // user | limit
+	Limit  string `json:"limit,omitempty"`  // the limit that ran out, such as "5-hour limit"
+	Resent bool   `json:"resent,omitempty"` // the failed message went to the new agent
 }
 
 // TurnPayload marks turn boundaries.
 type TurnPayload struct {
-	StopReason string `json:"stop_reason,omitempty"`
-	Error      string `json:"error,omitempty"`
+	StopReason string          `json:"stop_reason,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Code       int             `json:"code,omitempty"` // the ACP error code of a failed turn
+	Data       json.RawMessage `json:"data,omitempty"` // its data, such as the limit that ran out
 }

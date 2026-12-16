@@ -1,0 +1,265 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/tuanna-hsp/cot/internal/acp"
+	"github.com/tuanna-hsp/cot/internal/authz"
+	"github.com/tuanna-hsp/cot/internal/harness"
+	"github.com/tuanna-hsp/cot/internal/ident"
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
+)
+
+// Fallback. When the plan limit of a session's agent runs out, the session
+// can continue with the next agent in its owner's list that is signed in and
+// has not run out itself. Cot switches before a message if the agent's last
+// report says its limit is used up, and after a turn that failed on the limit,
+// sending that turn's message again. Without a list, sessions wait.
+
+// FallbackAgents returns the actor's fallback agents, in order.
+func (s *Service) FallbackAgents(ctx context.Context, actor *store.User) ([]string, error) {
+	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
+		return nil, err
+	}
+	ids, err := s.Store.FallbackAgents(ctx, actor.ID)
+	if ids == nil {
+		ids = []string{}
+	}
+	return ids, err
+}
+
+// SetFallbackAgents replaces the actor's fallback agents; none means wait.
+func (s *Service) SetFallbackAgents(ctx context.Context, actor *store.User, ids []string) ([]string, error) {
+	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
+		return nil, err
+	}
+	if len(ids) > 10 {
+		return nil, invalid("list at most 10 agents")
+	}
+	for i, id := range ids {
+		if _, err := s.agentHarness(id); err != nil {
+			return nil, err
+		}
+		if slices.Contains(ids[:i], id) {
+			return nil, invalid("%s is in the list twice", id)
+		}
+	}
+	if err := s.Store.SetFallbackAgents(ctx, actor.ID, ids); err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, actor.ID, "fallback.set", "user", actor.ID, map[string]any{"agents": ids})
+	return s.FallbackAgents(ctx, actor)
+}
+
+func ownerOf(u *store.User) string {
+	if u == nil {
+		return ""
+	}
+	return u.ID
+}
+
+// limitWords is how agents without the ACP quota extension say that a limit
+// ran out. A burst of requests (a plain rate limit) is not one.
+var limitWords = regexp.MustCompile(`(?i)usage limit|limit (reached|exceeded)|hit your ([\w-]+ )?limit|quota exceeded|resource_exhausted`)
+
+// limitFailure reports whether a failed turn ran into a plan limit.
+func limitFailure(p proto.TurnPayload) bool {
+	return p.Code == acp.CodeQuotaExceeded || limitWords.MatchString(p.Error)
+}
+
+// quotaMeter is the part of an ACP quota meter that says whether it ran out.
+type quotaMeter struct {
+	MeterID     string   `json:"meterId"`
+	Label       string   `json:"label"`
+	UsedPercent *float64 `json:"usedPercent"`
+	ResetsAt    string   `json:"resetsAt"`
+	Status      string   `json:"status"`
+}
+
+// usedUp returns the limit of a user's agent that is used up for now, by its
+// last report: "" and false if there is none.
+func (s *Service) usedUp(ctx context.Context, userID, harnessID string) (string, bool) {
+	qs, err := s.Store.ListAgentQuotas(ctx, userID)
+	if err != nil || qs[harnessID] == nil {
+		return "", false
+	}
+	var pools []struct {
+		State  string       `json:"state"`
+		Meters []quotaMeter `json:"meters"`
+	}
+	if json.Unmarshal(qs[harnessID].Pools, &pools) != nil {
+		return "", false
+	}
+	updated, _ := time.Parse(time.RFC3339Nano, qs[harnessID].UpdatedAt)
+	for _, p := range pools {
+		if p.State == "unavailable" {
+			continue
+		}
+		for _, m := range p.Meters {
+			if m.Status != "exceeded" && (m.UsedPercent == nil || *m.UsedPercent < 100) {
+				continue
+			}
+			// A limit that says when it resets is used up until then; one that
+			// does not, for a few hours after the report.
+			if t, err := time.Parse(time.RFC3339, m.ResetsAt); err == nil && time.Now().Before(t) ||
+				m.ResetsAt == "" && time.Since(updated) < 5*time.Hour {
+				return m.Label, true
+			}
+		}
+	}
+	return "", false
+}
+
+// limitLabel names the limit a failed turn ran into, from the error's data
+// or the agent's last report.
+func (s *Service) limitLabel(ctx context.Context, userID, harnessID string, data json.RawMessage) string {
+	var d struct {
+		MeterID string `json:"meterId"`
+	}
+	_ = json.Unmarshal(data, &d)
+	if qs, err := s.Store.ListAgentQuotas(ctx, userID); err == nil && qs[harnessID] != nil && d.MeterID != "" {
+		var pools []struct {
+			Meters []quotaMeter `json:"meters"`
+		}
+		_ = json.Unmarshal(qs[harnessID].Pools, &pools)
+		for _, p := range pools {
+			for _, m := range p.Meters {
+				if m.MeterID == d.MeterID && m.Label != "" {
+					return m.Label
+				}
+			}
+		}
+	}
+	label, _ := s.usedUp(ctx, userID, harnessID)
+	return label
+}
+
+// signedIn reports whether a user can run an agent without signing in first.
+func (s *Service) signedIn(ctx context.Context, userID string, h harness.Harness) bool {
+	if h.Strategy == harness.None || h.Optional {
+		return true
+	}
+	conns, err := s.Store.ListAuthConnections(ctx, userID)
+	return err == nil && slices.ContainsFunc(conns, func(c *store.AuthConnection) bool { return c.HarnessID == h.ID })
+}
+
+// fallbackAgent picks the agent that continues for a user's agent current:
+// the first in their list that is signed in and has not run out itself.
+func (s *Service) fallbackAgent(ctx context.Context, userID, current string) (harness.Harness, bool) {
+	ids, err := s.Store.FallbackAgents(ctx, userID)
+	if err != nil {
+		return harness.Harness{}, false
+	}
+	for _, id := range ids {
+		h, err := s.agentHarness(id)
+		if err != nil || id == current || !s.signedIn(ctx, userID, h) {
+			continue
+		}
+		if _, out := s.usedUp(ctx, userID, id); !out {
+			return h, true
+		}
+	}
+	return harness.Harness{}, false
+}
+
+// avoidLimit switches session e to a fallback agent before a message if its
+// agent's limit is used up. It returns the session as it is now. The caller
+// holds the workspace lock.
+func (s *Service) avoidLimit(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session) *store.Session {
+	if e.Status == store.SessionStarting {
+		return e
+	}
+	label, out := s.usedUp(ctx, owner.ID, e.HarnessID)
+	if !out {
+		return e
+	}
+	h, ok := s.fallbackAgent(ctx, owner.ID, e.HarnessID)
+	if !ok {
+		return e
+	}
+	if err := s.switchLocked(ctx, owner, x, e, h.ID, proto.AgentSwitchedPayload{Reason: "limit", Limit: label}); err != nil {
+		s.Log.Warn("switch to fallback agent", "session", e.ID, "err", err)
+		return e
+	}
+	if n, err := s.Store.GetSession(ctx, e.ID); err == nil {
+		return n
+	}
+	return e
+}
+
+// retryElsewhere continues session e with a fallback agent after a turn that
+// failed on its agent's limit, and sends that turn's message again. It
+// reports whether it took over. The caller holds the workspace lock.
+func (s *Service) retryElsewhere(ctx context.Context, e *store.Session, p proto.TurnPayload) bool {
+	if !limitFailure(p) {
+		return false
+	}
+	h, ok := s.fallbackAgent(ctx, e.OwnerUserID, e.HarnessID)
+	if !ok {
+		return false
+	}
+	m, ok := s.lastMessage(ctx, e.ID)
+	if !ok {
+		return false
+	}
+	owner, err := s.Store.GetUser(ctx, e.OwnerUserID)
+	if err != nil {
+		return false
+	}
+	x, err := s.Store.GetSandboxByID(ctx, e.SandboxID)
+	if err != nil {
+		return false
+	}
+	why := proto.AgentSwitchedPayload{Reason: "limit", Limit: s.limitLabel(ctx, owner.ID, e.HarnessID, p.Data), Resent: true}
+	if err := s.switchLocked(ctx, owner, x, e, h.ID, why); err != nil {
+		s.Log.Warn("switch to fallback agent", "session", e.ID, "err", err)
+		return false
+	}
+	if e, err = s.Store.GetSession(ctx, e.ID); err == nil {
+		s.setSessionStatus(ctx, e.ID, store.SessionStarting)
+		if err = s.ensureRunning(ctx, owner, x); err == nil {
+			err = s.launch(ctx, owner, x, e)
+		}
+	}
+	if err == nil {
+		if e, err = s.Store.GetSession(ctx, e.ID); err == nil {
+			err = s.send(ctx, x, e, m, false)
+		}
+	}
+	if err != nil {
+		s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: "Could not continue with " + h.DisplayName + ": " + errText(err), Level: "error"})
+	}
+	return true
+}
+
+// lastMessage is the user's last message in a session, to send it again.
+func (s *Service) lastMessage(ctx context.Context, sessionID string) (store.QueuedMessage, bool) {
+	evs, err := s.Store.ListSessionEvents(ctx, sessionID, 0, 0)
+	if err != nil {
+		return store.QueuedMessage{}, false
+	}
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Kind != proto.KindUserMessage {
+			continue
+		}
+		var u userMessage
+		if json.Unmarshal(evs[i].Payload, &u) != nil {
+			return store.QueuedMessage{}, false
+		}
+		return store.QueuedMessage{ID: "q" + ident.Random(8), Text: u.Text, Images: u.Images}, true
+	}
+	return store.QueuedMessage{}, false
+}
+
+func errText(err error) string {
+	t := err.Error()
+	if p := ErrInvalid.Error() + ": "; len(t) > len(p) && t[:len(p)] == p {
+		return t[len(p):]
+	}
+	return t
+}

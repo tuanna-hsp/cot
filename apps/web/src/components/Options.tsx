@@ -16,20 +16,28 @@ export function useAgentName() {
 
 // Which agent answers the next message: one of those the user has signed in
 // to. Another one takes over with a summary of the session so far.
-export function AgentPicker({ harness, disabled, onPick }: { harness?: string; disabled?: boolean; onPick: (id: string) => void }) {
+// The agents the user can run: signed in, or needing no sign-in. limit says
+// how much of an agent's plan is used, and whether it is used up for now.
+export function useAgents() {
   const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses"), staleTime: 60_000 });
   const auth = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
   const status = (id: string) => auth.data?.find((a) => a.id === id);
-  const agents = (harnesses.data ?? []).filter((h) => h.acp_command?.length && (h.strategy === "none" || h.optional || !!status(h.id)?.connection));
-  const cur = harnesses.data?.find((h) => h.id === harness);
-  if (!cur) return null;
-  if (!agents.some((h) => h.id !== cur.id)) return <span className={cx(quietPillCls, "text-ink-soft")}>{cur.display_name}</span>;
-  // The most used limit, and whether it is used up for now.
+  const all = (harnesses.data ?? []).filter((h) => h.acp_command?.length);
+  const ready = all.filter((h) => h.strategy === "none" || h.optional || !!status(h.id)?.connection);
   const limit = (id: string) => {
     const m = meters(status(id)).reduce<ReturnType<typeof meters>[number] | undefined>((b, m) => (!b || (m.usedPercent ?? 0) > (b.usedPercent ?? 0) ? m : b), undefined);
     const out = !!m && (m.status === "exceeded" || (m.usedPercent ?? 0) >= 100) && (!m.resetsAt || Date.parse(m.resetsAt) > Date.now());
-    return { m, out };
+    const note = out ? `Limit reached · ${resets(m!.resetsAt)}` : m ? `${m.label ?? "Limit"} ${Math.round(m.usedPercent!)}%` : "";
+    return { m, out, note };
   };
+  return { all, ready, limit, loading: harnesses.isLoading || auth.isLoading };
+}
+
+export function AgentPicker({ harness, disabled, onPick }: { harness?: string; disabled?: boolean; onPick: (id: string) => void }) {
+  const { all, ready: agents, limit } = useAgents();
+  const cur = all.find((h) => h.id === harness);
+  if (!cur) return null;
+  if (!agents.some((h) => h.id !== cur.id)) return <span className={cx(quietPillCls, "text-ink-soft")}>{cur.display_name}</span>;
   return (
     <Popover label={`Agent: ${cur.display_name}`} tip={disabled ? "Stop the turn to switch agents" : "Switch agents"} disabled={disabled}
       panelClass="bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-3rem)] p-1.5" buttonClass={quietPillCls}
@@ -38,8 +46,7 @@ export function AgentPicker({ harness, disabled, onPick }: { harness?: string; d
         <div role="radiogroup" aria-label="Continue with">
           <p className="px-2.5 pt-1 pb-1.5 text-caption text-ink-soft">Continue with</p>
           {agents.map((h) => {
-            const { m, out } = limit(h.id);
-            const note = out ? `Limit reached · ${resets(m!.resetsAt)}` : m ? `${m.label ?? "Limit"} ${Math.round(m.usedPercent!)}%` : "";
+            const { out, note } = limit(h.id);
             return (
               <button key={h.id} type="button" role="radio" aria-checked={h.id === cur.id} aria-label={h.display_name} disabled={out && h.id !== cur.id}
                 className={menuItemCls} onClick={() => { close(); if (h.id !== cur.id) onPick(h.id); }}>

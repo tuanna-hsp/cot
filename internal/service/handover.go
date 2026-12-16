@@ -50,7 +50,23 @@ func (s *Service) SwitchAgent(ctx context.Context, actor *store.User, id, to str
 	case store.SessionRunning, store.SessionWaiting:
 		return nil, invalid("stop the turn to switch agents")
 	}
-	from := e.HarnessID
+	if err := s.switchLocked(ctx, actor, x, e, h.ID, proto.AgentSwitchedPayload{Reason: "user"}); err != nil {
+		return nil, err
+	}
+	if x.Status != store.SandboxRunning {
+		return s.Store.GetSession(ctx, e.ID) // it starts with the next message
+	}
+	// Start it now, so that its models and modes can be picked before the
+	// next message. Installing it can take a minute.
+	s.setSessionStatus(ctx, e.ID, store.SessionStarting)
+	go s.relaunch(context.WithoutCancel(ctx), actor, x, e.ID)
+	return s.Store.GetSession(ctx, e.ID)
+}
+
+// switchLocked stops session e's agent and makes agent to continue it. The
+// session is ended then: the caller starts the new agent. The caller holds the
+// workspace lock.
+func (s *Service) switchLocked(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session, to string, why proto.AgentSwitchedPayload) error {
 	if e.Status != store.SessionEnded {
 		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := s.agentDo(sctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/stop", nil, nil)
@@ -61,21 +77,14 @@ func (s *Service) SwitchAgent(ctx context.Context, actor *store.User, id, to str
 		}
 		s.stopPump(e.ID, 4*time.Second)
 	}
-	if err := s.Store.SwitchSessionAgent(ctx, e.ID, h.ID); err != nil {
-		return nil, err
+	if err := s.Store.SwitchSessionAgent(ctx, e.ID, to); err != nil {
+		return err
 	}
-	s.record(ctx, e.ID, proto.KindAgentSwitched, proto.AgentSwitchedPayload{From: from, To: h.ID, Reason: "user"})
-	s.Audit.Record(ctx, actor.ID, "session.switch_agent", "session", e.ID, map[string]any{"from": from, "to": h.ID})
-	if x.Status != store.SandboxRunning {
-		// A paused session starts the new agent with the next message.
-		s.setSessionStatus(ctx, e.ID, store.SessionEnded)
-		return s.Store.GetSession(ctx, e.ID)
-	}
-	// Start it now, so that its models and modes can be picked before the
-	// next message. Installing it can take a minute.
-	s.setSessionStatus(ctx, e.ID, store.SessionStarting)
-	go s.relaunch(context.WithoutCancel(ctx), actor, x, e.ID)
-	return s.Store.GetSession(ctx, e.ID)
+	why.From, why.To = e.HarnessID, to
+	s.record(ctx, e.ID, proto.KindAgentSwitched, why)
+	s.Audit.Record(ctx, owner.ID, "session.switch_agent", "session", e.ID, map[string]any{"from": why.From, "to": to, "reason": why.Reason})
+	s.setSessionStatus(ctx, e.ID, store.SessionEnded)
+	return nil
 }
 
 // relaunch starts the agent of a session that is marked as starting.

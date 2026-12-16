@@ -432,6 +432,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.PreviewSchedule(r.Context(), u, req.Schedule, req.Timezone)
 	}))
+	m.HandleFunc("GET "+v+"/fallback", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.FallbackAgents(r.Context(), u)
+	}))
+	m.HandleFunc("PUT "+v+"/fallback", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Agents []string `json:"agents"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return svc.SetFallbackAgents(r.Context(), u, req.Agents)
+	}))
 	m.HandleFunc("GET "+v+"/auth", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.ListAuth(r.Context(), u)
 	}))

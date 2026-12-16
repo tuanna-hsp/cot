@@ -1,0 +1,161 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tuanna-hsp/cot/internal/proto"
+	"github.com/tuanna-hsp/cot/internal/store"
+)
+
+// fallbackEnv has a second echo agent, Echo Two.
+func fallbackEnv(t *testing.T) *env {
+	e, _ := workEnv(t)
+	two := e.svc.Harnesses["echo"]
+	two.ID, two.DisplayName = "echo2", "Echo Two"
+	e.svc.Harnesses["echo2"] = two
+	return e
+}
+
+// allow answers the next permission request of a session.
+func allow(t *testing.T, e *env, id string, after int64) {
+	t.Helper()
+	ev, _ := waitEvent(t, e.svc, e.alice, id, after, proto.KindPermissionReq)
+	var perm proto.PermissionRequestedPayload
+	_ = json.Unmarshal(ev.Payload, &perm)
+	if err := e.svc.ResolvePermission(context.Background(), e.alice, id, proto.PermissionReq{RequestID: perm.RequestID, OptionID: perm.Options[0].OptionID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFallbackSetting(t *testing.T) {
+	e := fallbackEnv(t)
+	ctx := context.Background()
+	if got, err := e.svc.FallbackAgents(ctx, e.alice); err != nil || len(got) != 0 {
+		t.Fatalf("by default sessions wait: %v %v", got, err)
+	}
+	for _, bad := range [][]string{{"nope"}, {"gh"}, {"echo2", "echo2"}} {
+		if _, err := e.svc.SetFallbackAgents(ctx, e.alice, bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	if got, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo2", "echo"}); err != nil || strings.Join(got, ",") != "echo2,echo" {
+		t.Fatalf("set: %v %v", got, err)
+	}
+	if got, _ := e.svc.FallbackAgents(ctx, e.bob); len(got) != 0 {
+		t.Fatalf("bob got alice's list: %v", got)
+	}
+	if _, err := e.svc.FallbackAgents(ctx, nil); err == nil {
+		t.Fatal("no user")
+	}
+}
+
+func TestFallbackAfterLimit(t *testing.T) {
+	e := fallbackEnv(t)
+	ctx := context.Background()
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, e.svc, e.alice, s.ID, 0, proto.KindTurnCompleted)
+	waitStatus(t, e, s.ID, store.SessionIdle)
+
+	// Without a list the session waits, and shows the agent's own error.
+	if err := e.svc.Prompt(ctx, e.alice, s.ID, "use up the limit first"); err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := waitEvent(t, e.svc, e.alice, s.ID, 0, proto.KindTurnFailed)
+	var turn proto.TurnPayload
+	if json.Unmarshal(ev.Payload, &turn); turn.Code != -32003 || turn.Error != "You've hit your 5-hour limit." {
+		t.Fatalf("failed turn: %s", ev.Payload)
+	}
+	if got := waitStatus(t, e, s.ID, store.SessionIdle); got.HarnessID != "echo" {
+		t.Fatalf("switched without a list: %s", got.HarnessID)
+	}
+	if label, out := e.svc.usedUp(ctx, e.alice.ID, "echo"); !out || label != "5-hour limit" {
+		t.Fatalf("the used-up limit was not kept: %q %v", label, out)
+	}
+
+	// What follows a turn runs on its own: let it see no list.
+	time.Sleep(300 * time.Millisecond)
+
+	// With one, a message switches first: no turn is lost.
+	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Prompt(ctx, e.alice, s.ID, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	sw, _ := waitEvent(t, e.svc, e.alice, s.ID, ev.ID, proto.KindAgentSwitched)
+	var why proto.AgentSwitchedPayload
+	if json.Unmarshal(sw.Payload, &why); why != (proto.AgentSwitchedPayload{From: "echo", To: "echo2", Reason: "limit", Limit: "5-hour limit"}) {
+		t.Fatalf("switch: %s", sw.Payload)
+	}
+	allow(t, e, s.ID, sw.ID)
+	msg, _ := waitEvent(t, e.svc, e.alice, s.ID, sw.ID, proto.KindAgentMessage)
+	if !strings.Contains(string(msg.Payload), "cot-handover") || !strings.Contains(string(msg.Payload), "carry on") {
+		t.Fatalf("Echo Two got: %s", msg.Payload)
+	}
+}
+
+func TestFallbackRetriesFailedTurn(t *testing.T) {
+	e := fallbackEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo", "echo2"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "use up the limit now"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, _ := waitEvent(t, e.svc, e.alice, s.ID, 0, proto.KindAgentSwitched)
+	var why proto.AgentSwitchedPayload
+	if json.Unmarshal(sw.Payload, &why); why != (proto.AgentSwitchedPayload{From: "echo", To: "echo2", Reason: "limit", Limit: "5-hour limit", Resent: true}) {
+		t.Fatalf("switch: %s", sw.Payload)
+	}
+	allow(t, e, s.ID, sw.ID)
+	msg, seen := waitEvent(t, e.svc, e.alice, s.ID, sw.ID, proto.KindAgentMessage)
+	if !strings.Contains(string(msg.Payload), "cot-handover") || !strings.Contains(string(msg.Payload), "use up the limit now") {
+		t.Fatalf("Echo Two got: %s", msg.Payload)
+	}
+	for _, ev := range seen {
+		if ev.Kind == proto.KindUserMessage {
+			t.Fatalf("the message is in the thread twice: %s", ev.Payload)
+		}
+	}
+	waitEvent(t, e.svc, e.alice, s.ID, msg.ID, proto.KindTurnCompleted)
+	if got := waitStatus(t, e, s.ID, store.SessionIdle); got.HarnessID != "echo2" {
+		t.Fatalf("agent: %s", got.HarnessID)
+	}
+
+	// A new session with the used-up agent starts with the fallback.
+	n, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.HarnessID != "echo2" || n.ModeID != "" {
+		t.Fatalf("new session: %s %q", n.HarnessID, n.ModeID)
+	}
+}
+
+func TestLimitFailure(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"You've hit your usage limit. Upgrade to Pro or try again at 3:00 PM.": true,
+		"Claude AI usage limit reached|1767225600":                             true,
+		"5-hour limit reached ∙ resets 3pm":                                    true,
+		"RESOURCE_EXHAUSTED: Quota exceeded for quota metric":                  true,
+		"rate limit: too many requests, retry in 2s":                           false,
+		"Internal error": false,
+	} {
+		if got := limitFailure(proto.TurnPayload{Error: msg}); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+	if !limitFailure(proto.TurnPayload{Code: -32003, Error: "Quota exceeded"}) {
+		t.Error("the ACP quota error")
+	}
+}

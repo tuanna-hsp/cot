@@ -689,7 +689,15 @@ func (s *Session) Prompt(req proto.PromptReq) error {
 			s.state = StateIdle
 		}
 		if err != nil {
-			s.emitLocked(proto.KindTurnFailed, proto.TurnPayload{Error: err.Error()}, true)
+			p := proto.TurnPayload{Error: err.Error()}
+			var ae *acp.Error
+			if errors.As(err, &ae) {
+				p.Code, p.Data = ae.Code, ae.Data
+				if ae.Code == acp.CodeQuotaExceeded {
+					p.Error = ae.Message // the agent's own words, such as when it resets
+				}
+			}
+			s.emitLocked(proto.KindTurnFailed, p, true)
 		} else {
 			s.emitLocked(proto.KindTurnCompleted, proto.TurnPayload{StopReason: res.StopReason}, true)
 		}

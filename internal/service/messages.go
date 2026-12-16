@@ -141,6 +141,7 @@ func (s *Service) Prompt(ctx context.Context, actor *store.User, id, text string
 // sendNow gets a session's agent ready and gives it a message. It reports
 // whether the agent was ready. The caller holds the workspace lock.
 func (s *Service) sendNow(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session, m store.QueuedMessage) (bool, error) {
+	e = s.avoidLimit(ctx, owner, x, e)
 	if err := s.ensureRunning(ctx, owner, x); err != nil {
 		return false, err
 	}
@@ -161,6 +162,12 @@ func (s *Service) sendNow(ctx context.Context, owner *store.User, x *store.Sandb
 // deliver sends a message to a ready agent. The caller holds the workspace
 // lock.
 func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Session, m store.QueuedMessage) error {
+	return s.send(ctx, x, e, m, true)
+}
+
+// send gives a ready agent a message. A message sent again after a failed
+// turn is already in the thread: record is false then.
+func (s *Service) send(ctx context.Context, x *store.Sandbox, e *store.Session, m store.QueuedMessage, record bool) error {
 	req := proto.PromptReq{Text: m.Text}
 	for _, id := range m.Images {
 		i, err := s.Store.GetImage(ctx, e.ID, id)
@@ -169,7 +176,7 @@ func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Sessio
 		}
 		req.Images = append(req.Images, proto.Image{MimeType: i.MimeType, Data: i.Data})
 	}
-	if e.Title == "" && !strings.HasPrefix(m.Text, "/") {
+	if record && e.Title == "" && !strings.HasPrefix(m.Text, "/") {
 		_ = s.Store.SetSessionTitle(ctx, e.ID, titleFrom(m.Text))
 	}
 	// The summary is made before the message is recorded, which the agent gets
@@ -180,7 +187,9 @@ func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Sessio
 			req.Text = b + "\n\n" + req.Text
 		}
 	}
-	s.record(ctx, e.ID, proto.KindUserMessage, userMessage{Text: m.Text, Images: m.Images})
+	if record {
+		s.record(ctx, e.ID, proto.KindUserMessage, userMessage{Text: m.Text, Images: m.Images})
+	}
 	// Before the agent says so: the next message has to wait already.
 	s.setSessionStatus(ctx, e.ID, store.SessionRunning)
 	err := s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/prompt", req, nil)
@@ -211,7 +220,8 @@ func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Sessio
 // turnEnded sends the next queued message. After a turn that was stopped or
 // failed the queue waits for the user, except for a message they asked to
 // send now. If nothing is sent, the session is marked as finished.
-func (s *Service) turnEnded(sessionID string, stopped, failed bool) {
+func (s *Service) turnEnded(sessionID string, stopped bool, failure *proto.TurnPayload) {
+	failed := failure != nil
 	ctx := context.Background()
 	l := s.state()
 	l.mu.Lock()
@@ -226,13 +236,20 @@ func (s *Service) turnEnded(sessionID string, stopped, failed bool) {
 	if e, err = s.Store.GetSession(ctx, sessionID); err != nil || e.Status != store.SessionIdle {
 		return // a new message was faster, or it is paused
 	}
+	if failed && s.retryElsewhere(ctx, e, *failure) {
+		return
+	}
 	if next != "" || !stopped && !failed {
 		m, err := s.Store.TakeQueued(ctx, sessionID, next)
 		if err == nil {
 			s.publishQueue(sessionID)
 			x, err := s.Store.GetSandboxByID(ctx, e.SandboxID)
+			var owner *store.User
 			if err == nil {
-				err = s.deliver(ctx, x, e, m)
+				owner, err = s.Store.GetUser(ctx, e.OwnerUserID)
+			}
+			if err == nil {
+				_, err = s.sendNow(ctx, owner, x, e, m)
 			}
 			if err != nil {
 				s.Log.Warn("send queued message", "session", sessionID, "err", err)

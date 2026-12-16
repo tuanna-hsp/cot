@@ -165,6 +165,16 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		if images > 0 {
 			text = append(text, fmt.Sprintf("(with %d images)", images))
 		}
+		// For tests of what follows a used-up plan: fail as agents do then.
+		if len(text) > 0 && strings.HasPrefix(text[0], "use up the limit") {
+			a.mu.Lock()
+			a.prompts = 5
+			a.mu.Unlock()
+			q := a.quota()
+			_ = a.conn.Notify("quota/status_update", q)
+			return nil, &acp.Error{Code: acp.CodeQuotaExceeded, Message: "You've hit your 5-hour limit.",
+				Data: json.RawMessage(`{"poolId":"plan","meterId":"five_hour"}`)}
+		}
 		tctx, cancel := context.WithCancel(ctx)
 		a.mu.Lock()
 		s.turn++
@@ -212,7 +222,9 @@ func (a *agent) quota() map[string]any {
 	used := min(100, 20*a.prompts)
 	a.mu.Unlock()
 	status := "ok"
-	if used >= 80 {
+	if used >= 100 {
+		status = "exceeded"
+	} else if used >= 80 {
 		status = "warning"
 	}
 	reset := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)

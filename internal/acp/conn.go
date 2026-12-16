@@ -39,6 +39,8 @@ const (
 	CodeInternal       = -32603
 	// CodeAuthRequired is ACP's "authentication required".
 	CodeAuthRequired = -32000
+	// CodeQuotaExceeded: a plan limit ran out (the ACP quota extension).
+	CodeQuotaExceeded = -32003
 )
 
 type message struct {
