@@ -88,14 +88,16 @@ On a Debian 12+ or Ubuntu 24.04+ machine (x86-64 or ARM):
 curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash
 ```
 
-It installs Incus and Cot, makes you the first admin, and starts Cot at http://localhost:7780. Then:
+It asks a few questions (whether sessions run on this machine, a name in your tailnet, the storage size), installs Incus and Cot, makes you the first admin, and starts Cot at http://localhost:7780. Then:
 
 ```bash
 cot auth login claude                          # your own credentials, kept in your vault
 cot environment set default --setup setup.sh   # optional: toolchains, Docker images... (no logins!)
 ```
 
-Add `-s -- --tailscale-hostname cot` after `bash` to use it from your other computers through Tailscale: [Run Cot on a Linux box and use it from your Mac](docs/deploy.md). Run the same command again to upgrade. The Mac app is `Cot-macos.zip` on the [releases page](https://github.com/tuanna-hsp/cot/releases).
+To use it from your other computers through Tailscale, see [Run Cot on a Linux box and use it from your Mac](docs/deploy.md).
+
+Run the same command again to upgrade; it asks whether to change the settings too. Options instead of questions, for scripts: add `-s --` after `bash`, then for example `--tailscale-hostname cot`, `--no-tailscale`, `--pool-size 100GiB`, `--set NAME=VALUE` or `--unset NAME` for any option of `cotd`, or `--yes` to only upgrade. A rerun changes only what you name. `install.sh --help` lists them all. The Mac app is `Cot-macos.zip` on the [releases page](https://github.com/tuanna-hsp/cot/releases).
 
 ### From source
 

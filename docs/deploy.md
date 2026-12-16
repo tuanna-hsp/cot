@@ -10,7 +10,9 @@ You need Ubuntu 24.04 or Debian 12 (or later) with root access, on x86-64 or ARM
 curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --tailscale-hostname cot --pool-size 100GiB
 ```
 
-This installs Incus with a storage pool of that size, installs Cot, and starts it. You become the first admin. `cot` is the name that Cot gets in your tailnet. Its options are in `/etc/cot/cotd.env`.
+This installs Incus with a storage pool of that size, installs Cot, and starts it. You become the first admin. `cot` is the name that Cot gets in your tailnet. Without the options, the installer asks for these instead. Its options are in `/etc/cot/cotd.env`.
+
+To change a setting later, run the command again with only that option, such as `--tailscale-hostname box`, `--set tailscale-funnel`, `--pool-size 200GiB` (storage can grow, not shrink) or `--unset hooks-url`. Or run it without options and answer **y** to *Change its settings too?*
 
 ## 2. Join the tailnet
 
@@ -60,7 +62,7 @@ Sessions keep running while the phone is away. When you open one, its whole thre
 
 ## Look after it
 
-- **Upgrade:** run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
+- **Upgrade:** run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`, with `-s -- --yes` to skip the question). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
 - **Uninstall:** the same command with `-s -- --uninstall`. It keeps the data and the sandboxes.
 - **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
 - **Add a teammate:** `cot user add bob --tailscale-login bob@example.com`. A Unix account on the box is not needed.
@@ -114,6 +116,8 @@ Cot can also run on a cloud machine, such as an AWS EC2 instance, without a tail
    ```bash
    curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash -s -- --cloud
    ```
+
+   Run without `--cloud`, it asks for the public address and the Google client of steps 2 and 3 too, and saves the client secret. You can also answer them later by running it again.
 
 2. **Put a TLS proxy in front.** cotd serves plain HTTP on a local port, and the proxy serves `https://cot.example.com` and forwards everything to it. It must pass the `Host` header and allow WebSocket connections. With [Caddy](https://caddyserver.com), which gets the certificate itself:
 
