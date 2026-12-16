@@ -25,6 +25,7 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
   - **Echo** — built-in test agent requiring no AI account
 - **Structured event stream:** Streams assistant messages, reasoning/thought blocks, plans, tool calls and outputs, unified file diffs, and interactive permission approvals (`Allow` / `Deny`). History is persisted on `cotd`, so reloading a tab, switching devices, or restarting `cotd` never loses output.
 - **Model, effort, and mode controls:** Choose or change the agent's model, effort level, and execution mode at session start or at any time (including while paused). Choices persist across restarts.
+- **Switch agents mid-session:** Pick another agent you are signed in to beside the composer, between turns. It starts in the same sandbox, so the files and branch are as the last agent left them, installing itself there first if needed. With the next message it gets a summary of the conversation so far: the messages, the steps by name, and the latest plan. Switching back to an earlier agent resumes its own conversation where it can, with a summary of only what it missed.
 - **Message queue:** Keep typing while the agent is busy. Queued messages can be edited or removed and are delivered one by one as turns finish. **Stop and send** interrupts the active turn and sends a message immediately; stopping a turn holds the rest of the queue back.
 - **Rich input & telemetry:**
   - Attach images by pasting, dragging, or picking files.

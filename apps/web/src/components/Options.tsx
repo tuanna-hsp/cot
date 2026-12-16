@@ -1,10 +1,59 @@
-import type { ConfigOption, Mode, Usage } from "../lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { get, type AuthStatus, type ConfigOption, type Harness, type Mode, type Usage } from "../lib/api";
 import { Button, Chevron, cx, inputCls, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
+import { meters, resets } from "./PlanLimits";
 
 const boxedPickerCls = "flex items-center gap-1.5 rounded-pill bg-raised px-3.5 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
 
 // Model, effort, mode: whatever the agent offers.
+
+// The agent's name as Cot shows it elsewhere.
+export function useAgentName() {
+  const q = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses"), staleTime: 60_000 });
+  return (id: string) => q.data?.find((h) => h.id === id)?.display_name ?? id;
+}
+
+// Which agent answers the next message: one of those the user has signed in
+// to. Another one takes over with a summary of the session so far.
+export function AgentPicker({ harness, disabled, onPick }: { harness?: string; disabled?: boolean; onPick: (id: string) => void }) {
+  const harnesses = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses"), staleTime: 60_000 });
+  const auth = useQuery({ queryKey: ["auth"], queryFn: () => get<AuthStatus[]>("/auth") });
+  const status = (id: string) => auth.data?.find((a) => a.id === id);
+  const agents = (harnesses.data ?? []).filter((h) => h.acp_command?.length && (h.strategy === "none" || h.optional || !!status(h.id)?.connection));
+  const cur = harnesses.data?.find((h) => h.id === harness);
+  if (!cur) return null;
+  if (!agents.some((h) => h.id !== cur.id)) return <span className={cx(quietPillCls, "text-ink-soft")}>{cur.display_name}</span>;
+  // The most used limit, and whether it is used up for now.
+  const limit = (id: string) => {
+    const m = meters(status(id)).reduce<ReturnType<typeof meters>[number] | undefined>((b, m) => (!b || (m.usedPercent ?? 0) > (b.usedPercent ?? 0) ? m : b), undefined);
+    const out = !!m && (m.status === "exceeded" || (m.usedPercent ?? 0) >= 100) && (!m.resetsAt || Date.parse(m.resetsAt) > Date.now());
+    return { m, out };
+  };
+  return (
+    <Popover label={`Agent: ${cur.display_name}`} tip={disabled ? "Stop the turn to switch agents" : "Switch agents"} disabled={disabled}
+      panelClass="bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-3rem)] p-1.5" buttonClass={quietPillCls}
+      button={<><span className="truncate">{cur.display_name}</span><Chevron open={false} className="rotate-90" /></>}>
+      {(close) => (
+        <div role="radiogroup" aria-label="Continue with">
+          <p className="px-2.5 pt-1 pb-1.5 text-caption text-ink-soft">Continue with</p>
+          {agents.map((h) => {
+            const { m, out } = limit(h.id);
+            const note = out ? `Limit reached · ${resets(m!.resetsAt)}` : m ? `${m.label ?? "Limit"} ${Math.round(m.usedPercent!)}%` : "";
+            return (
+              <button key={h.id} type="button" role="radio" aria-checked={h.id === cur.id} aria-label={h.display_name} disabled={out && h.id !== cur.id}
+                className={menuItemCls} onClick={() => { close(); if (h.id !== cur.id) onPick(h.id); }}>
+                <span className="min-w-0 flex-1 truncate">{h.display_name}</span>
+                {note && <span className={cx("shrink-0 text-caption tabular-nums", out ? "text-danger-text" : "text-ink-soft")}>{note}</span>}
+                <span aria-hidden className={cx("w-3 shrink-0", h.id !== cur.id && "invisible")}>✓</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Popover>
+  );
+}
 
 // Config options without the mode, which has its own control.
 export const choosable = (config?: ConfigOption[]) =>

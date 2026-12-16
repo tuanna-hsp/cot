@@ -85,7 +85,7 @@ flowchart TB
   - Implements all domain workflows while keeping HTTP handlers in `internal/api` thin: session & workspace lifecycle (`workspaces.go`, `sessions.go`, `messages.go`), environment builds (`builds.go`, `environments.go`), runner management & placement (`runners.go`), secrets/skills/MCP (`secrets.go`, `skills.go`, `mcp.go`), automations & webhooks (`automations.go`, `hooks.go`), Git diff/PR helpers (`changes.go`, `repos.go`), file editing (`files.go`), shared session terminals (`terminals.go`), and agent login flows (`login.go`).
 - **Persistence & Encryption (`internal/store`, `internal/seal`):**
   - Embedded SQLite (`modernc.org/sqlite`) in WAL mode with embedded SQL migrations (`internal/store/migrations/`).
-  - Stores users, web sessions, runners & pending invites, environments & cached builds, sandboxes, sessions, append-only `session_events`, message queues & images, encrypted secrets, skills, MCP servers, automations & hook deliveries, and audit events.
+  - Stores users, web sessions, runners & pending invites, environments & cached builds, sandboxes, sessions and the agents each has used (`session_agents`), append-only `session_events`, message queues & images, encrypted secrets, skills, MCP servers, automations & hook deliveries, and audit events.
   - Saved secrets (and vault files in cloud hub mode) are authenticated-encrypted with a host key stored outside the data directory (`/etc/cot/secrets.key`).
 - **API & Realtime Transport (`internal/api`):**
   - REST/JSON endpoints under `/api/v1/` for CRUD and session actions.

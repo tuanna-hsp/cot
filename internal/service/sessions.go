@@ -380,6 +380,9 @@ func (s *Service) applyEvent(ctx context.Context, sessionID string, ev proto.Eve
 			u.Config = p.Config
 		}
 		_ = s.Store.UpdateSession(ctx, sessionID, u)
+		if !p.Resumed {
+			_ = s.Store.BriefFromStart(ctx, sessionID)
+		}
 		s.rememberOptions(ctx, sessionID, p.DefaultModeID)
 		status = store.SessionIdle
 	case proto.KindConfigUpdated:

@@ -8,7 +8,7 @@ import { Badge, Button, Caution, Chevron, CopyButton, cx, ErrorText, floatCls, S
 import { Totals } from "./Changes";
 import { GitActions } from "./GitActions";
 import { Composer } from "./Composer";
-import { ContextMeter, OptionSelects } from "./Options";
+import { AgentPicker, ContextMeter, OptionSelects, useAgentName } from "./Options";
 import { PlanMeter } from "./PlanLimits";
 import { ariaKeys, keyCaps, mac, shortcuts, useCommands, useShortcut } from "../lib/keys";
 
@@ -35,7 +35,8 @@ type Item =
   | { t: "tool"; key: string; tool: Tool }
   | { t: "permission"; key: string; requestId: string; tool: Tool; options: PermOption[]; resolved?: { option_id?: string; outcome: string } }
   | { t: "notice"; key: string; text: string; level?: string }
-  | { t: "turn"; key: string; stop?: string; error?: string };
+  | { t: "turn"; key: string; stop?: string; error?: string }
+  | { t: "switched"; key: string; from: string; to: string };
 
 type State = {
   items: Item[];
@@ -130,6 +131,11 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
       next.items = s.items.map((it) =>
         it.t === "permission" && it.requestId === p.request_id ? { ...it, resolved: { option_id: p.option_id, outcome: p.outcome } } : it,
       );
+      return next;
+    case "session.agent":
+      next.live = { agent: "", thought: "" };
+      next.usage = undefined; // the new agent has its own context
+      push({ t: "switched", key, from: p.from, to: p.to });
       return next;
     case "system.notice":
       push({ t: "notice", key, text: p.text, level: p.level });
@@ -552,6 +558,7 @@ export function Thread({ id }: { id: string }) {
   }, [conn]);
 
   const rows = useMemo(() => toRows(st.items), [st.items]);
+  const agentName = useAgentName();
   const status = st.status ?? sess.data?.status;
   const queue = sess.data?.queue ?? [];
   // Shown until the agent is ready to receive it.
@@ -569,6 +576,11 @@ export function Thread({ id }: { id: string }) {
   });
   const cancel = useMutation({
     mutationFn: () => post(`/sessions/${id}/${status === "starting" ? "stop" : "cancel"}`),
+    onError: (e) => toast((e as Error).message, "error"),
+  });
+  const switchAgent = useMutation({
+    mutationFn: (harness: string) => post(`/sessions/${id}/agent`, { harness }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["session", id] }),
     onError: (e) => toast((e as Error).message, "error"),
   });
   const setMode = useMutation({
@@ -631,6 +643,14 @@ export function Thread({ id }: { id: string }) {
                 return it.level === "error" ? <ErrorText key={it.key} error={it.text} />
                   : it.level === "warn" ? <Caution key={it.key}>{it.text}</Caution>
                   : null; // progress: see below
+              case "switched":
+                return (
+                  <div key={it.key} className="flex items-center gap-3 text-caption text-ink-soft" role="separator" aria-label={`Switched from ${agentName(it.from)} to ${agentName(it.to)}`}>
+                    <span className="h-px flex-1 bg-line" />
+                    Switched from {agentName(it.from)} to {agentName(it.to)}
+                    <span className="h-px flex-1 bg-line" />
+                  </div>
+                );
               case "turn":
                 return it.error ? <ErrorText key={it.key} error={`The turn failed: ${it.error}`} />
                   : <p key={it.key} className="text-caption text-ink-soft">{it.stop === "cancelled" ? "Stopped" : `The turn ended early: ${it.stop}`}</p>;
@@ -685,6 +705,7 @@ export function Thread({ id }: { id: string }) {
         onStop={() => cancel.mutate()}
         stopping={cancel.isPending}
       >
+        <AgentPicker harness={sess.data?.harness} disabled={running || status === "starting" || switchAgent.isPending} onPick={(h) => switchAgent.mutate(h)} />
         <OptionSelects
           config={sess.data?.config}
           values={setConfig.isPending ? { [setConfig.variables.id]: setConfig.variables.value } : undefined}

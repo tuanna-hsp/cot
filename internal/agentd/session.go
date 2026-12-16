@@ -62,6 +62,7 @@ type Session struct {
 	images     bool                // the harness accepts images
 	usage      *proto.UsagePayload // latest, not yet stored durably
 	quota      string              // the last quota pools passed on
+	stopped    bool                // Stop was called: the exit is no error
 
 	conn   *acp.Conn
 	cmd    *exec.Cmd
@@ -328,12 +329,16 @@ func (s *Session) wait() {
 		close(ch)
 		delete(s.perms, id)
 	}
+	stopped := s.stopped
 	s.mu.Unlock()
 	payload := map[string]any{"exit_code": s.cmd.ProcessState.ExitCode()}
+	if stopped {
+		err = nil // killed on purpose
+	}
 	if err != nil {
 		payload["error"] = err.Error()
 	}
-	if tail := strings.TrimSpace(s.stderr.String()); tail != "" && s.cmd.ProcessState.ExitCode() != 0 {
+	if tail := strings.TrimSpace(s.stderr.String()); tail != "" && s.cmd.ProcessState.ExitCode() != 0 && !stopped {
 		payload["stderr"] = tail
 	}
 	s.emit(proto.KindSessionEnded, payload, true)
@@ -623,6 +628,9 @@ func (s *Session) storeUsage() {
 
 // Stop kills the harness.
 func (s *Session) Stop() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGTERM)
 		go func(p *os.Process) {

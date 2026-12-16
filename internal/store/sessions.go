@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"path"
 	"slices"
@@ -59,9 +60,12 @@ type Session struct {
 	ActiveAt string `json:"active_at"`
 	// Step is what the agent does or asks for right now.
 	Step string `json:"step,omitempty"`
+	// BriefAfter is set when the agent has not seen the events after this
+	// one, because it took over from another agent.
+	BriefAfter *int64 `json:"-"`
 }
 
-const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at, e.active_at, e.step,
+const sessCols = `e.id, e.sandbox_id, x.name, coalesce(t.name, ''), x.status, e.owner_user_id, e.harness_id, e.title, e.cwd, e.status, e.agent_ref, e.agent_acked_seq, e.provider_session_id, e.modes_json, e.mode_id, e.config_json, e.picks_json, e.usage_json, e.changes_json, e.unread, e.branch, e.created_at, e.updated_at, e.active_at, e.step, e.brief_after,
 	(SELECT coalesce(json_group_array(json_array(r.url, r.path) ORDER BY r.position), '[]') FROM session_repos r WHERE r.session_id = e.id AND r.picked)`
 const sessFrom = ` FROM sessions e JOIN sandboxes x ON x.id = e.sandbox_id
 	LEFT JOIN environments t ON t.id = x.environment_id`
@@ -73,7 +77,7 @@ func scanSessions(rows *sql.Rows) ([]*Session, error) {
 		var e Session
 		var modes, config, picks, usage, changes, repos string
 		if err := rows.Scan(&e.ID, &e.SandboxID, &e.Sandbox, &e.Environment, &e.WorkspaceStatus, &e.OwnerUserID, &e.HarnessID, &e.Title, &e.Cwd, &e.Status, &e.AgentRef, &e.AgentAckedSeq,
-			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.Unread, &e.Branch, &e.CreatedAt, &e.UpdatedAt, &e.ActiveAt, &e.Step, &repos); err != nil {
+			&e.ProviderSessionID, &modes, &e.ModeID, &config, &picks, &usage, &changes, &e.Unread, &e.Branch, &e.CreatedAt, &e.UpdatedAt, &e.ActiveAt, &e.Step, &e.BriefAfter, &repos); err != nil {
 			return nil, err
 		}
 		if modes != "" {
@@ -221,6 +225,54 @@ func (s *Store) UpdateSession(ctx context.Context, id string, u SessionUpdate) e
 		set("step", *u.Step)
 	}
 	_, err := s.db.ExecContext(ctx, q+` WHERE id=?`, append(args, id)...)
+	return err
+}
+
+// SwitchSessionAgent makes harness to the agent of an ended session. It keeps
+// what the agent so far had for when the session switches back, and restores
+// what to had, if it was here before.
+func (s *Store) SwitchSessionAgent(ctx context.Context, id, to string) error {
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		var from, provider, mode, picks string
+		var brief sql.NullInt64
+		var last int64
+		err := tx.QueryRowContext(ctx, `SELECT harness_id, provider_session_id, mode_id, picks_json, brief_after,
+			(SELECT coalesce(max(id), 0) FROM session_events WHERE session_id = sessions.id) FROM sessions WHERE id=?`, id).
+			Scan(&from, &provider, &mode, &picks, &brief, &last)
+		if err != nil {
+			return mapErr(err)
+		}
+		seen := last
+		if brief.Valid {
+			seen = brief.Int64 // it never got the summary
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_agents (session_id, harness_id, provider_session_id, mode_id, picks_json, seen_event) VALUES (?,?,?,?,?,?)
+			ON CONFLICT (session_id, harness_id) DO UPDATE SET provider_session_id=excluded.provider_session_id, mode_id=excluded.mode_id,
+			picks_json=excluded.picks_json, seen_event=excluded.seen_event`, id, from, provider, mode, picks, seen); err != nil {
+			return err
+		}
+		provider, mode, picks, seen = "", "", "", 0
+		err = tx.QueryRowContext(ctx, `SELECT provider_session_id, mode_id, picks_json, seen_event FROM session_agents WHERE session_id=? AND harness_id=?`, id, to).
+			Scan(&provider, &mode, &picks, &seen)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET harness_id=?, provider_session_id=?, mode_id=?, picks_json=?, modes_json='', config_json='', usage_json='',
+			brief_after=?, status='ended', updated_at=? WHERE id=?`, to, provider, mode, picks, seen, now(), id)
+		return err
+	})
+}
+
+// BriefFromStart makes a pending summary cover the whole session: the agent
+// came back but could not resume its conversation.
+func (s *Store) BriefFromStart(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET brief_after=0 WHERE id=? AND brief_after > 0`, id)
+	return err
+}
+
+// BriefSent records that the agent is up to date.
+func (s *Store) BriefSent(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET brief_after=NULL WHERE id=?`, id)
 	return err
 }
 

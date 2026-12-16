@@ -172,11 +172,22 @@ func (s *Service) deliver(ctx context.Context, x *store.Sandbox, e *store.Sessio
 	if e.Title == "" && !strings.HasPrefix(m.Text, "/") {
 		_ = s.Store.SetSessionTitle(ctx, e.ID, titleFrom(m.Text))
 	}
+	// The summary is made before the message is recorded, which the agent gets
+	// anyway. A command goes as it is: the summary waits for a message.
+	briefed := e.BriefAfter != nil && !strings.HasPrefix(m.Text, "/")
+	if briefed {
+		if b := s.brief(ctx, e); b != "" {
+			req.Text = b + "\n\n" + req.Text
+		}
+	}
 	s.record(ctx, e.ID, proto.KindUserMessage, userMessage{Text: m.Text, Images: m.Images})
 	// Before the agent says so: the next message has to wait already.
 	s.setSessionStatus(ctx, e.ID, store.SessionRunning)
 	err := s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/prompt", req, nil)
 	if err == nil {
+		if briefed {
+			_ = s.Store.BriefSent(ctx, e.ID)
+		}
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)

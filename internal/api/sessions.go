@@ -112,6 +112,14 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 				return nil, err
 			}
 			return nil, svc.SetConfig(ctx, u, id, req)
+		case "agent":
+			var req struct {
+				Harness string `json:"harness"`
+			}
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			return svc.SwitchAgent(context.WithoutCancel(ctx), u, id, req.Harness)
 		case "stop":
 			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
 		case "resume":

@@ -224,6 +224,12 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 			return err
 		}
 	}
+	if h, err := s.Harnesses.Get(e.HarnessID); err == nil {
+		say := func(m string) { s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: m, Level: "info"}) }
+		if err := s.ensureAgent(ctx, x, h, say); err != nil {
+			return err
+		}
+	}
 	if x.Managed {
 		var err error
 		if e.Cwd, dirs, err = s.setupRepos(ctx, owner, x, e); err != nil {

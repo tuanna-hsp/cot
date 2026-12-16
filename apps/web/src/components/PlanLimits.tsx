@@ -10,7 +10,7 @@ export function meters(a?: AuthStatus): QuotaMeter[] {
 const tone = (m: QuotaMeter) =>
   m.status === "exceeded" || (m.usedPercent ?? 0) >= 100 ? "danger" : m.status === "warning" || (m.usedPercent ?? 0) >= 80 ? "warning" : "ok";
 
-function resets(ts?: string) {
+export function resets(ts?: string) {
   if (!ts) return "";
   const m = Math.max(0, Math.round((Date.parse(ts) - Date.now()) / 60000));
   if (m < 60) return `resets in ${m}m`;

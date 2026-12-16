@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
-import { del, get, post, type Harness, type Session, type Work } from "../lib/api";
+import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
 import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
@@ -10,6 +10,7 @@ import { FilesPanel } from "../components/Files";
 import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
+import { useAgentName } from "../components/Options";
 import { environmentLink } from "./Environments";
 
 export function useSessions() {
@@ -140,12 +141,6 @@ function FilesIcon() {
 
 function TerminalIcon() {
   return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
-}
-
-// The agent's name as Cot shows it elsewhere.
-function useAgentName() {
-  const q = useQuery({ queryKey: ["harnesses"], queryFn: () => get<Harness[]>("/harnesses"), staleTime: 60_000 });
-  return (id: string) => q.data?.find((h) => h.id === id)?.display_name ?? id;
 }
 
 // Under the title: where the agent works, and the branch to copy. The

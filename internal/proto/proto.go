@@ -39,6 +39,7 @@ const (
 	KindConfigUpdated   = "session.config" // model, effort, ... (ConfigPayload)
 	KindUsage           = "session.usage"  // context usage; also sent ephemerally
 	KindQuota           = "agent.quota"    // the account's plan limits (QuotaPayload)
+	KindAgentSwitched   = "session.agent"  // another agent took over (AgentSwitchedPayload); recorded by cotd
 )
 
 // Event is one normalized session event.
@@ -211,6 +212,13 @@ type PermissionResolvedPayload struct {
 	RequestID string `json:"request_id"`
 	OptionID  string `json:"option_id,omitempty"` // empty: cancelled
 	Outcome   string `json:"outcome"`             // selected|cancelled
+}
+
+// AgentSwitchedPayload says which agent took over a session, and why.
+type AgentSwitchedPayload struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason"` // user
 }
 
 // TurnPayload marks turn boundaries.
