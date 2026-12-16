@@ -50,9 +50,12 @@ To build it yourself instead, you need [Rust](https://rustup.rs), Node 22 and Xc
 
 Enter `cot` as the address. The app remembers it and connects by itself the next time. **Server > Change Server…** switches to another one, such as `http://localhost:7780` for Cot on the Mac itself. Turn on notifications in the menu under your name.
 
-A browser works too, at `https://cot.<tailnet>.ts.net`.
+A browser works too, at `https://cot.<tailnet>.ts.net` (or on the box itself at `http://localhost:7780`, or via `ssh -L 7780:127.0.0.1:7780 you@host`).
 
-Then make an environment and connect your credentials, as in the [README](../README.md#web-ui).
+Then connect your credentials and optionally customize an environment:
+
+- **Credentials:** open **Settings → Credentials** (or run `cot auth login claude` / `codex` / `antigravity` on the box) to sign in or add API keys and a fine-grained GitHub token (read/write **Contents** and **Pull requests**; optional read **Checks**). To try Cot without an AI account, pick the built-in **Echo** agent.
+- **Environments:** every server starts with a `default` environment. Edit its setup/startup scripts or network allowlist in **Settings → Environments**, or via `cot environment create` / `set` / `egress` (keep secrets and logins out of the setup script—builds that leave credentials behind are refused).
 
 ## 5. Open it on your phone
 
@@ -65,7 +68,16 @@ Sessions keep running while the phone is away. When you open one, its whole thre
 - **Upgrade:** run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`, with `-s -- --yes` to skip the question). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
 - **Uninstall:** the same command with `-s -- --uninstall`. It keeps the data and the sandboxes.
 - **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
-- **Add a teammate:** `cot user add bob --tailscale-login bob@example.com`. A Unix account on the box is not needed.
+- **Add a teammate:** `cot user add bob --tailscale-login bob@example.com` (or `--unix-uid 1001` for a local account, or `--email bob@example.com` in cloud mode). A Unix account on the box is not needed for Tailscale or Google sign-in.
+- **Build from source:** requires Go and Node 22+ on Linux:
+
+  ```bash
+  sudo scripts/host-setup/host-setup.sh   # Incus >= 6.0.7 (Zabbly), btrfs pool, nftables
+  make web build && sudo make install     # installs binaries, systemd units, and /etc/cot/cotd.env
+  sudo systemctl enable --now cotd
+  ```
+
+- **TLS-intercepting proxy:** pass `--trust-bundle /path/ca.pem` in `COT_FLAGS` so environments and sandboxes trust your CA.
 
 ## Start automations from GitHub or Slack
 

@@ -65,7 +65,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "run it as root: curl -fsSL ... | sudo bash"
-[ "$(uname -s)" = Linux ] || die "Cot runs on Linux. On a Mac, see https://github.com/$REPO/blob/main/docs/deploy.md"
+[ "$(uname -s)" = Linux ] || die "Cot runs on Linux. On a Mac, see https://github.com/$REPO/blob/main/docs/install.md"
 # A machine that is only a runner stays one when run again without options.
 if [ -z "$RUNNER" ] && ! [ -e "$ENV_FILE" ] && [ -e "$RUNNER_CONFIG" ]; then RUNNER=1; fi
 
@@ -352,14 +352,14 @@ if [ -n "$CLOUD" ]; then
   [ -n "$FRESH" ] || [ "$NEW_FLAGS" != "$OLD_FLAGS" ] || exit 0
   cat <<EOF
 For a TLS proxy, Google sign-in and runners, see
-  https://github.com/$REPO/blob/main/docs/deploy.md#run-cot-in-a-cloud-with-runners-at-home
+  https://github.com/$REPO/blob/main/docs/install.md#run-cot-in-a-cloud-with-runners-at-home
 EOF
 elif [ -n "$TS_NAME" ] && { [ "$TS_NAME" != "$OLD_TS" ] || [ -n "$FRESH" ]; }; then
   cat <<EOF
 Approve the device in Tailscale: open the link in
   journalctl -u cotd | grep -m1 login.tailscale.com
 then open https://$TS_NAME.<your tailnet>.ts.net and follow
-  https://github.com/$REPO/blob/main/docs/deploy.md#3-say-who-you-are
+  https://github.com/$REPO/blob/main/docs/install.md#3-say-who-you-are
 EOF
 elif [ -n "$FRESH" ]; then
   cat <<EOF
