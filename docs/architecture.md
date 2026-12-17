@@ -118,7 +118,7 @@ flowchart TB
   - Spawns the requested coding agent CLI (defined in `internal/harness`) as the unprivileged `dev` user, speaking ACP JSON-RPC 2.0 over stdio.
   - Passes runtime environment variables, credentials, and MCP server definitions (expanding `${NAME}` placeholders from the in-memory environment) directly on session start.
   - Translates ACP notifications into normalized `proto.Event` records (`user.message`, `agent.message`, `agent.thought`, `agent.plan`, `tool.start`/`tool.update`, `permission.requested`/`resolved`, `turn.*`, `session.*`, `agent.quota`, `system.notice`).
-  - Includes a built-in `cot-agent acp-echo` harness for testing without external AI accounts.
+  - Includes a built-in `cot-agent acp-echo` harness for testing without external AI accounts, which cotd offers only with `--test-agent` (the end-to-end tests pass it).
 - **Durable Outbox:** Assigns monotonically increasing sequence numbers to durable events and appends them to an on-disk JSONL outbox under `/var/lib/cot-agent/sessions`. Events are compacted only after `cotd` confirms persistence in SQLite; ephemeral deltas stream live with `seq: 0`.
 
 ### 2.4 Network Isolation, Egress Proxy & Credentials (`internal/egress`, `internal/harness`, `internal/vault`)

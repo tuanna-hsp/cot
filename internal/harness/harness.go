@@ -202,6 +202,10 @@ var builtin = []Harness{
 	},
 }
 
+// TestAgent is the ID of Echo, which answers without AI. cotd offers it
+// only with --test-agent.
+const TestAgent = "echo"
+
 // Registry is a set of harnesses keyed by ID.
 type Registry map[string]Harness
 

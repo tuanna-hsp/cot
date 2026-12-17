@@ -95,7 +95,7 @@ fresh_state() {
 COTD=
 # start_cotd ARGS...: starts cotd on the suite's state, waits for its socket.
 start_cotd() {
-  cotd --bootstrap-admin root:0 --data-dir "$DATA" ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} "$@" >>"$LOG" 2>&1 &
+  cotd --bootstrap-admin root:0 --data-dir "$DATA" --test-agent ${TRUST_BUNDLE:+--trust-bundle "$TRUST_BUNDLE"} "$@" >>"$LOG" 2>&1 &
   COTD=$!
   local _
   for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
