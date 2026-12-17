@@ -44,6 +44,7 @@ const (
 	UserManage   Action = "user.manage"
 	RunnerManage Action = "runner.manage" // invite, remove and open remote runners
 	AuditRead    Action = "audit.read"
+	SystemUpdate Action = "system.update" // see and install new releases of Cot
 	SelfRead     Action = "self.read"
 )
 
@@ -86,7 +87,7 @@ func Can(u *store.User, a Action, r Resource) error {
 			return nil
 		}
 		return deny("only the owner may do this")
-	case SecretsShared, SkillsShared, MCPShared, UserManage, RunnerManage, AuditRead:
+	case SecretsShared, SkillsShared, MCPShared, UserManage, RunnerManage, AuditRead, SystemUpdate:
 		if admin {
 			return nil
 		}

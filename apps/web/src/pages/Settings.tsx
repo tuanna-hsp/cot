@@ -1,11 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useParams } from "react-router";
 import { notifications } from "../lib/alerts";
-import { devUser, get } from "../lib/api";
+import { devUser, get, post } from "../lib/api";
 import { useMe, useUIConfig } from "../lib/hooks";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import { Button, Card, cx, inputCls, Kbd, Page, pillSelectCls } from "../components/ui";
+import { Button, Card, cx, ErrorText, inputCls, Kbd, Modal, Page, pillSelectCls, Spinner, useToast } from "../components/ui";
 import { runCommand, shortcuts } from "../lib/keys";
 import { AuditPage } from "./Audit";
 import { CredentialsPage } from "./Credentials";
@@ -167,6 +167,74 @@ export function DevSwitcher() {
   );
 }
 
+type UpdateStatus = {
+  version: string;
+  latest?: string;
+  url?: string;
+  available: boolean;
+  can_update: boolean;
+  command?: string;
+  updating?: string;
+  error?: string;
+};
+
+// Admins: the version of Cot, and an update when a newer release is out.
+function VersionRow() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [confirm, setConfirm] = useState(false);
+  const [check, setCheck] = useState(false);
+  const start = useMutation({
+    mutationFn: () => post<UpdateStatus>("/system/update"),
+    onSuccess: (d) => { qc.setQueryData(["update", check], d); setConfirm(false); },
+  });
+  const q = useQuery({
+    queryKey: ["update", check],
+    queryFn: () => get<UpdateStatus>(`/system/update${check ? "?check=1" : ""}`),
+    // While cotd restarts into the new version, ask until it answers with it.
+    refetchInterval: (q) => (q.state.data?.updating ? 3000 : false),
+    retry: () => !!start.data?.updating,
+  });
+  const st = q.data;
+  const done = !!st && !st.updating && !!start.data?.updating && st.version === start.data.updating;
+  useEffect(() => {
+    if (done) { toast(`Updated to ${st!.version}`); setTimeout(() => location.reload(), 800); }
+  }, [done]);
+  if (!st) return null;
+  const source = !/^v\d+\.\d+\.\d+$/.test(st.version);
+  const hint = st.updating ? `Updating to ${st.updating}. Cot restarts when it is done, in a minute or two.`
+    : source ? "Built from source: update it with git."
+    : st.error ? st.error
+    : st.available ? <>{st.latest} is out{st.url && <>: <a className="underline" href={st.url} target="_blank" rel="noreferrer">what's new</a></>}.{!st.can_update && " On the machine that runs Cot, run:"}</>
+    : "Up to date.";
+  return (
+    <>
+      <Row label={`Version ${st.version}`} hint={hint}>
+        {st.updating ? <Spinner />
+          : st.available && st.can_update ? <Button size="sm" variant="primary" onClick={() => setConfirm(true)}>Update to {st.latest}</Button>
+          : !source && <Button size="sm" busy={q.isFetching} onClick={() => (check ? q.refetch() : setCheck(true))}>Check again</Button>}
+      </Row>
+      {st.available && !st.can_update && st.command && (
+        <div className="px-4 pb-3.5">
+          <pre className="overflow-x-auto rounded-tile bg-machine px-3 py-2.5 text-code text-machine-ink shadow-machine">{st.command}</pre>
+        </div>
+      )}
+      {confirm && (
+        <Modal title={`Update Cot to ${st.latest}?`} onClose={() => setConfirm(false)}>
+          <div className="space-y-4">
+            <p>Cot restarts when the update is installed, which takes a minute or two. Sessions keep running, and this page reconnects. Runners on other machines update with the installer there.</p>
+            <ErrorText error={start.error} />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" data-autofocus onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button variant="primary" busy={start.isPending} onClick={() => start.mutate()}>Update</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function RunningRow() {
   const q = useQuery({ queryKey: ["quota"], queryFn: () => get<{ running: number; max_running: number }>("/quota") });
   if (!q.data) return null;
@@ -187,6 +255,7 @@ export function GeneralSettings() {
         <Card className="divide-y divide-line">
           <Row label="Theme" hint="In this browser. System follows your computer's light or dark mode."><ThemeSelect /></Row>
           <NotifySwitch />
+          {u?.role === "admin" && <VersionRow />}
           <Row label="Keyboard shortcuts" hint={<>Most actions have a key; hover over a button to see it. <Kbd keys={shortcuts.palette.keys} /> finds the rest.</>}>
             <Button size="sm" onClick={() => runCommand("help")}>Show all</Button>
           </Row>

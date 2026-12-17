@@ -77,6 +77,11 @@ type Service struct {
 	BaseImage string
 	// Version is cotd's release, such as v0.1.0 ("dev" when built from source).
 	Version string
+	// Updater installs a release on this box and restarts cotd; nil if cotd
+	// cannot. ReleasesAPI replaces GitHub's API in tests.
+	Updater     func(ctx context.Context, version string) error
+	ReleasesAPI string
+	updates     updates
 
 	liveOnce    sync.Once
 	live        *live

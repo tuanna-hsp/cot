@@ -18,15 +18,21 @@ want="$*"
 tmp=$(mktemp -d /var/tmp/cot-agents.XXXXXX) # /tmp is in memory
 trap 'rm -rf "$tmp"' EXIT
 
-# A new environment may still be waiting for its network.
-for _ in $(seq 30); do getent hosts nodejs.org >/dev/null && break; sleep 1; done
+# A new environment may still be waiting for its network. It can get IPv6
+# from the bridge, and so answers from DNS, before its IPv4 lease: wait for
+# an IPv4 default route too, since the bridge may give no way out over IPv6.
+for _ in $(seq 60); do
+  awk '$2 == "00000000" { found = 1 } END { exit !found }' /proc/net/route 2>/dev/null &&
+    getent hosts nodejs.org >/dev/null && break
+  sleep 1
+done
 
 missing=
 for c in curl git; do command -v "$c" >/dev/null || missing="$missing $c"; done
 if [ -n "$missing" ]; then
   command -v apt-get >/dev/null || { echo "this image has no apt-get and lacks:$missing" >&2; exit 1; }
-  apt-get update -qq
-  apt-get install -y -qq ca-certificates $missing >/dev/null
+  apt-get -o Acquire::Retries=3 update -qq
+  apt-get -o Acquire::Retries=3 install -y -qq ca-certificates $missing >/dev/null
 fi
 
 if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null; then

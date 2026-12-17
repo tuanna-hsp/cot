@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -195,6 +196,7 @@ func run(log *slog.Logger, cfg config) error {
 		GitHub: github.Client{BaseURL: os.Getenv("COT_GITHUB_API")},
 	}
 	runners.Locate = svc.LocateRef
+	svc.Updater = selfUpdater(log)
 	// cotd's tailnet node may be in this process only (tsnet), so runners
 	// are dialed through it once it is up.
 	var tsDial atomic.Pointer[remote.Dialer]
@@ -463,4 +465,42 @@ func servePublic(ctx context.Context, log *slog.Logger, cfg config, st *store.St
 	}()
 	log.Info("serving Cot for a proxy, with Google sign-in", "listen", ln.Addr().String(), "url", cfg.publicURL)
 	return nil
+}
+
+// updateScript fetches a release's installer, checks it against the
+// release's checksums and runs it, which keeps every setting and restarts
+// cotd. $1 is the version.
+const updateScript = `set -euo pipefail
+d=$(mktemp -d /var/tmp/cot-update.XXXXXX)
+trap 'rm -rf "$d"' EXIT
+cd "$d"
+url=https://github.com/` + service.ReleaseRepo + `/releases/download/$1
+curl -fsSL --retry 3 -o install.sh "$url/install.sh"
+curl -fsSL --retry 3 -o SHA256SUMS "$url/SHA256SUMS"
+grep ' install.sh$' SHA256SUMS | sha256sum -c --quiet -
+bash install.sh --yes --version "$1"`
+
+// selfUpdater updates Cot from the UI. Only a released cotd that runs as
+// root under systemd can: the installer runs in a unit of its own, so that
+// it outlives cotd, which it restarts.
+func selfUpdater(log *slog.Logger) func(context.Context, string) error {
+	if !service.ReleaseVersion.MatchString(version) || os.Geteuid() != 0 || os.Getenv("INVOCATION_ID") == "" {
+		return nil
+	}
+	if _, err := exec.LookPath("systemd-run"); err != nil {
+		return nil
+	}
+	return func(ctx context.Context, to string) error {
+		if !service.ReleaseVersion.MatchString(to) {
+			return fmt.Errorf("%q is not a version", to)
+		}
+		unit := "cot-update-" + strings.TrimPrefix(to, "v")
+		out, err := exec.CommandContext(ctx, "systemd-run", "--unit", unit, "--collect", "--quiet",
+			"--description", "Update Cot to "+to, "/bin/bash", "-c", updateScript, "bash", to).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		}
+		log.Info("updating Cot", "to", to, "unit", unit, "logs", "journalctl -u "+unit)
+		return nil
+	}
 }

@@ -65,7 +65,7 @@ Sessions keep running while the phone is away. When you open one, its whole thre
 
 ## Look after it
 
-- **Upgrade:** run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`, with `-s -- --yes` to skip the question). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
+- **Upgrade:** an admin sees new releases in Settings → General, under Version, and **Update** installs one on the machine that runs Cot and restarts it (its log: `journalctl -u cot-update-<version>`). Or run the install command again (`curl -fsSL https://github.com/tuanna-hsp/cot/releases/latest/download/install.sh | sudo bash`, with `-s -- --yes` to skip the question). It keeps `/etc/cot/cotd.env`, and on a runner its join. Upgrade the runners too, so that they run the same release as Cot. `cot version` and `cotd --version` say which one is installed; add `-s -- --version v0.1.0` for a given one.
 - **Uninstall:** the same command with `-s -- --uninstall`. It keeps the data and the sandboxes.
 - **Back up** `/var/lib/cot` (database, credentials and the device's Tailscale key) and, in a different place, `/etc/cot/secrets.key`. Without that key, saved secrets cannot be read. Sessions and environments are in Incus and need a backup of their own.
 - **Add a teammate:** `cot user add bob --tailscale-login bob@example.com` (or `--unix-uid 1001` for a local account, or `--email bob@example.com` in cloud mode). A Unix account on the box is not needed for Tailscale or Google sign-in.

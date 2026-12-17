@@ -48,7 +48,8 @@ func (s *Service) Login(ctx context.Context, actor *store.User, harnessID string
 		ctx, cancel := context.WithTimeout(ctx, loginTTL)
 		defer cancel()
 		say := func(format string, a ...any) {
-			fmt.Fprintf(stream, "\x1b[2m"+strings.ReplaceAll(format, "\n", "\r\n")+"\x1b[0m", a...)
+			// Errors inserted here have lines of their own too.
+			fmt.Fprint(stream, "\x1b[2m"+strings.ReplaceAll(fmt.Sprintf(format, a...), "\n", "\r\n")+"\x1b[0m")
 		}
 		say("Starting a sandbox for the sign-in (the first one installs %s, which takes a minute)…\n", h.DisplayName)
 		if err := s.freeSlot(ctx, actor, ""); err != nil {

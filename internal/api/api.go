@@ -209,6 +209,12 @@ func (s *Server) Handler() http.Handler {
 		}
 		return svc.Harnesses.List(), nil
 	}))
+	m.HandleFunc("GET "+v+"/system/update", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.GetUpdate(r.Context(), u, r.URL.Query().Get("check") != "")
+	}))
+	m.HandleFunc("POST "+v+"/system/update", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.StartUpdate(r.Context(), u)
+	}))
 	m.HandleFunc("GET "+v+"/audit", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		return svc.ListAudit(r.Context(), u, n)

@@ -49,7 +49,7 @@ const phrases: Record<string, string> = {
   "skill.delete": "Deleted a skill", "skill.set": "Saved a skill",
   "user.add": "Added a user", "user.offboard.start": "Started offboarding", "user.offboard.done": "Finished offboarding",
   "user.set_max_running": "Changed a session limit", "user.set_role": "Changed a role", "user.set_tailscale_login": "Changed a Tailscale login", "user.set_signin_email": "Changed a Google account",
-  "auth.signin": "Signed in", "auth.signout": "Signed out",
+  "auth.signin": "Signed in", "auth.signout": "Signed out", "system.update": "Updated Cot",
 };
 const phrase = (a: string) => phrases[a] ?? (a.charAt(0).toUpperCase() + a.slice(1)).replace(/[._]/g, " ");
 const kind = (a: string) => a.split(".")[0];
