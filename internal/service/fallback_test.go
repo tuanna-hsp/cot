@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,5 +187,36 @@ func TestLimitFailure(t *testing.T) {
 	}
 	if !limitFailure(proto.TurnPayload{Code: -32003, Error: "Quota exceeded"}) {
 		t.Error("the ACP quota error")
+	}
+}
+
+// An agent is used up only when none of its pools can serve it.
+func TestUsedUpPools(t *testing.T) {
+	e := fallbackEnv(t)
+	ctx := context.Background()
+	soon := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	plan := func(pct int) string {
+		return `{"poolId":"plan","label":"Plan usage","state":"available","meters":[{"meterId":"five_hour","label":"5-hour limit","usedPercent":` +
+			strconv.Itoa(pct) + `,"resetsAt":"` + soon + `","status":"ok"},{"meterId":"seven_day","label":"Weekly limit","usedPercent":66,"resetsAt":"` + soon + `","status":"ok"}]}`
+	}
+	extra := func(state, status string) string {
+		return `{"poolId":"extra_usage","label":"Extra usage","state":"` + state + `","meters":[{"meterId":"monthly_cap","label":"Monthly spend limit","status":"` + status + `"}]}`
+	}
+	for _, c := range []struct {
+		name, pools, label string
+	}{
+		// What Claude Code reported when Cot wrongly switched away from it.
+		{"plan left, extra usage spent", plan(12) + "," + extra("exhausted", "exceeded"), ""},
+		{"plan spent, extra usage left", plan(100) + "," + extra("available", "ok"), ""},
+		{"plan spent, extra usage off", plan(100) + "," + extra("unavailable", "ok"), "5-hour limit"},
+		{"both spent", plan(100) + "," + extra("exhausted", "exceeded"), "5-hour limit"},
+		{"plan left", plan(50), ""},
+	} {
+		if err := e.svc.Store.SetAgentQuota(ctx, e.alice.ID, "echo", json.RawMessage("["+c.pools+"]")); err != nil {
+			t.Fatal(err)
+		}
+		if label, out := e.svc.usedUp(ctx, e.alice.ID, "echo"); label != c.label || out != (c.label != "") {
+			t.Errorf("%s: %q %v", c.name, label, out)
+		}
 	}
 }

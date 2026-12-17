@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { get, type AuthStatus, type ConfigOption, type Harness, type Mode, type Usage } from "../lib/api";
+import { get, type AuthStatus, type ConfigOption, type Harness, type Mode, type QuotaMeter, type Usage } from "../lib/api";
 import { Button, Chevron, cx, inputCls, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
 import { meters, resets } from "./PlanLimits";
@@ -24,10 +24,18 @@ export function useAgents() {
   const status = (id: string) => auth.data?.find((a) => a.id === id);
   const all = (harnesses.data ?? []).filter((h) => h.acp_command?.length);
   const ready = all.filter((h) => h.strategy === "none" || h.optional || !!status(h.id)?.connection);
+  // Used up only when none of the agent's pools, such as its plan and extra
+  // usage beyond it, can serve it. As cotd decides.
   const limit = (id: string) => {
-    const m = meters(status(id)).reduce<ReturnType<typeof meters>[number] | undefined>((b, m) => (!b || (m.usedPercent ?? 0) > (b.usedPercent ?? 0) ? m : b), undefined);
-    const out = !!m && (m.status === "exceeded" || (m.usedPercent ?? 0) >= 100) && (!m.resetsAt || Date.parse(m.resetsAt) > Date.now());
-    const note = out ? `Limit reached · ${resets(m!.resetsAt)}` : m ? `${m.label ?? "Limit"} ${Math.round(m.usedPercent!)}%` : "";
+    const a = status(id);
+    const m = meters(a).reduce<ReturnType<typeof meters>[number] | undefined>((b, m) => (!b || (m.usedPercent ?? 0) > (b.usedPercent ?? 0) ? m : b), undefined);
+    const fresh = !!a?.quota && Date.now() - Date.parse(a.quota.updated_at) < 5 * 3600_000;
+    const spent = (m: QuotaMeter) => (m.status === "exceeded" || (m.usedPercent ?? 0) >= 100) && (m.resetsAt ? Date.parse(m.resetsAt) > Date.now() : fresh);
+    const pools = (a?.quota?.pools ?? []).filter((p) => p.state !== "unavailable");
+    const outs = pools.map((p) => p.meters.find(spent) ?? (p.state === "exhausted" && fresh ? { meterId: "", label: p.label } : undefined));
+    const out = pools.length > 0 && outs.every(Boolean);
+    const at = outs.find((o) => o?.resetsAt)?.resetsAt;
+    const note = out ? `Limit reached${at ? ` · ${resets(at)}` : ""}` : m ? `${m.label ?? "Limit"} ${Math.round(m.usedPercent!)}%` : "";
     return { m, out, note };
   };
   return { all, ready, limit, loading: harnesses.isLoading || auth.isLoading };

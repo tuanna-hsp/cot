@@ -95,13 +95,16 @@ type quotaMeter struct {
 }
 
 // usedUp returns the limit of a user's agent that is used up for now, by its
-// last report: "" and false if there is none.
+// last report: "" and false if there is none. An agent reports a pool per way
+// it can be paid for, such as its plan and extra usage beyond the plan; it is
+// used up only when none of them can serve it.
 func (s *Service) usedUp(ctx context.Context, userID, harnessID string) (string, bool) {
 	qs, err := s.Store.ListAgentQuotas(ctx, userID)
 	if err != nil || qs[harnessID] == nil {
 		return "", false
 	}
 	var pools []struct {
+		Label  string       `json:"label"`
 		State  string       `json:"state"`
 		Meters []quotaMeter `json:"meters"`
 	}
@@ -109,23 +112,37 @@ func (s *Service) usedUp(ctx context.Context, userID, harnessID string) (string,
 		return "", false
 	}
 	updated, _ := time.Parse(time.RFC3339Nano, qs[harnessID].UpdatedAt)
+	// A limit that says when it resets is used up until then; one that does
+	// not, for a few hours after the report.
+	current := func(m quotaMeter) bool {
+		if t, err := time.Parse(time.RFC3339, m.ResetsAt); err == nil {
+			return time.Now().Before(t)
+		}
+		return m.ResetsAt == "" && time.Since(updated) < 5*time.Hour
+	}
+	label := ""
 	for _, p := range pools {
 		if p.State == "unavailable" {
-			continue
+			continue // not set up, such as extra usage that is off
 		}
+		out := ""
 		for _, m := range p.Meters {
-			if m.Status != "exceeded" && (m.UsedPercent == nil || *m.UsedPercent < 100) {
-				continue
+			if (m.Status == "exceeded" || m.UsedPercent != nil && *m.UsedPercent >= 100) && current(m) {
+				out = m.Label
+				break
 			}
-			// A limit that says when it resets is used up until then; one that
-			// does not, for a few hours after the report.
-			if t, err := time.Parse(time.RFC3339, m.ResetsAt); err == nil && time.Now().Before(t) ||
-				m.ResetsAt == "" && time.Since(updated) < 5*time.Hour {
-				return m.Label, true
-			}
+		}
+		if out == "" && p.State == "exhausted" && time.Since(updated) < 5*time.Hour {
+			out = p.Label
+		}
+		if out == "" {
+			return "", false // this pool still serves the agent
+		}
+		if label == "" {
+			label = out
 		}
 	}
-	return "", false
+	return label, label != ""
 }
 
 // limitLabel names the limit a failed turn ran into, from the error's data
