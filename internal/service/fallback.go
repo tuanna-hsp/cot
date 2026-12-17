@@ -22,37 +22,49 @@ import (
 // sending that turn's message again. Without a list, sessions wait.
 
 // FallbackAgents returns the actor's fallback agents, in order.
-func (s *Service) FallbackAgents(ctx context.Context, actor *store.User) ([]string, error) {
+func (s *Service) FallbackAgents(ctx context.Context, actor *store.User) ([]store.FallbackAgent, error) {
 	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
 		return nil, err
 	}
-	ids, err := s.Store.FallbackAgents(ctx, actor.ID)
-	if ids == nil {
-		ids = []string{}
+	list, err := s.Store.FallbackAgents(ctx, actor.ID)
+	if list == nil {
+		list = []store.FallbackAgent{}
 	}
-	return ids, err
+	return list, err
 }
 
 // SetFallbackAgents replaces the actor's fallback agents; none means wait.
-func (s *Service) SetFallbackAgents(ctx context.Context, actor *store.User, ids []string) ([]string, error) {
+// Each may name option values to start with, such as a model; the agent
+// checks them when it starts.
+func (s *Service) SetFallbackAgents(ctx context.Context, actor *store.User, list []store.FallbackAgent) ([]store.FallbackAgent, error) {
 	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
 		return nil, err
 	}
-	if len(ids) > 10 {
+	if len(list) > 10 {
 		return nil, invalid("list at most 10 agents")
 	}
-	for i, id := range ids {
-		if _, err := s.agentHarness(id); err != nil {
+	ids := make([]string, len(list))
+	for i, f := range list {
+		if _, err := s.agentHarness(f.ID); err != nil {
 			return nil, err
 		}
-		if slices.Contains(ids[:i], id) {
-			return nil, invalid("%s is in the list twice", id)
+		if slices.Contains(ids[:i], f.ID) {
+			return nil, invalid("%s is in the list twice", f.ID)
+		}
+		ids[i] = f.ID
+		if len(f.Config) > 5 {
+			return nil, invalid("choose at most 5 options for %s", f.ID)
+		}
+		for k, v := range f.Config {
+			if k == "" || len(k) > 100 || v == "" || len(v) > 200 {
+				return nil, invalid("the options of %s are not valid", f.ID)
+			}
 		}
 	}
-	if err := s.Store.SetFallbackAgents(ctx, actor.ID, ids); err != nil {
+	if err := s.Store.SetFallbackAgents(ctx, actor.ID, list); err != nil {
 		return nil, err
 	}
-	s.Audit.Record(ctx, actor.ID, "fallback.set", "user", actor.ID, map[string]any{"agents": ids})
+	s.Audit.Record(ctx, actor.ID, "fallback.set", "user", actor.ID, map[string]any{"agents": list})
 	return s.FallbackAgents(ctx, actor)
 }
 
@@ -148,23 +160,53 @@ func (s *Service) signedIn(ctx context.Context, userID string, h harness.Harness
 	return err == nil && slices.ContainsFunc(conns, func(c *store.AuthConnection) bool { return c.HarnessID == h.ID })
 }
 
+// fallback is the agent that continues a session, and the option values it
+// starts with.
+type fallback struct {
+	harness.Harness
+	config map[string]string
+}
+
 // fallbackAgent picks the agent that continues for a user's agent current:
 // the first in their list that is signed in and has not run out itself.
-func (s *Service) fallbackAgent(ctx context.Context, userID, current string) (harness.Harness, bool) {
-	ids, err := s.Store.FallbackAgents(ctx, userID)
+func (s *Service) fallbackAgent(ctx context.Context, userID, current string) (fallback, bool) {
+	list, err := s.Store.FallbackAgents(ctx, userID)
 	if err != nil {
-		return harness.Harness{}, false
+		return fallback{}, false
 	}
-	for _, id := range ids {
-		h, err := s.agentHarness(id)
-		if err != nil || id == current || !s.signedIn(ctx, userID, h) {
+	for _, f := range list {
+		h, err := s.agentHarness(f.ID)
+		if err != nil || f.ID == current || !s.signedIn(ctx, userID, h) {
 			continue
 		}
-		if _, out := s.usedUp(ctx, userID, id); !out {
-			return h, true
+		if _, out := s.usedUp(ctx, userID, f.ID); !out {
+			return fallback{h, f.Config}, true
 		}
 	}
-	return harness.Harness{}, false
+	return fallback{}, false
+}
+
+// switchToFallback switches session e to agent f with its chosen options,
+// which win over what the agent had before in this session.
+func (s *Service) switchToFallback(ctx context.Context, owner *store.User, x *store.Sandbox, e *store.Session, f fallback, why proto.AgentSwitchedPayload) error {
+	if err := s.switchLocked(ctx, owner, x, e, f.ID, why); err != nil {
+		return err
+	}
+	if len(f.config) == 0 {
+		return nil
+	}
+	n, err := s.Store.GetSession(ctx, e.ID)
+	if err != nil {
+		return err
+	}
+	picks := map[string]string{}
+	for k, v := range n.Picks {
+		picks[k] = v
+	}
+	for k, v := range f.config {
+		picks[k] = v
+	}
+	return s.Store.UpdateSession(ctx, e.ID, store.SessionUpdate{Picks: picks})
 }
 
 // avoidLimit switches session e to a fallback agent before a message if its
@@ -182,7 +224,7 @@ func (s *Service) avoidLimit(ctx context.Context, owner *store.User, x *store.Sa
 	if !ok {
 		return e
 	}
-	if err := s.switchLocked(ctx, owner, x, e, h.ID, proto.AgentSwitchedPayload{Reason: "limit", Limit: label}); err != nil {
+	if err := s.switchToFallback(ctx, owner, x, e, h, proto.AgentSwitchedPayload{Reason: "limit", Limit: label}); err != nil {
 		s.Log.Warn("switch to fallback agent", "session", e.ID, "err", err)
 		return e
 	}
@@ -216,7 +258,7 @@ func (s *Service) retryElsewhere(ctx context.Context, e *store.Session, p proto.
 		return false
 	}
 	why := proto.AgentSwitchedPayload{Reason: "limit", Limit: s.limitLabel(ctx, owner.ID, e.HarnessID, p.Data), Resent: true}
-	if err := s.switchLocked(ctx, owner, x, e, h.ID, why); err != nil {
+	if err := s.switchToFallback(ctx, owner, x, e, h, why); err != nil {
 		s.Log.Warn("switch to fallback agent", "session", e.ID, "err", err)
 		return false
 	}

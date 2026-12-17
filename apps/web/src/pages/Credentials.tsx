@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { del, get, post, put, type AuthStatus } from "../lib/api";
+import { del, get, post, put, type AuthStatus, type HarnessOptions } from "../lib/api";
 import { BrandIcon } from "../components/BrandIcon";
 import { PlanMeters } from "../components/PlanLimits";
 import { Terminal } from "../components/Terminal";
-import { useAgents } from "../components/Options";
-import { Badge, barCls, Button, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
+import { modelChoices, useAgents } from "../components/Options";
+import { Badge, barCls, Button, quietSelectCls, ConfirmModal, ErrorText, Inline, inputCls, menuItemCls, Modal, Page, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 
 type Conn = NonNullable<AuthStatus["connection"]>;
 
@@ -183,14 +183,19 @@ export function CredentialsPage() {
   );
 }
 
-// Which agents continue a session when its agent's plan limit runs out.
+type FallbackAgent = { id: string; config?: Record<string, string> };
+
+// Which agents continue a session when its agent's plan limit runs out, and
+// on which model.
 function Fallback() {
   const qc = useQueryClient();
   const toast = useToast();
   const { all, ready, limit, loading } = useAgents();
-  const q = useQuery({ queryKey: ["fallback"], queryFn: () => get<string[]>("/fallback") });
+  const q = useQuery({ queryKey: ["fallback"], queryFn: () => get<FallbackAgent[]>("/fallback") });
+  // The models of agents the user has run; others start on their own default.
+  const known = useQuery({ queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options") });
   const save = useMutation({
-    mutationFn: (agents: string[]) => put<string[]>("/fallback", { agents }),
+    mutationFn: (agents: FallbackAgent[]) => put<FallbackAgent[]>("/fallback", { agents }),
     onSuccess: (list) => qc.setQueryData(["fallback"], list),
     onError: (e) => toast((e as Error).message, "error"),
   });
@@ -199,7 +204,7 @@ function Fallback() {
   const list = save.isPending ? save.variables : q.data ?? [];
   const continuing = choosing || list.length > 0;
   const name = (id: string) => all.find((h) => h.id === id)?.display_name ?? id;
-  const addable = ready.filter((h) => !list.includes(h.id));
+  const addable = ready.filter((h) => !list.some((f) => f.id === h.id));
   const move = (i: number, by: number) => {
     const next = list.slice();
     [next[i], next[i + by]] = [next[i + by], next[i]];
@@ -208,7 +213,7 @@ function Fallback() {
   const iconCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-30";
   return (
     <section className="mt-8" aria-labelledby="fallback-title">
-      <h2 id="fallback-title" className="text-label">When a limit runs out</h2>
+      <h2 id="fallback-title" className="text-title">When a limit runs out</h2>
       <p className="mt-0.5 mb-3 text-caption text-ink-soft">Continue with another agent when one's plan limit is used up. Sessions and automations both follow this.</p>
       <ErrorText error={q.error} />
       <div className="space-y-2">
@@ -222,22 +227,33 @@ function Fallback() {
         </label>
       </div>
       {continuing && (
-        <div className="mt-2 ml-6 max-w-md">
+        <div className="mt-2 ml-6 max-w-lg">
           {list.length > 0 && (
             <ol className="mb-2 rounded-tile bg-raised shadow-hairline">
-              {list.map((id, i) => {
+              {list.map((f, i) => {
+                const id = f.id;
                 const signedIn = ready.some((h) => h.id === id);
                 const { out, note } = limit(id);
+                const models = modelChoices(known.data?.[id]?.config);
+                const model = models && f.config?.[models.id];
+                const setModel = (v: string) => save.mutate(list.map((x) => x === f ? { id, config: v ? { [models!.id]: v } : undefined } : x));
                 return (
                   <li key={id} className="flex items-center gap-2.5 border-b border-line py-1.5 pr-1.5 pl-3 last:border-b-0">
                     <span className="w-4 text-caption text-ink-soft tabular-nums">{i + 1}.</span>
                     <BrandIcon id={id} name={name(id)} size="sm" />
                     <span className="min-w-0 flex-1 truncate">{name(id)}</span>
                     {!signedIn ? <span className="text-caption text-warning-text">Not signed in</span>
-                      : note && <span className={out ? "text-caption text-danger-text" : "text-caption text-ink-soft tabular-nums"}>{note}</span>}
+                      : out && <span className="text-caption text-danger-text">{note}</span>}
+                    {models && (
+                      <select aria-label={`Model of ${name(id)}`} className={quietSelectCls} value={model ?? ""} disabled={save.isPending} onChange={(e) => setModel(e.target.value)}>
+                        <option value="">Default model</option>
+                        {models.choices.map((c) => <option key={c.value} value={c.value}>{c.name}</option>)}
+                        {model && !models.choices.some((c) => c.value === model) && <option value={model}>{model}</option>}
+                      </select>
+                    )}
                     <button type="button" className={iconCls} aria-label={`Move ${name(id)} up`} disabled={i === 0 || save.isPending} onClick={() => move(i, -1)}>↑</button>
                     <button type="button" className={iconCls} aria-label={`Move ${name(id)} down`} disabled={i === list.length - 1 || save.isPending} onClick={() => move(i, 1)}>↓</button>
-                    <button type="button" className={iconCls} aria-label={`Remove ${name(id)}`} disabled={save.isPending} onClick={() => save.mutate(list.filter((x) => x !== id))}>✕</button>
+                    <button type="button" className={iconCls} aria-label={`Remove ${name(id)}`} disabled={save.isPending} onClick={() => save.mutate(list.filter((x) => x !== f))}>✕</button>
                   </li>
                 );
               })}
@@ -245,7 +261,7 @@ function Fallback() {
           )}
           {addable.length > 0 ? (
             <select aria-label="Add an agent" className={inputCls.replace("w-full", "w-auto")} value="" disabled={save.isPending}
-              onChange={(e) => e.target.value && save.mutate([...list, e.target.value])}>
+              onChange={(e) => e.target.value && save.mutate([...list, { id: e.target.value }])}>
               <option value="">+ Add an agent</option>
               {addable.map((h) => <option key={h.id} value={h.id}>{h.display_name}</option>)}
             </select>

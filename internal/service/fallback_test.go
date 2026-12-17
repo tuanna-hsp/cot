@@ -21,6 +21,23 @@ func fallbackEnv(t *testing.T) *env {
 	return e
 }
 
+// agents makes a fallback list without options.
+func agents(ids ...string) []store.FallbackAgent {
+	l := make([]store.FallbackAgent, len(ids))
+	for i, id := range ids {
+		l[i] = store.FallbackAgent{ID: id}
+	}
+	return l
+}
+
+func names(l []store.FallbackAgent) string {
+	ids := make([]string, len(l))
+	for i, f := range l {
+		ids[i] = f.ID
+	}
+	return strings.Join(ids, ",")
+}
+
 // allow answers the next permission request of a session.
 func allow(t *testing.T, e *env, id string, after int64) {
 	t.Helper()
@@ -38,12 +55,13 @@ func TestFallbackSetting(t *testing.T) {
 	if got, err := e.svc.FallbackAgents(ctx, e.alice); err != nil || len(got) != 0 {
 		t.Fatalf("by default sessions wait: %v %v", got, err)
 	}
-	for _, bad := range [][]string{{"nope"}, {"gh"}, {"echo2", "echo2"}} {
+	for _, bad := range [][]store.FallbackAgent{agents("nope"), agents("gh"), agents("echo2", "echo2"), {{ID: "echo2", Config: map[string]string{"model": ""}}}} {
 		if _, err := e.svc.SetFallbackAgents(ctx, e.alice, bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
-	if got, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo2", "echo"}); err != nil || strings.Join(got, ",") != "echo2,echo" {
+	set := []store.FallbackAgent{{ID: "echo2", Config: map[string]string{"model": "large"}}, {ID: "echo"}}
+	if got, err := e.svc.SetFallbackAgents(ctx, e.alice, set); err != nil || names(got) != "echo2,echo" || got[0].Config["model"] != "large" {
 		t.Fatalf("set: %v %v", got, err)
 	}
 	if got, _ := e.svc.FallbackAgents(ctx, e.bob); len(got) != 0 {
@@ -84,7 +102,7 @@ func TestFallbackAfterLimit(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	// With one, a message switches first: no turn is lost.
-	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo2"}); err != nil {
+	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, []store.FallbackAgent{{ID: "echo2", Config: map[string]string{"model": "large"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.Prompt(ctx, e.alice, s.ID, "carry on"); err != nil {
@@ -100,12 +118,16 @@ func TestFallbackAfterLimit(t *testing.T) {
 	if !strings.Contains(string(msg.Payload), "cot-handover") || !strings.Contains(string(msg.Payload), "carry on") {
 		t.Fatalf("Echo Two got: %s", msg.Payload)
 	}
+	// It runs on the model chosen for it.
+	if got, _ := e.svc.Store.GetSession(ctx, s.ID); got.Picks["model"] != "large" {
+		t.Fatalf("picks after the switch: %v", got.Picks)
+	}
 }
 
 func TestFallbackRetriesFailedTurn(t *testing.T) {
 	e := fallbackEnv(t)
 	ctx := context.Background()
-	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, []string{"echo", "echo2"}); err != nil {
+	if _, err := e.svc.SetFallbackAgents(ctx, e.alice, agents("echo", "echo2")); err != nil {
 		t.Fatal(err)
 	}
 	s, err := e.svc.StartSession(ctx, e.alice, StartSessionReq{Environment: "myapp", Harness: "echo", ModeID: "yolo", Prompt: "use up the limit now"})

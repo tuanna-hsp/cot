@@ -75,6 +75,13 @@ function flat(o: ConfigOption): Choice[] {
   return (o.options ?? []).flatMap((x) => ("options" in x ? x.options : [x])).map(plain);
 }
 
+// The models an agent offers, by what it last said: its option and choices.
+// Its own "Default" choice is left out: not choosing one means the same.
+export function modelChoices(config?: ConfigOption[]) {
+  const o = choosable(config).find((o) => o.category === "model");
+  return o ? { id: o.id, choices: flat(o).filter((c) => !/^default/i.test(c.name)) } : undefined;
+}
+
 // "Default (recommended)" does not say which model it is; its description does.
 function modelName({ name, value, choices }: { name: string; value: string; choices: Choice[] }) {
   const about = choices.find((c) => c.value === value)?.description?.split(" · ")[0];

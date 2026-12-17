@@ -215,3 +215,19 @@ func TestAuditAppendOnly(t *testing.T) {
 		t.Fatalf("audit: %v %v", evs, err)
 	}
 }
+
+func TestFallbackAgentsOldList(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if err := s.CreateUser(ctx, &User{ID: "alice", Role: RoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	// Saved before agents had options: a list of ids.
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents='["codex","claude"]' WHERE id='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.FallbackAgents(ctx, "alice")
+	if err != nil || len(got) != 2 || got[0].ID != "codex" || got[1].ID != "claude" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

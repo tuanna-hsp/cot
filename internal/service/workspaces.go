@@ -105,7 +105,7 @@ func (s *Service) StartSession(ctx context.Context, actor *store.User, req Start
 	if label, out := s.usedUp(ctx, actor.ID, h.ID); out {
 		if f, ok := s.fallbackAgent(ctx, actor.ID, h.ID); ok {
 			fellBack = &proto.AgentSwitchedPayload{From: h.ID, To: f.ID, Reason: "limit", Limit: label}
-			h, req.ModeID, req.Config = f, "", nil // the choices were for the other agent
+			h, req.ModeID, req.Config = f.Harness, "", f.config // the choices were for the other agent
 		}
 	}
 	if req.Prompt, err = checkMessage(req.Prompt, req.Images); err != nil {

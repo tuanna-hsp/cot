@@ -1048,25 +1048,38 @@ type AgentQuota struct {
 	UpdatedAt string          `json:"updated_at"`
 }
 
+// FallbackAgent is an agent that continues a user's sessions when a limit
+// runs out, with the option values it starts with, such as its model.
+type FallbackAgent struct {
+	ID     string            `json:"id"`
+	Config map[string]string `json:"config,omitempty"`
+}
+
 // FallbackAgents returns the agents that continue a user's sessions when a
 // limit runs out, in order.
-func (s *Store) FallbackAgents(ctx context.Context, userID string) ([]string, error) {
+func (s *Store) FallbackAgents(ctx context.Context, userID string) ([]FallbackAgent, error) {
 	var raw string
 	if err := s.db.QueryRowContext(ctx, `SELECT fallback_agents FROM users WHERE id=?`, userID).Scan(&raw); err != nil {
 		return nil, mapErr(err)
 	}
-	var ids []string
-	if raw != "" {
+	var list []FallbackAgent
+	if raw != "" && json.Unmarshal([]byte(raw), &list) != nil {
+		// Saved before agents had options: a list of ids.
+		var ids []string
 		_ = json.Unmarshal([]byte(raw), &ids)
+		list = nil
+		for _, id := range ids {
+			list = append(list, FallbackAgent{ID: id})
+		}
 	}
-	return ids, nil
+	return list, nil
 }
 
 // SetFallbackAgents replaces them; none means wait.
-func (s *Store) SetFallbackAgents(ctx context.Context, userID string, ids []string) error {
+func (s *Store) SetFallbackAgents(ctx context.Context, userID string, list []FallbackAgent) error {
 	raw := ""
-	if len(ids) > 0 {
-		b, _ := json.Marshal(ids)
+	if len(list) > 0 {
+		b, _ := json.Marshal(list)
 		raw = string(b)
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents=? WHERE id=?`, raw, userID)

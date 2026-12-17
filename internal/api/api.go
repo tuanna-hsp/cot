@@ -437,7 +437,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	m.HandleFunc("PUT "+v+"/fallback", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		var req struct {
-			Agents []string `json:"agents"`
+			Agents []store.FallbackAgent `json:"agents"`
 		}
 		if err := decode(r, &req); err != nil {
 			return nil, err
