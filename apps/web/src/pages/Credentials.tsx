@@ -184,6 +184,8 @@ export function CredentialsPage() {
 }
 
 type FallbackAgent = { id: string; config?: Record<string, string> };
+// on: continue with agents; off: wait, keeping the list for later.
+type FallbackSetting = { on: boolean; agents: FallbackAgent[] };
 
 // Which agents continue a session when its agent's plan limit runs out, and
 // on which model.
@@ -191,24 +193,25 @@ function Fallback() {
   const qc = useQueryClient();
   const toast = useToast();
   const { all, ready, limit, loading } = useAgents();
-  const q = useQuery({ queryKey: ["fallback"], queryFn: () => get<FallbackAgent[]>("/fallback") });
+  const q = useQuery({ queryKey: ["fallback"], queryFn: () => get<FallbackSetting>("/fallback") });
   // The models of agents the user has run; others start on their own default.
   const known = useQuery({ queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options") });
   const save = useMutation({
-    mutationFn: (agents: FallbackAgent[]) => put<FallbackAgent[]>("/fallback", { agents }),
-    onSuccess: (list) => qc.setQueryData(["fallback"], list),
+    mutationFn: (f: FallbackSetting) => put<FallbackSetting>("/fallback", f),
+    onSuccess: (f) => qc.setQueryData(["fallback"], f),
     onError: (e) => toast((e as Error).message, "error"),
   });
-  const [choosing, setChoosing] = useState(false);
   if (q.isLoading || loading) return null;
-  const list = save.isPending ? save.variables : q.data ?? [];
-  const continuing = choosing || list.length > 0;
+  const cur = (save.isPending ? save.variables : q.data) ?? { on: false, agents: [] };
+  const list = cur.agents;
+  const continuing = cur.on;
+  const saveList = (agents: FallbackAgent[]) => save.mutate({ on: true, agents });
   const name = (id: string) => all.find((h) => h.id === id)?.display_name ?? id;
   const addable = ready.filter((h) => !list.some((f) => f.id === h.id));
   const move = (i: number, by: number) => {
     const next = list.slice();
     [next[i], next[i + by]] = [next[i + by], next[i]];
-    save.mutate(next);
+    saveList(next);
   };
   const iconCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-30";
   return (
@@ -218,11 +221,11 @@ function Fallback() {
       <ErrorText error={q.error} />
       <div className="space-y-2">
         <label className="flex items-center gap-2">
-          <input type="radio" name="fallback" checked={!continuing} disabled={save.isPending} onChange={() => { setChoosing(false); if (list.length) save.mutate([]); }} />
+          <input type="radio" name="fallback" checked={!continuing} disabled={save.isPending} onChange={() => save.mutate({ on: false, agents: list })} />
           Wait for the limit to reset
         </label>
         <label className="flex items-center gap-2">
-          <input type="radio" name="fallback" checked={continuing} disabled={save.isPending} onChange={() => setChoosing(true)} />
+          <input type="radio" name="fallback" checked={continuing} disabled={save.isPending} onChange={() => save.mutate({ on: true, agents: list })} />
           Continue with, in this order:
         </label>
       </div>
@@ -236,7 +239,7 @@ function Fallback() {
                 const { out, note } = limit(id);
                 const models = modelChoices(known.data?.[id]?.config);
                 const model = models && f.config?.[models.id];
-                const setModel = (v: string) => save.mutate(list.map((x) => x === f ? { id, config: v ? { [models!.id]: v } : undefined } : x));
+                const setModel = (v: string) => saveList(list.map((x) => x === f ? { id, config: v ? { [models!.id]: v } : undefined } : x));
                 return (
                   <li key={id} className="flex items-center gap-2.5 border-b border-line py-1.5 pr-1.5 pl-3 last:border-b-0">
                     <span className="w-4 text-caption text-ink-soft tabular-nums">{i + 1}.</span>
@@ -253,7 +256,7 @@ function Fallback() {
                     )}
                     <button type="button" className={iconCls} aria-label={`Move ${name(id)} up`} disabled={i === 0 || save.isPending} onClick={() => move(i, -1)}>↑</button>
                     <button type="button" className={iconCls} aria-label={`Move ${name(id)} down`} disabled={i === list.length - 1 || save.isPending} onClick={() => move(i, 1)}>↓</button>
-                    <button type="button" className={iconCls} aria-label={`Remove ${name(id)}`} disabled={save.isPending} onClick={() => save.mutate(list.filter((x) => x !== f))}>✕</button>
+                    <button type="button" className={iconCls} aria-label={`Remove ${name(id)}`} disabled={save.isPending} onClick={() => saveList(list.filter((x) => x !== f))}>✕</button>
                   </li>
                 );
               })}
@@ -261,7 +264,7 @@ function Fallback() {
           )}
           {addable.length > 0 ? (
             <select aria-label="Add an agent" className={inputCls.replace("w-full", "w-auto")} value="" disabled={save.isPending}
-              onChange={(e) => e.target.value && save.mutate([...list, { id: e.target.value }])}>
+              onChange={(e) => e.target.value && saveList([...list, { id: e.target.value }])}>
               <option value="">+ Add an agent</option>
               {addable.map((h) => <option key={h.id} value={h.id}>{h.display_name}</option>)}
             </select>

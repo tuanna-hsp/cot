@@ -1055,13 +1055,25 @@ type FallbackAgent struct {
 	Config map[string]string `json:"config,omitempty"`
 }
 
-// FallbackAgents returns the agents that continue a user's sessions when a
-// limit runs out, in order.
-func (s *Store) FallbackAgents(ctx context.Context, userID string) ([]FallbackAgent, error) {
+// Fallback is what a user's sessions do when a limit runs out: continue with
+// Agents, in order, when On, or else wait. The list stays while they wait.
+type Fallback struct {
+	On     bool            `json:"on"`
+	Agents []FallbackAgent `json:"agents"`
+}
+
+// GetFallback returns a user's fallback setting.
+func (s *Store) GetFallback(ctx context.Context, userID string) (Fallback, error) {
 	var raw string
-	if err := s.db.QueryRowContext(ctx, `SELECT fallback_agents FROM users WHERE id=?`, userID).Scan(&raw); err != nil {
-		return nil, mapErr(err)
+	var f Fallback
+	if err := s.db.QueryRowContext(ctx, `SELECT fallback_agents, fallback_on FROM users WHERE id=?`, userID).Scan(&raw, &f.On); err != nil {
+		return f, mapErr(err)
 	}
+	f.Agents = parseFallback(raw)
+	return f, nil
+}
+
+func parseFallback(raw string) []FallbackAgent {
 	var list []FallbackAgent
 	if raw != "" && json.Unmarshal([]byte(raw), &list) != nil {
 		// Saved before agents had options: a list of ids.
@@ -1072,17 +1084,17 @@ func (s *Store) FallbackAgents(ctx context.Context, userID string) ([]FallbackAg
 			list = append(list, FallbackAgent{ID: id})
 		}
 	}
-	return list, nil
+	return list
 }
 
-// SetFallbackAgents replaces them; none means wait.
-func (s *Store) SetFallbackAgents(ctx context.Context, userID string, list []FallbackAgent) error {
+// SetFallback replaces a user's fallback setting.
+func (s *Store) SetFallback(ctx context.Context, userID string, f Fallback) error {
 	raw := ""
-	if len(list) > 0 {
-		b, _ := json.Marshal(list)
+	if len(f.Agents) > 0 {
+		b, _ := json.Marshal(f.Agents)
 		raw = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents=? WHERE id=?`, raw, userID)
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents=?, fallback_on=? WHERE id=?`, raw, f.On, userID)
 	return err
 }
 

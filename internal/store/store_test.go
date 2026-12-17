@@ -226,7 +226,8 @@ func TestFallbackAgentsOldList(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE users SET fallback_agents='["codex","claude"]' WHERE id='alice'`); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.FallbackAgents(ctx, "alice")
+	f, err := s.GetFallback(ctx, "alice")
+	got := f.Agents
 	if err != nil || len(got) != 2 || got[0].ID != "codex" || got[1].ID != "claude" {
 		t.Fatalf("%+v %v", got, err)
 	}

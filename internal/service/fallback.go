@@ -21,51 +21,52 @@ import (
 // report says its limit is used up, and after a turn that failed on the limit,
 // sending that turn's message again. Without a list, sessions wait.
 
-// FallbackAgents returns the actor's fallback agents, in order.
-func (s *Service) FallbackAgents(ctx context.Context, actor *store.User) ([]store.FallbackAgent, error) {
+// GetFallback returns the actor's fallback setting.
+func (s *Service) GetFallback(ctx context.Context, actor *store.User) (store.Fallback, error) {
 	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
-		return nil, err
+		return store.Fallback{}, err
 	}
-	list, err := s.Store.FallbackAgents(ctx, actor.ID)
-	if list == nil {
-		list = []store.FallbackAgent{}
+	f, err := s.Store.GetFallback(ctx, actor.ID)
+	if f.Agents == nil {
+		f.Agents = []store.FallbackAgent{}
 	}
-	return list, err
+	return f, err
 }
 
-// SetFallbackAgents replaces the actor's fallback agents; none means wait.
-// Each may name option values to start with, such as a model; the agent
-// checks them when it starts.
-func (s *Service) SetFallbackAgents(ctx context.Context, actor *store.User, list []store.FallbackAgent) ([]store.FallbackAgent, error) {
+// SetFallback replaces the actor's fallback setting. Each agent may name
+// option values to start with, such as a model; the agent checks them when
+// it starts.
+func (s *Service) SetFallback(ctx context.Context, actor *store.User, f store.Fallback) (store.Fallback, error) {
 	if err := authz.Can(actor, authz.CredentialsManage, authz.Resource{Owner: ownerOf(actor)}); err != nil {
-		return nil, err
+		return store.Fallback{}, err
 	}
+	list := f.Agents
 	if len(list) > 10 {
-		return nil, invalid("list at most 10 agents")
+		return store.Fallback{}, invalid("list at most 10 agents")
 	}
 	ids := make([]string, len(list))
-	for i, f := range list {
-		if _, err := s.agentHarness(f.ID); err != nil {
-			return nil, err
+	for i, a := range list {
+		if _, err := s.agentHarness(a.ID); err != nil {
+			return store.Fallback{}, err
 		}
-		if slices.Contains(ids[:i], f.ID) {
-			return nil, invalid("%s is in the list twice", f.ID)
+		if slices.Contains(ids[:i], a.ID) {
+			return store.Fallback{}, invalid("%s is in the list twice", a.ID)
 		}
-		ids[i] = f.ID
-		if len(f.Config) > 5 {
-			return nil, invalid("choose at most 5 options for %s", f.ID)
+		ids[i] = a.ID
+		if len(a.Config) > 5 {
+			return store.Fallback{}, invalid("choose at most 5 options for %s", a.ID)
 		}
-		for k, v := range f.Config {
+		for k, v := range a.Config {
 			if k == "" || len(k) > 100 || v == "" || len(v) > 200 {
-				return nil, invalid("the options of %s are not valid", f.ID)
+				return store.Fallback{}, invalid("the options of %s are not valid", a.ID)
 			}
 		}
 	}
-	if err := s.Store.SetFallbackAgents(ctx, actor.ID, list); err != nil {
-		return nil, err
+	if err := s.Store.SetFallback(ctx, actor.ID, f); err != nil {
+		return store.Fallback{}, err
 	}
-	s.Audit.Record(ctx, actor.ID, "fallback.set", "user", actor.ID, map[string]any{"agents": list})
-	return s.FallbackAgents(ctx, actor)
+	s.Audit.Record(ctx, actor.ID, "fallback.set", "user", actor.ID, map[string]any{"on": f.On, "agents": list})
+	return s.GetFallback(ctx, actor)
 }
 
 func ownerOf(u *store.User) string {
@@ -170,11 +171,11 @@ type fallback struct {
 // fallbackAgent picks the agent that continues for a user's agent current:
 // the first in their list that is signed in and has not run out itself.
 func (s *Service) fallbackAgent(ctx context.Context, userID, current string) (fallback, bool) {
-	list, err := s.Store.FallbackAgents(ctx, userID)
-	if err != nil {
+	set, err := s.Store.GetFallback(ctx, userID)
+	if err != nil || !set.On {
 		return fallback{}, false
 	}
-	for _, f := range list {
+	for _, f := range set.Agents {
 		h, err := s.agentHarness(f.ID)
 		if err != nil || f.ID == current || !s.signedIn(ctx, userID, h) {
 			continue
