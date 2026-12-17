@@ -188,7 +188,7 @@ export function ContextMeter({ usage, onCompact, busy }: { usage?: Usage | null;
   const r = 7;
   const len = 2 * Math.PI * r;
   return (
-    <Popover testId="context" label={`Context ${pct}% used`} panelClass="right-0 bottom-full mb-2 w-72 p-3.5"
+    <Popover testId="context" label={`Context ${pct}% used`} panelClass="right-0 bottom-full mb-2 w-max max-w-72 p-3.5"
       buttonClass="flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption text-ink-soft tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink"
       button={<>
         <svg viewBox="0 0 18 18" className={cx("size-3.5 -rotate-90", color)} aria-hidden>
@@ -200,7 +200,6 @@ export function ContextMeter({ usage, onCompact, busy }: { usage?: Usage | null;
       {(close) => (
         <>
           <p className="text-label">{tokens(usage.used)} of {tokens(usage.size)} tokens in context</p>
-          <p className="mt-1 text-ink-soft">When it fills up, the agent summarizes the conversation by itself. You can also do it now, for example before a new task.</p>
           {onCompact && <Button size="sm" className="mt-3" disabled={busy} onClick={() => { close(); onCompact(); }}>Compact now</Button>}
         </>
       )}

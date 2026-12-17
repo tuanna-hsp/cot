@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { get, type AuthStatus, type QuotaMeter } from "../lib/api";
-import { cx, Popover, timeAgo } from "./ui";
+import { cx, Popover } from "./ui";
 
 // The meters of a plan's limits that say how much is used.
 export function meters(a?: AuthStatus): QuotaMeter[] {
@@ -11,8 +11,8 @@ const tone = (m: QuotaMeter) =>
   m.status === "exceeded" || (m.usedPercent ?? 0) >= 100 ? "danger" : m.status === "warning" || (m.usedPercent ?? 0) >= 80 ? "warning" : "ok";
 
 export function resets(ts?: string) {
-  if (!ts) return "";
-  const m = Math.max(0, Math.round((Date.parse(ts) - Date.now()) / 60000));
+  if (!ts || Date.parse(ts) <= Date.now()) return ""; // passed: the next report says anew
+  const m = Math.round((Date.parse(ts) - Date.now()) / 60000);
   if (m < 60) return `resets in ${m}m`;
   if (m < 48 * 60) return `resets in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
   return `resets ${new Date(ts).toLocaleDateString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
@@ -56,7 +56,7 @@ export function PlanMeter({ harness }: { harness?: string }) {
   if (!harness || !a || !top) return null;
   const t = tone(top);
   return (
-    <Popover testId="plan" label={`${a.display_name}: ${top.label ?? "limit"} ${Math.round(top.usedPercent!)}% used`} panelClass="right-0 bottom-full mb-2 w-80 p-3.5"
+    <Popover testId="plan" label={`${a.display_name}: ${top.label ?? "limit"} ${Math.round(top.usedPercent!)}% used`} panelClass="right-0 bottom-full mb-2 w-96 max-w-[calc(100vw-2rem)] p-3.5"
       buttonClass={cx("flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink",
         t === "danger" ? "text-danger-text" : t === "warning" ? "text-warning-text" : "text-ink-soft")}
       button={<><Bar m={top} />{top.label?.replace(/ limit$/, "") ?? "Plan"} {Math.round(top.usedPercent!)}%</>}>
@@ -69,11 +69,10 @@ export function PlanMeter({ harness }: { harness?: string }) {
                 <span className="min-w-0 flex-1 truncate">{m.label ?? m.meterId}</span>
                 <Bar m={m} />
                 <span className="w-9 text-right tabular-nums">{Math.round(m.usedPercent!)}%</span>
+                <span className="w-34 truncate text-ink-soft">{resets(m.resetsAt)}</span>
               </div>
             ))}
           </div>
-          {top.resetsAt && <p className="mt-2 text-caption text-ink-soft">{top.label ?? "The limit"} {resets(top.resetsAt)}.</p>}
-          {a.quota && <p className="mt-1 text-caption text-ink-soft">Reported by the agent {timeAgo(a.quota.updated_at)}.</p>}
         </>
       )}
     </Popover>
