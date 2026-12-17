@@ -210,8 +210,7 @@ export function ChangesPanel({ s }: { s: Session }) {
   return (
     <div className="flex h-full flex-col" data-testid="changes">
       <PanelBar title="Changes">
-        {q.data && q.data.files > 0 && <span className="text-caption text-ink-soft">{q.data.files} file{q.data.files === 1 ? "" : "s"} · <Totals c={q.data} /></span>}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <select aria-label="Compare" className={pillSelectCls} value={scope} onChange={(e) => setScope(e.target.value)}>
             <option value="all">All changes</option>
             <option value="uncommitted">Uncommitted</option>

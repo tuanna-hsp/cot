@@ -18,8 +18,9 @@ export function useSidePanelWidth() {
   return {
     width,
     change: (to: (pct: number) => number) => setWidth((w) => limit(to(w))),
-    // A grid column: the share, kept between 20rem and leaving 22rem to the chat.
-    column: `min(max(20rem, ${width.toFixed(1)}%), calc(100% - 22rem))`,
+    // A grid column: the share, wide enough for a panel's top row beside the
+    // page's panel buttons over it, and leaving 22rem to the chat.
+    column: `min(max(calc(var(--panel-buttons, 7rem) + 17rem), ${width.toFixed(1)}%), calc(100% - 22rem))`,
   };
 }
 
@@ -58,8 +59,8 @@ export function SidePanel({ width, change, className, children }: {
 // leaves room on the right for the page's panel buttons, which sit over it.
 export function PanelBar({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="flex min-h-11 items-center gap-2 py-1.5 pr-2 pl-4 xl:pr-[calc(var(--panel-buttons,7rem)+1.25rem)]">
-      <h2 className="shrink-0 text-title">{title}</h2>
+    <div className="flex min-h-11 flex-nowrap items-center gap-2 py-1.5 pr-2 pl-4 whitespace-nowrap xl:pr-[calc(var(--panel-buttons,7rem)+1.25rem)]">
+      <h2 className="min-w-0 truncate text-title">{title}</h2>
       {children}
     </div>
   );
