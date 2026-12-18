@@ -5,7 +5,7 @@ import { del, get, post, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
 import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
-import { SessionBadge, Thread } from "../components/Thread";
+import { PlanPanel, SessionBadge, Thread, type PlanDoc } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
 import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
@@ -139,6 +139,10 @@ function FilesIcon() {
   return <svg {...icon}><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>;
 }
 
+function PlanIcon() {
+  return <svg {...icon}><rect x="3" y="2.5" width="10" height="11" rx="1.5" /><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" /></svg>;
+}
+
 function TerminalIcon() {
   return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
 }
@@ -178,6 +182,7 @@ export function SessionPage() {
   const terminal = loc.pathname.endsWith("/terminal");
   const changes = loc.pathname.endsWith("/changes");
   const files = loc.pathname.endsWith("/files");
+  const planOpen = loc.pathname.endsWith("/plan");
   const q = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`), refetchInterval: 5000 });
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
   const nav = useNavigate();
@@ -218,20 +223,31 @@ export function SessionPage() {
   // panel is gone: navigation can render after the next frame, and focus would
   // fall to the page when the panel unmounts.
   const refocus = useRef(false);
-  const flip = (p: (typeof panels)[number]) => {
+  const flip = (p: { open: boolean; path: string }) => {
     refocus.current = p.open && !!document.activeElement?.closest("[data-side-panel]");
     nav(`/sessions/${id}${p.open ? "" : p.path}`);
   };
   useEffect(() => {
-    if (!refocus.current || changes || files || terminal) return;
+    if (!refocus.current || changes || files || terminal || planOpen) return;
     refocus.current = false;
     document.querySelector<HTMLElement>("textarea[aria-label=Message]")?.focus();
-  }, [changes, files, terminal]);
+  }, [changes, files, terminal, planOpen]);
   useShortcut("changes", () => flip(panels[0]), !!q.data && hasRepos);
   useShortcut("files", () => flip(panels[1]), !!q.data);
   useShortcut("terminal", () => flip(panels[2]), !!q.data);
+  // The newest plan, which the thread finds. A plan that waits for approval
+  // opens beside the chat once, where there is room and no other panel is open.
+  const [plan, setPlan] = useState<PlanDoc>();
+  const planPanel = { path: "/plan", open: planOpen, there: !!plan || planOpen };
+  const offered = useRef(new Set<string>());
+  useEffect(() => {
+    if (!plan?.pending || offered.current.has(plan.requestId)) return;
+    offered.current.add(plan.requestId);
+    if (!changes && !files && !terminal && !planOpen && matchMedia("(min-width: 80rem)").matches) nav(`/sessions/${id}/plan`);
+  }, [plan?.pending, plan?.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
   useCommands(q.data ? [
     ...panels.filter((p) => p.there).map((p) => ({ id: p.key, label: `${p.open ? "Close" : "Open"} ${p.label}`, group: "Session", keys: p.key as ShortcutId, run: () => flip(p) })),
+    ...(planPanel.there ? [{ id: "plan", label: `${planOpen ? "Close" : "Open"} Plan`, group: "Session", run: () => flip(planPanel) }] : []),
     { id: "rename", label: "Rename session…", group: "Session", run: () => setDialog("rename") },
     { id: "delete", label: "Delete session…", group: "Session", run: () => setDialog("delete") },
   ] : []);
@@ -245,7 +261,7 @@ export function SessionPage() {
     );
   const s = q.data;
   // Opens its side panel, or closes it.
-  const toggle = (path: string, open: boolean, key: ShortcutId, label: string) => ({
+  const toggle = (path: string, open: boolean, key: ShortcutId | undefined, label: string) => ({
     to: `/sessions/${id}${open ? "" : path}`,
     "aria-expanded": open,
     ...tip(open ? `Close ${label}` : `Open ${label}`, key),
@@ -255,7 +271,7 @@ export function SessionPage() {
       open ? "bg-raised text-ink shadow-hairline" : "text-ink-soft hover:bg-fill hover:text-ink",
     ),
   });
-  const panelOpen = changes || files || terminal;
+  const panelOpen = changes || files || terminal || planOpen;
   // A grid, so that the side panel can take the full height beside the header
   // and the thread, or cover the thread under the header where there is no room.
   return (
@@ -297,17 +313,18 @@ export function SessionPage() {
           )}
           <Link {...toggle("/files", files, "files", "Files")}><FilesIcon /></Link>
           <Link {...toggle("/terminal", terminal, "terminal", "Terminal")}><TerminalIcon /></Link>
+          {planPanel.there && <Link {...toggle("/plan", planOpen, undefined, "Plan")}><PlanIcon /></Link>}
         </nav>
       </header>
       <div className={cx("col-start-1 row-start-2 flex min-h-0 flex-col", panelOpen && "hidden xl:flex")}>
         {s.workspace_status === "error" && (
           <div className="px-4"><ErrorText error="This session's copy of the environment is broken. You can still read the conversation." /></div>
         )}
-        <div className="min-h-0 flex-1"><Thread key={id} id={id} /></div>
+        <div className="min-h-0 flex-1"><Thread key={id} id={id} onPlan={setPlan} planShown={planOpen} onShowPlan={() => nav(`/sessions/${id}/plan`)} /></div>
       </div>
       {panelOpen && (
         <SidePanel width={side.width} change={side.change} className="col-start-1 row-start-2 xl:col-start-2 xl:row-span-2 xl:row-start-1">
-          {changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : <SessionTerminal key={id} id={id} />}
+          {changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : planOpen ? <PlanPanel plan={plan} /> : <SessionTerminal key={id} id={id} />}
         </SidePanel>
       )}
       {dialog === "delete" && <DeleteSessionModal s={s} onClose={() => setDialog(null)} />}

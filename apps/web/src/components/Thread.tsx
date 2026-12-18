@@ -4,7 +4,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { get, imageURL, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
 import { changedLines, diffTotals } from "../lib/diff";
-import { Badge, Button, Caution, Chevron, CopyButton, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
+import { Badge, Button, Caution, Chevron, CopyButton, cx, Empty, ErrorText, floatCls, Spinner, useToast } from "./ui";
+import { PanelBar } from "./SidePanel";
 import { Totals } from "./Changes";
 import { GitActions } from "./GitActions";
 import { Composer } from "./Composer";
@@ -366,10 +367,23 @@ const shortName: Record<string, string> = { reject_once: "Deny", reject_always: 
 
 const keyCls = "font-normal opacity-60";
 
-// The request the agent waits for, above the composer.
-function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: string) => void; busy: boolean }) {
+// The plan an agent asks to carry out, such as Claude Code's when it leaves plan mode.
+const planOf = (t: Tool) => {
+  const p = (t.raw_input as { plan?: unknown } | undefined)?.plan;
+  return typeof p === "string" && p.trim() ? p : undefined;
+};
+
+// The newest plan of the session, for the side panel.
+export type PlanDoc = { text: string; requestId: string; pending: boolean };
+
+// The request the agent waits for, above the composer. A plan shown in the
+// side panel leaves only its title here.
+function Approval({ item, onAnswer, busy, planShown, onShowPlan }: {
+  item: Permission; onAnswer: (opt: string) => void; busy: boolean; planShown?: boolean; onShowPlan?: () => void;
+}) {
   const raw = item.tool.raw_input as { plan?: unknown; description?: unknown } | undefined;
-  const plan = typeof raw?.plan === "string" ? raw.plan : undefined;
+  const plan = planOf(item.tool);
+  const planTitle = plan?.match(/^#{1,3}\s+(.+)$/m)?.[1];
   const command = commandOf(raw);
   const diffs = item.tool.content?.filter((c) => c.type === "diff") ?? [];
   const hasBody = !!item.tool.content?.length || raw != null;
@@ -402,8 +416,12 @@ function Approval({ item, onAnswer, busy }: { item: Permission; onAnswer: (opt: 
         {command !== undefined ? <span className="min-w-0">{typeof raw?.description === "string" && raw.description ? raw.description : "Run this command"}</span>
           : plan ? <span>Review the plan</span>
           : <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">{item.tool.title || "Tool call"}</span>}
+        {plan && !planShown && onShowPlan && (
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={onShowPlan}>Open in panel</Button>
+        )}
       </div>
-      {plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
+      {plan && planShown ? planTitle && <p className="mt-2 px-1 text-lead">{planTitle}</p>
+        : plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
         : hasBody && (
           <div className="on-machine mt-2.5 max-h-60 space-y-3 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine">
             {command !== undefined ? <><Command text={command} />{diffs.map((c, i) => <Diff key={i} c={c} />)}</> : <ToolBody tool={item.tool} />}
@@ -509,7 +527,32 @@ export function SessionBadge({ s }: { s: string }) {
   return statusText[s] && <Badge status={s} tone={s === "running" ? "busy" : undefined}>{statusText[s]}</Badge>;
 }
 
-export function Thread({ id }: { id: string }) {
+// The newest plan, in full and with room to read it.
+export function PlanPanel({ plan }: { plan?: PlanDoc }) {
+  return (
+    <div className="flex h-full flex-col" data-testid="plan-panel">
+      <PanelBar title="Plan">
+        {plan?.pending && <Badge status="waiting_permission">Needs approval</Badge>}
+        {plan && <CopyButton label="Copy the plan" text={() => plan.text} className="text-ink-soft hover:bg-fill hover:text-ink" />}
+      </PanelBar>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-8">
+        {plan ? (
+          <div className="markdown text-prose"><Markdown remarkPlugins={[remarkGfm]} components={markdownParts}>{plan.text}</Markdown></div>
+        ) : (
+          <Empty title="No plan yet.">When the agent proposes a plan, it shows here.</Empty>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Thread({ id, onPlan, planShown, onShowPlan }: {
+  id: string;
+  // Told the newest plan, so that the page can show it beside the chat.
+  onPlan?: (p: PlanDoc | undefined) => void;
+  planShown?: boolean;
+  onShowPlan?: () => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const [st, dispatch] = useReducer(reduce, initial);
@@ -569,6 +612,18 @@ export function Thread({ id }: { id: string }) {
   const running = status === "running" || status === "waiting_permission";
   // Only a working agent can take an answer.
   const pendingPerm = running ? st.items.find((it): it is Permission => it.t === "permission" && !it.resolved) : undefined;
+
+  const plan = useMemo<PlanDoc | undefined>(() => {
+    for (let i = st.items.length - 1; i >= 0; i--) {
+      const it = st.items[i];
+      const text = it.t === "permission" ? planOf(it.tool) : undefined;
+      if (it.t === "permission" && text) return { text, requestId: it.requestId, pending: it === pendingPerm };
+    }
+  }, [st.items, pendingPerm]);
+  useEffect(() => {
+    onPlan?.(plan);
+    return () => onPlan?.(undefined);
+  }, [onPlan, plan?.text, plan?.requestId, plan?.pending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const answer = useMutation({
     mutationFn: (v: { request_id: string; option_id: string }) => post(`/sessions/${id}/permission`, v),
@@ -704,7 +759,7 @@ export function Thread({ id }: { id: string }) {
               {conn === "error" ? "This session no longer exists." : <><Spinner className="size-3" /> Reconnecting…</>}
             </p>
           )}
-          {pendingPerm && <Approval item={pendingPerm} busy={answer.isPending} onAnswer={(o) => answer.mutate({ request_id: pendingPerm.requestId, option_id: o })} />}
+          {pendingPerm && <Approval item={pendingPerm} busy={answer.isPending} planShown={planShown} onShowPlan={onShowPlan} onAnswer={(o) => answer.mutate({ request_id: pendingPerm.requestId, option_id: o })} />}
         </div>
       )}
       <Composer
