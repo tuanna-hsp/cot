@@ -9,7 +9,7 @@ Users work with **sessions**, not containers. Cot manages the sandbox behind eac
 - **One isolated sandbox per session:** Starting a session clones an isolated Incus container (with nested Docker and Docker Compose) from a cached copy-on-write snapshot. Parallel sessions never collide on files, ports, databases, or background services.
 - **Multi-repository workspaces:** Pick one or more repositories when starting a session—from the environment, your GitHub account, or any HTTPS URL—each with a base branch. Cot clones missing repositories and puts each on a fresh `cot/...` branch.
 - **Auto-pause and resume:** Idle sessions pause automatically (default 30 minutes via `--idle-timeout`), freeing CPU and RAM while keeping disk state. Sending a message, opening the terminal, or opening a file resumes the sandbox and reloads the conversation where the agent supports ACP `session/load`.
-- **Per-user running caps:** Each user has a limit on concurrently running sandboxes (default 4). When at the cap, Cot pauses the longest-inactive session automatically to make room.
+- **Per-user running caps:** Each user has a limit on concurrently running sandboxes (default 10). When at the cap, Cot pauses the longest-inactive session automatically to make room.
 - **Unsaved work protection:** Deleting a session checks for uncommitted files, unpushed commits, and stashes across its repositories (also recorded at pause) and asks for confirmation before discarding work.
 
 ## Multi-Agent Thread UI (ACP)
@@ -24,7 +24,7 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
   - **Antigravity** (`agy acp`)
   - **Echo** — built-in test agent requiring no AI account
 - **Structured event stream:** Streams assistant messages, reasoning/thought blocks, plans, tool calls and outputs, unified file diffs, and interactive permission approvals (`Allow` / `Deny`). History is persisted on `cotd`, so reloading a tab, switching devices, or restarting `cotd` never loses output.
-- **Model, effort, and mode controls:** Choose or change the agent's model, effort level, and execution mode at session start or at any time (including while paused). Choices persist across restarts.
+- **Model, effort, and mode controls:** Choose or change the agent's model, effort level, and execution mode at session start or at any time (including while paused). Choices persist across restarts. Before your first session with an agent, Cot starts it once in a short-lived sandbox to learn which models it offers you, so the new session page can show them; this needs a free sandbox slot and never stops another session.
 - **Switch agents mid-session:** Pick another agent you are signed in to beside the composer, between turns. It starts in the same sandbox, so the files and branch are as the last agent left them, installing itself there first if needed. With the next message it gets a summary of the conversation so far: the messages, the steps by name, and the latest plan. Switching back to an earlier agent resumes its own conversation where it can, with a summary of only what it missed.
 - **Continue when a limit runs out:** Under "When a limit runs out" on the Credentials page, list agents to continue with, in order, each on its default model or one you choose. When the session's agent reports its plan limit used up, Cot switches the session to the first listed agent that is signed in and not out itself, and sends it the failed message again. A session or automation that would start on a used-up agent starts on the fallback instead. The session stays on the new agent; if no agent is left, the thread shows the agent's own limit error.
 - **Message queue:** Keep typing while the agent is busy. Queued messages can be edited or removed and are delivered one by one as turns finish. **Stop and send** interrupts the active turn and sends a message immediately; stopping a turn holds the rest of the queue back.
@@ -32,6 +32,7 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
   - Attach images by pasting, dragging, or picking files.
   - Mention workspace files with `@` and invoke agent commands with `/`.
   - View context window usage and compact conversations.
+  - See images the agent shows: when a reply points to an image file in the sandbox with Markdown (`![a screenshot](/tmp/shot.png)`), the thread shows it. PNG, JPEG, GIF and WebP up to 10 MB are shown; the file is read each time, so a deleted file shows a note instead, and viewing a paused session resumes it. Cot gives every agent a built-in `cot-show-images` skill that explains this.
   - Track live account plan limits (such as Claude's 5-hour/weekly limits and Codex rate limits) on the Credentials page and beside the composer.
 - **Attention & notifications:** Sessions that finish or wait for approval while you are elsewhere show an unread indicator and tab count, with optional browser or native desktop notifications.
 
@@ -73,7 +74,7 @@ Cot shares environments across a team while strictly isolating each user's crede
 
 Customize agent behavior across sessions without rebuilding environments:
 
-- **Skills:** Create personal skills or admin-managed global skills (personal overrides global on name collision) via form or `.zip` upload (`SKILL.md` plus supporting scripts, references, and templates up to 10 MB / 500 files). Cot syncs skills into the active agent's skills directory each time a session starts (`~/.claude/skills`, Codex's `skills`, or `~/.agents/skills`) and cleans up deleted ones.
+- **Skills:** Create personal skills or admin-managed global skills (personal overrides global on name collision) via form or `.zip` upload (`SKILL.md` plus supporting scripts, references, and templates up to 10 MB / 500 files). Cot syncs skills into the active agent's skills directory each time a session starts (`~/.claude/skills`, Codex's `skills`, or `~/.agents/skills`) and cleans up deleted ones. Cot adds its own `cot-show-images` skill unless you have one of that name.
 - **MCP Servers:** Configure personal or global **stdio** (command inside the sandbox) or **HTTP** (URL) MCP servers—with JSON paste from a server's README. Secrets are referenced as `${NAME}` in environment variables or headers and interpolated from each user's runtime environment when the agent starts, so shared servers automatically use each user's own tokens.
 
 ## Automations

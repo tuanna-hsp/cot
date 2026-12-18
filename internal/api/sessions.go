@@ -43,6 +43,15 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	m.HandleFunc("GET "+v+"/harness-options", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.HarnessOptions(r.Context(), u)
 	}))
+	m.HandleFunc("POST "+v+"/harness-options/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		var req struct {
+			Environment string `json:"environment"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return nil, svc.LearnHarnessOptions(r.Context(), u, r.PathValue("harness"), req.Environment)
+	}))
 	m.HandleFunc("GET "+v+"/github/repos", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GitHubRepos(r.Context(), u)
 	}))
@@ -141,13 +150,15 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		if err != nil {
 			return nil, err
 		}
-		h := w.Header()
-		h.Set("Content-Type", i.MimeType)
-		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "private, max-age=86400, immutable")
-		_, _ = w.Write(i.Data)
-		return hijacked, nil
+		return writeImage(w, i, "private, max-age=86400, immutable")
+	}))
+	// An image file in the sandbox, which the agent may change at any time.
+	m.HandleFunc("GET "+v+"/sessions/{id}/image", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		i, err := svc.ReadImage(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("path"))
+		if err != nil {
+			return nil, err
+		}
+		return writeImage(w, i, "private, no-cache")
 	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/events", s.wrap(s.sessionEvents))
 }
@@ -231,4 +242,15 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 		}
 		flush()
 	}
+}
+
+// writeImage sends an image that no page may treat as a document.
+func writeImage(w http.ResponseWriter, i store.Image, cache string) (any, error) {
+	h := w.Header()
+	h.Set("Content-Type", i.MimeType)
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", cache)
+	_, _ = w.Write(i.Data)
+	return hijacked, nil
 }

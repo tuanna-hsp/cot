@@ -195,6 +195,7 @@ func (s *Service) installSkills(ctx context.Context, owner *store.User, x *store
 		s.Log.Warn("list skills", "user", owner.ID, "err", err)
 		return
 	}
+	skills = withBuiltinSkills(skills)
 	res, err := s.execAsDevWith(ctx, x, skillsTar(skills), installSkillsScript, h.SkillsDir)
 	if err == nil && res.Exit == 0 {
 		return
@@ -227,4 +228,34 @@ func skillsTar(skills []*store.Skill) string {
 	}
 	_ = tw.Close()
 	return buf.String()
+}
+
+// builtinSkills come with Cot. They tell agents what the session's page can
+// do, which no agent knows by itself. A user's skill of the same name wins.
+var builtinSkills = []*store.Skill{{
+	Name:        "cot-show-images",
+	Description: "Show the user an image, such as a screenshot, chart or diagram, in the Cot chat. Use when you made or found an image the user should see, or the user asks to see one.",
+	Body: `The user talks to you in Cot's web page, which renders your replies as Markdown and shows images from this machine.
+
+To show an image, save it as a PNG, JPEG, GIF or WebP file of at most 10 MB and put a Markdown image with its absolute path in your reply:
+
+    ![Settings page in the dark theme](/tmp/screenshots/settings-dark.png)
+
+- Use an absolute path, or one relative to the working directory. Do not use file:// URLs.
+- Keep the file where it is: the page reads it every time the message is shown.
+- Images from other web sites are not shown; link to them instead.
+- Write a short description in the brackets, and say in text what the image shows.`,
+}}
+
+func withBuiltinSkills(skills []*store.Skill) []*store.Skill {
+	have := map[string]bool{}
+	for _, k := range skills {
+		have[k.Name] = true
+	}
+	for _, k := range builtinSkills {
+		if !have[k.Name] {
+			skills = append(skills, k)
+		}
+	}
+	return skills
 }

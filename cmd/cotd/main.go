@@ -62,7 +62,7 @@ func main() {
 		testAgent   = flag.Bool("test-agent", false, "offer Echo, an agent without AI for tests")
 		baseImage   = flag.String("base-image", service.DefaultBaseImage, "image on the image server that every environment is built from")
 		bootstrap   = flag.String("bootstrap-admin", "", "create this admin on first start, as <id>:<unix uid>")
-		maxRunning  = flag.Int("max-running", 4, "default running-sandbox cap per user")
+		maxRunning  = flag.Int("max-running", 10, "default running-sandbox cap per user")
 		cpu         = flag.String("default-cpu", "2", "default sandbox CPU limit")
 		mem         = flag.String("default-memory", "4GiB", "default sandbox memory limit")
 		disk        = flag.String("default-disk", "20GiB", "default sandbox disk quota")

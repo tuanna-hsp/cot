@@ -104,6 +104,44 @@ func TestMigrateTemplates(t *testing.T) {
 	}
 }
 
+// Users on the old default cap of 4 move to 10; caps an admin chose stay.
+func TestMigrateMaxRunning(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "t.db")
+	db, err := sql.Open("sqlite", "file:"+p+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`)
+	names, _ := fs.Glob(migrations, "migrations/*.sql")
+	for _, n := range names {
+		if n < "migrations/0025" {
+			body, _ := migrations.ReadFile(n)
+			exec(string(body))
+			exec(`INSERT INTO schema_migrations VALUES (?, '')`, n)
+		}
+	}
+	exec(`INSERT INTO users (id, role, status, created_at, max_running_sandboxes) VALUES ('alice', 'admin', 'active', '', 4), ('bob', 'member', 'active', '', 2)`)
+	db.Close()
+
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for id, want := range map[string]int{"alice": 10, "bob": 2} {
+		if u, err := s.GetUser(ctx, id); err != nil || u.MaxRunningSandboxes != want {
+			t.Fatalf("%s: %+v %v, want %d", id, u, err, want)
+		}
+	}
+}
+
 func TestUsers(t *testing.T) {
 	s := open(t)
 	seed(t, s)
