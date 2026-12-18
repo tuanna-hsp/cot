@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { get, imageURL, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
+import { get, imageURL, post, sandboxImageURL, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
 import { changedLines, diffTotals } from "../lib/diff";
 import { Badge, Button, Caution, Chevron, CopyButton, cx, Empty, ErrorText, floatCls, Spinner, useToast } from "./ui";
 import { PanelBar } from "./SidePanel";
@@ -528,12 +528,52 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 const markdownParts = { pre: ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock> };
 
+// A path of a file in the sandbox, or null for a URL of a web site. Markdown
+// percent-encodes some characters of a link.
+function sandboxPath(src: string): string | null {
+  if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) return null;
+  try {
+    return decodeURIComponent(src);
+  } catch {
+    return src;
+  }
+}
+
+// The agent shows an image by pointing to its file. The page reads the file
+// when the message is shown, so it may be gone by then.
+function SandboxImage({ session, src, alt }: { session: string; src?: string; alt?: string }) {
+  const path = sandboxPath(src ?? "");
+  const [failed, setFailed] = useState(false);
+  if (path === null) {
+    // The content security policy blocks images of other sites.
+    return src ? <a href={src} target="_blank" rel="noreferrer">{alt || src}</a> : null;
+  }
+  if (failed) {
+    return (
+      <span className="my-1 block rounded-tile px-3 py-2 text-caption text-ink-soft shadow-hairline" data-testid="image-missing">
+        Could not show <code>{path}</code>. The file may be gone, or it is not a PNG, JPEG, GIF or WebP image of up to 10 MB.
+      </span>
+    );
+  }
+  const url = sandboxImageURL(session, path);
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="my-1 block w-fit" title={path}>
+      <img src={url} alt={alt || path} loading="lazy" onError={() => setFailed(true)}
+        className="max-h-[28rem] max-w-full rounded-code bg-fill shadow-hairline" />
+    </a>
+  );
+}
+
 // The last text of a turn is the answer: it can be copied.
-function AgentText({ text, streaming, answer }: { text: string; streaming?: boolean; answer?: boolean }) {
+function AgentText({ session, text, streaming, answer }: { session: string; text: string; streaming?: boolean; answer?: boolean }) {
+  const parts = useMemo(() => ({
+    ...markdownParts,
+    img: ({ src, alt }: { src?: string | Blob; alt?: string }) => <SandboxImage session={session} src={typeof src === "string" ? src : undefined} alt={alt} />,
+  }), [session]);
   return (
     <div className="group/answer">
       <div className="markdown text-prose" data-testid={streaming ? "agent-streaming" : "agent-message"}>
-        <Markdown remarkPlugins={[remarkGfm]} components={markdownParts}>{text}</Markdown>
+        <Markdown remarkPlugins={[remarkGfm]} components={parts}>{text}</Markdown>
       </div>
       {answer && <CopyButton label="Copy answer" text={() => text} className="mt-1 -ml-2 text-ink-soft opacity-0 group-hover/answer:opacity-100 hover:bg-fill hover:text-ink focus-visible:opacity-100" />}
     </div>
@@ -728,7 +768,7 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
                 return <UserText key={it.key} session={id} text={it.text} images={it.images} />;
               case "agent": {
                 const after = st.items[row.at + 1];
-                return <AgentText key={it.key} text={it.text} answer={after ? after.t === "user" : !running} />;
+                return <AgentText key={it.key} session={id} text={it.text} answer={after ? after.t === "user" : !running} />;
               }
               case "thought":
                 return <Thought key={it.key} text={it.text} />;
@@ -767,7 +807,7 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
             }
           })}
           {st.live.thought && <Thought text={st.live.thought} live />}
-          {st.live.agent && <AgentText text={st.live.agent} streaming />}
+          {st.live.agent && <AgentText session={id} text={st.live.agent} streaming />}
           {unsent && <UserText session={id} text={unsent.text} images={unsent.images} unsent />}
           {status === "starting" && (
             <div className="flex items-center gap-2 text-ink-soft" data-testid="setting-up">

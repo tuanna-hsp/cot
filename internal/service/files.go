@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"path"
 	"strconv"
 	"strings"
@@ -29,6 +31,18 @@ const readFileScript = `[ -e "$1" ] || exit 3
 [ -f "$1" ] || exit 4
 [ "$(wc -c <"$1")" -le "$2" ] || exit 5
 exec cat -- "$1"`
+
+// MaxImage is the largest image of a session that the thread shows, in bytes.
+const MaxImage = 10 << 20
+
+// Base64, because the output of a command reaches cotd as JSON text.
+const readImageScript = `[ -e "$1" ] || exit 3
+[ -f "$1" ] || exit 4
+[ "$(wc -c <"$1")" -le "$2" ] || exit 5
+exec base64 -w0 -- "$1"`
+
+// imageTypes are the images that browsers show and that run no scripts.
+var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
 
 // Saves stdin as $1 if the file still has checksum $2 ("" = does not exist).
 // $3 is the checksum of the new content: a cut off transfer must not reach the
@@ -137,4 +151,41 @@ func (s *Service) WriteFile(ctx context.Context, actor *store.User, id string, f
 	}
 	go s.refreshTotals(id)
 	return &File{Path: f.Path, Version: next}, nil
+}
+
+// ReadImage returns an image file of a session, so that the thread can show
+// one the agent points to. Its type comes from its content, not its name. It
+// resumes a paused session.
+func (s *Service) ReadImage(ctx context.Context, actor *store.User, id, p string) (store.Image, error) {
+	e, x, err := s.resumed(ctx, actor, id)
+	if err != nil {
+		return store.Image{}, err
+	}
+	if p, err = filePath(e, p); err != nil {
+		return store.Image{}, err
+	}
+	res, err := s.execAsDev(ctx, x, readImageScript, p, strconv.Itoa(MaxImage))
+	if err != nil {
+		return store.Image{}, err
+	}
+	switch res.Exit {
+	case 0:
+	case 3:
+		return store.Image{}, fmt.Errorf("%w: there is no file %s", store.ErrNotFound, p)
+	case 4:
+		return store.Image{}, invalid("%s is not a file", p)
+	case 5:
+		return store.Image{}, invalid("%s is larger than 10 MB; open it in the terminal", p)
+	default:
+		return store.Image{}, fileErr(p, res)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(res.Stdout))
+	if err != nil {
+		return store.Image{}, fmt.Errorf("read %s: %w", p, err)
+	}
+	mime := http.DetectContentType(data)
+	if !imageTypes[mime] {
+		return store.Image{}, invalid("%s is not a PNG, JPEG, GIF or WebP image", p)
+	}
+	return store.Image{MimeType: mime, Data: data}, nil
 }

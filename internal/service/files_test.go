@@ -1,8 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"image"
+	pngenc "image/png"
 	"strings"
 	"testing"
 
@@ -83,5 +87,52 @@ func TestEditFiles(t *testing.T) {
 		if _, err := g.svc.WriteFile(ctx, u, s.ID, File{Path: "x"}); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("%s writes: %v", u.ID, err)
 		}
+	}
+}
+
+func TestReadImage(t *testing.T) {
+	g := newGitEnv(t)
+	ctx := context.Background()
+	s := g.start(StartSessionReq{Title: "Images", Repos: []RepoPick{{Repo: "acme/app"}}})
+	s = waitStatus(t, g.env, s.ID, store.SessionIdle)
+
+	var png bytes.Buffer
+	if err := pngenc.Encode(&png, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	// Every byte value must survive the trip, and the name does not matter.
+	g.sh(`mkdir -p shots && printf '%s' '`+base64.StdEncoding.EncodeToString(png.Bytes())+`' | base64 -d >"shots/it's a.png" && cp "shots/it's a.png" shots/renamed.txt`, "app")
+	for _, p := range []string{"shots/it's a.png", "/home/dev/app/shots/renamed.txt"} {
+		i, err := g.svc.ReadImage(ctx, g.alice, s.ID, p)
+		if err != nil || i.MimeType != "image/png" || !bytes.Equal(i.Data, png.Bytes()) {
+			t.Fatalf("%s: %s %d bytes, %v", p, i.MimeType, len(i.Data), err)
+		}
+	}
+
+	g.sh(`printf '<svg xmlns="http://www.w3.org/2000/svg"/>' >a.svg; printf '<html><script>x</script>' >fake.png; head -c 10485761 /dev/zero >big.png`, "app")
+	for p, want := range map[string]string{"a.svg": "not a PNG", "fake.png": "not a PNG", "big.png": "larger than", "shots": "not a file", "": "path"} {
+		if _, err := g.svc.ReadImage(ctx, g.alice, s.ID, p); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	if _, err := g.svc.ReadImage(ctx, g.alice, s.ID, "none.png"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("missing file: %v", err)
+	}
+	for _, u := range []*store.User{g.bob, g.admin} {
+		if _, err := g.svc.ReadImage(ctx, u, s.ID, "shots/renamed.txt"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s reads: %v", u.ID, err)
+		}
+	}
+}
+
+func TestBuiltinSkills(t *testing.T) {
+	mine := &store.Skill{Name: "cot-show-images", Body: "mine"}
+	got := withBuiltinSkills([]*store.Skill{mine})
+	if len(got) != 1 || got[0] != mine {
+		t.Fatalf("a user's skill must win over the built-in one: %v", got)
+	}
+	got = withBuiltinSkills(nil)
+	if len(got) != 1 || !strings.Contains(got[0].Body, "![") {
+		t.Fatalf("built-in skills: %v", got)
 	}
 }
