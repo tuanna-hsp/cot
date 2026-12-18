@@ -138,13 +138,15 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		if err != nil {
 			return nil, err
 		}
-		h := w.Header()
-		h.Set("Content-Type", i.MimeType)
-		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "private, max-age=86400, immutable")
-		_, _ = w.Write(i.Data)
-		return hijacked, nil
+		return writeImage(w, i, "private, max-age=86400, immutable")
+	}))
+	// An image file in the sandbox, which the agent may change at any time.
+	m.HandleFunc("GET "+v+"/sessions/{id}/image", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		i, err := svc.ReadImage(r.Context(), u, r.PathValue("id"), r.URL.Query().Get("path"))
+		if err != nil {
+			return nil, err
+		}
+		return writeImage(w, i, "private, no-cache")
 	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/events", s.wrap(s.sessionEvents))
 }
@@ -217,4 +219,15 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 		}
 		fl.Flush()
 	}
+}
+
+// writeImage sends an image that no page may treat as a document.
+func writeImage(w http.ResponseWriter, i store.Image, cache string) (any, error) {
+	h := w.Header()
+	h.Set("Content-Type", i.MimeType)
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", cache)
+	_, _ = w.Write(i.Data)
+	return hijacked, nil
 }

@@ -378,6 +378,12 @@ export function imageURL(session: string, image: string) {
   return `/api/v1/sessions/${session}/images/${image}${d ? `?dev_user=${encodeURIComponent(d)}` : ""}`;
 }
 
+// An image file in the session's sandbox, read each time it is shown.
+export function sandboxImageURL(session: string, path: string) {
+  const d = devUser.get();
+  return `/api/v1/sessions/${session}/image?path=${encodeURIComponent(path)}${d ? `&dev_user=${encodeURIComponent(d)}` : ""}`;
+}
+
 export type TerminalKind = "sessions" | "login";
 
 export function terminalURL(kind: TerminalKind, name: string, cols: number, rows: number, root = false) {

@@ -32,6 +32,7 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
   - Attach images by pasting, dragging, or picking files.
   - Mention workspace files with `@` and invoke agent commands with `/`.
   - View context window usage and compact conversations.
+  - See images the agent shows: when a reply points to an image file in the sandbox with Markdown (`![a screenshot](/tmp/shot.png)`), the thread shows it. PNG, JPEG, GIF and WebP up to 10 MB are shown; the file is read each time, so a deleted file shows a note instead, and viewing a paused session resumes it. Cot gives every agent a built-in `cot-show-images` skill that explains this.
   - Track live account plan limits (such as Claude's 5-hour/weekly limits and Codex rate limits) on the Credentials page and beside the composer.
 - **Attention & notifications:** Sessions that finish or wait for approval while you are elsewhere show an unread indicator and tab count, with optional browser or native desktop notifications.
 
@@ -71,7 +72,7 @@ Cot shares environments across a team while strictly isolating each user's crede
 
 Customize agent behavior across sessions without rebuilding environments:
 
-- **Skills:** Create personal skills or admin-managed global skills (personal overrides global on name collision) via form or `.zip` upload (`SKILL.md` plus supporting scripts, references, and templates up to 10 MB / 500 files). Cot syncs skills into the active agent's skills directory each time a session starts (`~/.claude/skills`, Codex's `skills`, or `~/.agents/skills`) and cleans up deleted ones.
+- **Skills:** Create personal skills or admin-managed global skills (personal overrides global on name collision) via form or `.zip` upload (`SKILL.md` plus supporting scripts, references, and templates up to 10 MB / 500 files). Cot syncs skills into the active agent's skills directory each time a session starts (`~/.claude/skills`, Codex's `skills`, or `~/.agents/skills`) and cleans up deleted ones. Cot adds its own `cot-show-images` skill unless you have one of that name.
 - **MCP Servers:** Configure personal or global **stdio** (command inside the sandbox) or **HTTP** (URL) MCP servers—with JSON paste from a server's README. Secrets are referenced as `${NAME}` in environment variables or headers and interpolated from each user's runtime environment when the agent starts, so shared servers automatically use each user's own tokens.
 
 ## Automations
