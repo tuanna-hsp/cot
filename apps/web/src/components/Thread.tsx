@@ -517,6 +517,7 @@ export function Thread({ id }: { id: string }) {
   const sess = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`) });
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const [away, setAway] = useState(false); // scrolled up
 
   useEffect(() => {
@@ -612,8 +613,12 @@ export function Thread({ id }: { id: string }) {
         ref={scroller}
         className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         onScroll={(e) => {
+          // Scroll events arrive a frame late, after more history may have
+          // grown the page: only scrolling up lets go of the end.
           const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
+          else if (el.scrollTop < lastTop.current) stick.current = false;
+          lastTop.current = el.scrollTop;
           setAway(!stick.current);
         }}
       >
