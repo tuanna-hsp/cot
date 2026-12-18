@@ -54,33 +54,15 @@ export function NewSessionPage() {
   const [repos, setRepos] = useState<RepoPick[]>([]);
   useEffect(() => { if (env) setRepos(rememberedRepos(env)); }, [env]);
 
-  const ready = !!env && !!agent && connected(agent);
-
-  // The agent says what it offers when it starts. Before the first session,
-  // cotd starts it once on the side to ask. Model and effort start as last
-  // used; the permission mode does not.
-  const [learning, setLearning] = useState<Record<string, boolean>>({});
-  const known = useQuery({
-    queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options"), staleTime: 0,
-    refetchInterval: (q) => (agent && learning[agent.id] && !q.state.data?.[agent.id] ? 2000 : false),
-  });
+  // The agent's options are known after its first session. Model and effort
+  // start as last used; the permission mode does not.
+  const known = useQuery({ queryKey: ["harness-options"], queryFn: () => get<HarnessOptions>("/harness-options"), staleTime: 0 });
   const options = agent && known.data?.[agent.id];
-  const unknown = ready && known.isSuccess && !options;
-  useEffect(() => {
-    if (!unknown || !agent) return;
-    const id = agent.id;
-    let stop: number | undefined;
-    // Not known yet is the usual state: a failure only means no picker.
-    post(`/harness-options/${id}`, { environment: env }).then(() => {
-      setLearning((l) => ({ ...l, [id]: true }));
-      // The first sandbox may install the agent; give up after cotd does.
-      stop = window.setTimeout(() => setLearning((l) => ({ ...l, [id]: false })), 5 * 60_000);
-    }, () => {});
-    return () => window.clearTimeout(stop);
-  }, [unknown, agent?.id, env]); // eslint-disable-line react-hooks/exhaustive-deps
   const [config, setConfig] = useState<Record<string, string>>({});
   const [mode, setMode] = useState("");
   useEffect(() => { setConfig({}); setMode(""); }, [agent?.id]);
+
+  const ready = !!env && !!agent && connected(agent);
 
   const start = useMutation({
     mutationFn: () =>
@@ -172,8 +154,8 @@ export function NewSessionPage() {
                         onMode={setMode}
                       />
                     )}
-                    {!options && agent && learning[agent.id] && (
-                      <span role="status" className={cx(quietPillCls, "text-ink-soft")}><Spinner className="size-3.5" />Loading models…</span>
+                    {!options && known.isSuccess && agent && (
+                      <span className={cx(quietPillCls, "text-ink-soft")}>Models load after you start the session.</span>
                     )}
                   </div>
                   <Button type="submit" variant="primary" busy={start.isPending} disabled={!ready}>
