@@ -101,13 +101,17 @@ func agentFresh(b *store.Build, id string) bool {
 	return err == nil && time.Since(at) < agentMaxAge
 }
 
+const setupLog = "/var/tmp/cot-setup.log"
+
 // setupRun runs the setup script from a file, so that commands that read
-// stdin do not eat it, with time limit $1. It merges its output.
+// stdin do not eat it, with time limit $1. It merges its output into log $2,
+// which is followed while it runs, and prints it at the end.
 const setupRun = `f=/var/tmp/cot-setup.sh
 cat >"$f"
 cd /root
-timeout -k 10 "$1" bash -l "$f" </dev/null 2>&1; code=$?
+timeout -k 10 "$1" bash -l "$f" </dev/null >"$2" 2>&1; code=$?
 rm -f "$f"
+cat "$2"; rm -f "$2"
 exit $code`
 
 // build makes a build of t on a runner. A failed build is deleted.
@@ -134,11 +138,17 @@ func (s *Service) build(ctx context.Context, t *store.Environment, runnerID, key
 		return nil, fmt.Errorf("start a build of %s: %w", t.Name, err)
 	}
 	if strings.TrimSpace(t.SetupScript) != "" {
+		var live func(string)
+		if f, ok := ctx.Value(liveKey{}).(func(string)); ok {
+			live = f
+		}
+		stop := s.followLog(ctx, b.DriverRef, 0, setupLog, live, func(m string) string { return m })
 		res, err := s.Runner.Exec(ctx, b.DriverRef, runner.ExecReq{
-			Command: []string{"sh", "-c", setupRun, "sh", strconv.Itoa(t.SetupTimeout)},
+			Command: []string{"sh", "-c", setupRun, "sh", strconv.Itoa(t.SetupTimeout), setupLog},
 			Env:     map[string]string{"DEBIAN_FRONTEND": "noninteractive"},
 			Stdin:   t.SetupScript + "\n",
 		})
+		stop()
 		if err != nil {
 			return nil, fmt.Errorf("run the setup script of %s: %w", t.Name, err)
 		}
