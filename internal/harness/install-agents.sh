@@ -21,18 +21,23 @@ trap 'rm -rf "$tmp"' EXIT
 # A new environment may still be waiting for its network. It can get IPv6
 # from the bridge, and so answers from DNS, before its IPv4 lease: wait for
 # an IPv4 default route too, since the bridge may give no way out over IPv6.
+ipv4() { awk '$2 == "00000000" { found = 1 } END { exit !found }' /proc/net/route 2>/dev/null; }
 for _ in $(seq 60); do
-  awk '$2 == "00000000" { found = 1 } END { exit !found }' /proc/net/route 2>/dev/null &&
-    getent hosts nodejs.org >/dev/null && break
+  ipv4 && getent hosts nodejs.org >/dev/null && break
   sleep 1
 done
+ipv4 || { echo "this environment got no IPv4 address in a minute; on the machine that runs it, check the DHCP of its Incus bridge (incusbr0)" >&2; exit 1; }
+getent hosts nodejs.org >/dev/null || { echo "this environment cannot look up nodejs.org; check DNS on its Incus bridge (incusbr0)" >&2; exit 1; }
 
 missing=
 for c in curl git; do command -v "$c" >/dev/null || missing="$missing $c"; done
 if [ -n "$missing" ]; then
   command -v apt-get >/dev/null || { echo "this image has no apt-get and lacks:$missing" >&2; exit 1; }
-  apt-get -o Acquire::Retries=3 update -qq
-  apt-get -o Acquire::Retries=3 install -y -qq ca-certificates $missing >/dev/null
+  # IPv4 only: the bridge can hand out IPv6 addresses that lead nowhere, and
+  # apt then fails on them rather than trying IPv4.
+  apt=(apt-get -o Acquire::Retries=3 -o Acquire::ForceIPv4=true)
+  "${apt[@]}" update -qq
+  "${apt[@]}" install -y -qq ca-certificates $missing >/dev/null
 fi
 
 if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null; then
