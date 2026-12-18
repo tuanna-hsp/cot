@@ -47,7 +47,6 @@ type live struct {
 	envUsed  map[string]time.Time          // environment id -> last use
 	setups   map[string]context.CancelFunc // session id -> cancels its setup
 	sendNext map[string]string             // session id -> queued message to send when its turn stops
-	learning map[string]bool               // user/harness -> its options are being learned
 }
 
 type pump struct {
@@ -58,7 +57,7 @@ type pump struct {
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
 		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
-			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, envUsed: map[string]time.Time{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}, learning: map[string]bool{}}
+			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, envUsed: map[string]time.Time{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}}
 	})
 	return s.live
 }

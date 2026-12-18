@@ -43,15 +43,6 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 	m.HandleFunc("GET "+v+"/harness-options", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.HarnessOptions(r.Context(), u)
 	}))
-	m.HandleFunc("POST "+v+"/harness-options/{harness}", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
-		var req struct {
-			Environment string `json:"environment"`
-		}
-		if err := decode(r, &req); err != nil {
-			return nil, err
-		}
-		return nil, svc.LearnHarnessOptions(r.Context(), u, r.PathValue("harness"), req.Environment)
-	}))
 	m.HandleFunc("GET "+v+"/github/repos", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.GitHubRepos(r.Context(), u)
 	}))
