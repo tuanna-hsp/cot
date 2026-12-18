@@ -342,7 +342,7 @@ function PRMark({ pr }: { pr: PullRequest }) {
   const merged = pr.state === "merged";
   const label = `Pull request #${pr.number} ${pr.state}`;
   return (
-    <span className={cx("inline-flex shrink-0", merged ? "text-merged-text" : pr.state === "closed" ? "text-ink-soft" : "text-success-text")} title={label} aria-label={label} data-testid="pr-mark">
+    <span className={cx("inline-flex shrink-0", merged ? "text-merged-text" : pr.state === "open" ? "text-success-text" : "text-ink-soft")} title={label} aria-label={label} data-testid="pr-mark">
       <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <circle cx="3" cy="2.5" r="1.3" /><circle cx="3" cy="9.5" r="1.3" />
         {merged ? <><circle cx="9" cy="6.5" r="1.3" /><path d="M3 3.8v4.4M3 3.8C3 5.4 4.4 6.5 6 6.5h1.7" /></>
