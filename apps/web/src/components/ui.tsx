@@ -56,17 +56,17 @@ export function CloseIcon() {
 }
 
 // Color means status only: see DESIGN.md.
-type Tone = "neutral" | "live" | "busy" | "success" | "warning" | "danger";
+type Tone = "neutral" | "live" | "busy" | "success" | "warning" | "danger" | "merged";
 const tones: Record<string, Tone> = {
   running: "live", starting: "busy", provisioning: "busy", creating: "busy", ok: "success",
   waiting_permission: "warning", error: "danger", unreachable: "danger",
 };
 
 export function Badge({ status, tone = tones[status] ?? "neutral", children }: { status: string; tone?: Tone; children?: ReactNode }) {
-  const pill = { neutral: "", live: "", busy: "", success: "bg-success-tint text-success-text", warning: "bg-warning-tint text-warning-text", danger: "bg-danger-tint text-danger-text" }[tone];
+  const pill = { neutral: "", live: "", busy: "", success: "bg-success-tint text-success-text", warning: "bg-warning-tint text-warning-text", danger: "bg-danger-tint text-danger-text", merged: "bg-merged-tint text-merged-text" }[tone];
   return (
     <span className={cx("inline-flex shrink-0 items-center gap-1.5 rounded-pill px-2.25 py-0.75 text-caption leading-3.5 whitespace-nowrap", pill || "bg-fill text-ink-medium")}>
-      {tone !== "neutral" && tone !== "success" && (
+      {tone !== "neutral" && tone !== "success" && tone !== "merged" && (
         <span className={cx("size-1.25 rounded-full", tone === "live" || tone === "busy" ? "bg-live" : "bg-current", tone === "busy" && "animate-live")} />
       )}
       {children ?? status.charAt(0).toUpperCase() + status.slice(1)}

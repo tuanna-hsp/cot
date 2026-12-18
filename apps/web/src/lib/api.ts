@@ -163,6 +163,7 @@ export type PullRequest = {
   url: string;
   title: string;
   state: "open" | "draft" | "merged" | "closed";
+  head?: string;
   checks: { passed: number; failed: number; pending: number };
 };
 export type RepoChanges = {
@@ -173,6 +174,7 @@ export type RepoChanges = {
   branch: string;
   base: string;
   on_base: boolean;
+  head?: string;
   uncommitted: number;
   ahead: number;
   unpushed: number;
