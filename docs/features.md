@@ -9,7 +9,7 @@ Users work with **sessions**, not containers. Cot manages the sandbox behind eac
 - **One isolated sandbox per session:** Starting a session clones an isolated Incus container (with nested Docker and Docker Compose) from a cached copy-on-write snapshot. Parallel sessions never collide on files, ports, databases, or background services.
 - **Multi-repository workspaces:** Pick one or more repositories when starting a session—from the environment, your GitHub account, or any HTTPS URL—each with a base branch. Cot clones missing repositories and puts each on a fresh `cot/...` branch.
 - **Auto-pause and resume:** Idle sessions pause automatically (default 30 minutes via `--idle-timeout`), freeing CPU and RAM while keeping disk state. Sending a message, opening the terminal, or opening a file resumes the sandbox and reloads the conversation where the agent supports ACP `session/load`.
-- **Per-user running caps:** Each user has a limit on concurrently running sandboxes (default 4). When at the cap, Cot pauses the longest-inactive session automatically to make room.
+- **Per-user running caps:** Each user has a limit on concurrently running sandboxes (default 10). When at the cap, Cot pauses the longest-inactive session automatically to make room.
 - **Unsaved work protection:** Deleting a session checks for uncommitted files, unpushed commits, and stashes across its repositories (also recorded at pause) and asks for confirmation before discarding work.
 
 ## Multi-Agent Thread UI (ACP)
