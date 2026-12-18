@@ -1,11 +1,14 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tuanna-hsp/cot/internal/proto"
@@ -172,15 +175,26 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
+	h.Add("Vary", "Accept-Encoding")
+	// A long session replays megabytes of JSON, often over the tailnet.
+	var out io.Writer = w
+	flush := fl.Flush
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		h.Set("Content-Encoding", "gzip")
+		z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer z.Close()
+		out = z
+		flush = func() { _ = z.Flush(); fl.Flush() }
+	}
 	w.WriteHeader(http.StatusOK)
 	last := after
 	send := func(ev *store.SessionEvent) error {
 		b, _ := json.Marshal(ev)
 		var err error
 		if ev.ID != 0 {
-			_, err = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.ID, b)
+			_, err = fmt.Fprintf(out, "id: %d\ndata: %s\n\n", ev.ID, b)
 		} else {
-			_, err = fmt.Fprintf(w, "data: %s\n\n", b)
+			_, err = fmt.Fprintf(out, "data: %s\n\n", b)
 		}
 		return err
 	}
@@ -191,8 +205,8 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 		last = ev.ID
 	}
 	// Tell the client the backlog is complete.
-	_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
-	fl.Flush()
+	_, _ = fmt.Fprint(out, "event: ready\ndata: {}\n\n")
+	flush()
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {
@@ -200,7 +214,7 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 		case <-r.Context().Done():
 			return hijacked, nil
 		case <-tick.C:
-			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+			if _, err := fmt.Fprint(out, ": keep-alive\n\n"); err != nil {
 				return hijacked, nil
 			}
 		case ev, ok := <-ch:
@@ -217,7 +231,7 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request, u *store.
 				return hijacked, nil
 			}
 		}
-		fl.Flush()
+		flush()
 	}
 }
 

@@ -1160,6 +1160,7 @@ func (s *Service) RemoveAuth(ctx context.Context, actor *store.User, harnessID s
 		return err
 	}
 	s.Audit.Record(ctx, actor.ID, "auth.disconnect", "auth_connection", actor.ID+"/"+h.ID, nil)
+	s.reloadAgents(ctx, actor, h.ID)
 	return nil
 }
 

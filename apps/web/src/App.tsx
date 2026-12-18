@@ -177,6 +177,7 @@ export function App() {
           <Route path="/sessions/:id/changes" element={<SessionPage />} />
           <Route path="/sessions/:id/files" element={<SessionPage />} />
           <Route path="/sessions/:id/terminal" element={<SessionPage />} />
+          <Route path="/sessions/:id/plan" element={<SessionPage />} />
           <Route path="/automations" element={<AutomationsPage />} />
           <Route path="/automations/:id" element={<AutomationEditor />} />
           <Route path="/settings" element={<Navigate to={settingsLink("general")} replace />} />

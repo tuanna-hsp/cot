@@ -92,3 +92,30 @@ func TestStartupScript(t *testing.T) {
 		t.Fatalf("notices: %s", n)
 	}
 }
+
+// A new GitHub token reaches running sessions: their idle agents restart, and
+// with them what the egress proxy sends to GitHub.
+func TestGitHubTokenReachesSessions(t *testing.T) {
+	g := newGitEnv(t)
+	ctx := context.Background()
+	s := waitStatus(t, g.env, g.start(StartSessionReq{Repos: []RepoPick{{Repo: "acme/app"}}}).ID, store.SessionIdle)
+	x, err := g.svc.Store.GetSandboxByID(ctx, s.SandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := func() int { return len(g.fr.Instances[x.DriverRef].Secrets) }
+	if secrets() == 0 {
+		t.Fatal("the proxy has no token")
+	}
+	g.fr.Instances[x.DriverRef].Secrets = nil
+	if _, err := g.svc.SetToken(ctx, g.alice, "gh", "github_pat_secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.svc.Prompt(ctx, g.alice, s.ID, "push"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, g.env, s.ID, store.SessionWaiting)
+	if secrets() == 0 {
+		t.Fatal("the agent kept its old token")
+	}
+}

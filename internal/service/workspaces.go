@@ -643,9 +643,12 @@ func (s *Service) sharedSandbox(ctx context.Context, x *store.Sandbox) bool {
 }
 
 // reloadAgents stops the owner's idle agents of a harness after its token
-// changed. The next message restarts them with the new token.
+// changed. The next message restarts them with the new token. A token that
+// is no agent's, such as GitHub's, is in every agent's environment.
 func (s *Service) reloadAgents(ctx context.Context, owner *store.User, harnessID string) {
-	s.reloadAgentsIf(ctx, owner, func(e *store.Session, _ *store.Sandbox) bool { return e.HarnessID == harnessID })
+	h, err := s.Harnesses.Get(harnessID)
+	all := err == nil && len(h.ACPCommand) == 0
+	s.reloadAgentsIf(ctx, owner, func(e *store.Session, _ *store.Sandbox) bool { return all || e.HarnessID == harnessID })
 }
 
 // reloadAgentsIf does that for the sessions that match.

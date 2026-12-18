@@ -24,6 +24,14 @@ import (
 
 func serve(t *testing.T, bootstrapUID int) *client.Client {
 	t.Helper()
+	c, _, _ := serveStore(t, bootstrapUID)
+	return c
+}
+
+// serveStore also returns the store and the socket, for tests that seed data
+// or read a response as it streams.
+func serveStore(t *testing.T, bootstrapUID int) (*client.Client, *store.Store, string) {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "t.db"))
 	if err != nil {
@@ -48,7 +56,7 @@ func serve(t *testing.T, bootstrapUID int) *client.Client {
 	srv := &http.Server{Handler: (&api.Server{Svc: svc, Log: log}).Handler(), ConnContext: auth.ConnContext}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	return client.New(sock)
+	return client.New(sock), st, sock
 }
 
 func TestPeerUIDIdentity(t *testing.T) {

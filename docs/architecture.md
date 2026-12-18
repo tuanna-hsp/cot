@@ -89,7 +89,7 @@ flowchart TB
   - Saved secrets (and vault files in cloud hub mode) are authenticated-encrypted with a host key stored outside the data directory (`/etc/cot/secrets.key`).
 - **API & Realtime Transport (`internal/api`):**
   - REST/JSON endpoints under `/api/v1/` for CRUD and session actions.
-  - **Server-Sent Events (`GET /api/v1/sessions/{id}/events`):** Replays stored `session_events` after `?after=N` (or `Last-Event-ID`) followed by live durable and ephemeral events (streaming deltas, status changes, change totals).
+  - **Server-Sent Events (`GET /api/v1/sessions/{id}/events`):** Replays stored `session_events` after `?after=N` (or `Last-Event-ID`) followed by live durable and ephemeral events (streaming deltas, status changes, change totals). It is gzip-compressed when the client accepts it. The web UI keeps the last ten sessions it showed in memory, so switching back to one asks only for newer events.
   - **WebSockets:** Used for interactive browser PTYs (session terminals and temporary agent sign-in terminals), carrying binary PTY I/O and JSON resize frames.
 
 ### 2.2 Runner Seam & Compute Layer (`internal/runner`, `cmd/cot-runner`, `internal/driver/incus`)

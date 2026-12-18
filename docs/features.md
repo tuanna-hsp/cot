@@ -38,11 +38,12 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
 
 ## Built-in Workbench
 
-Every session includes three side panels alongside the chat thread:
+Every session includes side panels alongside the chat thread:
 
 - **Changes (`⌘⇧G`):** Inspect diffs per repository relative to the base branch (including uncommitted and untracked files), leave line comments and send them to the agent, and ask the agent to commit, push, and open a pull request. Cot instructs the agent never to commit directly to the base branch or force-push, and displays GitHub PR and check status.
 - **Files (`⌘⇧E`):** Browse non-ignored repository files and edit text files up to 1 MB in a CodeMirror editor. Saves check content hashes so you never accidentally overwrite a file the agent modified since you opened it.
 - **Terminal (``Ctrl+` ``):** Open a full interactive shell (`xterm.js` with resize) inside the session's repository. The shell stays alive when you navigate away and closes only when the session pauses or `cotd` restarts.
+- **Plan:** When the agent asks to approve a plan, it opens beside the chat on wide screens, where it is easier to read than in the approval card. It stays there for the rest of the session and can be copied.
 
 ## Scripted Environments
 
@@ -61,7 +62,7 @@ Cot shares environments across a team while strictly isolating each user's crede
 - **Per-user credential vault:** Each user connects their own accounts in **Settings → Credentials** (or `cot auth`):
   - **Interactive Sign in** for Claude Code, Codex (ChatGPT), and Antigravity (Google), running the CLI's own login inside a short-lived temporary sandbox.
   - **API keys & tokens** for Claude, Cursor, OpenCode, OpenAI, Gemini, and GitHub. GitHub, OpenAI, and Gemini keys are verified against the provider on save.
-- **Host-side token injection:** For supported tokens (Claude Code, OpenCode, OpenAI, Gemini, GitHub), sessions never see the real token—they receive a placeholder that Cot's host egress proxy swaps for the real credential only on outbound HTTPS requests to that provider's hosts.
+- **Host-side token injection:** For supported tokens (Claude Code, OpenCode, OpenAI, Gemini, GitHub), sessions never see the real token—they receive a placeholder that Cot's host egress proxy swaps for the real credential only on outbound HTTPS requests to that provider's hosts. Changing or removing a token restarts the agents of your idle sessions, so their next message uses the new one; a session that is working picks it up when it next starts.
 - **Layered Secrets:** Manage encrypted environment variables across three scopes—**personal**, **environment** (maintainer-managed), and **global** (admin-managed)—with precedence `personal > environment > global`. Values are encrypted at rest with `/etc/cot/secrets.key` and never shown again. Any secret can be configured as a **stand-in (network secret)** bound to specific hosts so the real value stays in the egress proxy.
 - **Sandbox isolation & egress allowlists:**
   - Every sandbox runs in its own isolated Linux uid/gid range (`security.idmap.isolated`), on a dedicated bridge with NIC port isolation, Incus network ACLs, and an `nftables` guard blocking sibling sandboxes, the host, and the tailnet. On a host that also runs Docker, Cot lets sandboxes past Docker's forward policy to the internet only, not to the LAN or Docker's networks.

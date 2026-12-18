@@ -306,14 +306,17 @@ export const put = <T,>(p: string, b?: unknown) => api<T>("PUT", p, b ?? {});
 export const del = <T,>(p: string) => api<T>("DELETE", p);
 
 // Reads a session's Server-Sent Events with fetch (so dev identities work),
-// reconnecting from the last stored id. Returns a stop function.
+// after stored id `after`, reconnecting from the last one it handed over.
+// The stored backlog arrives as one batch, so a long session renders once
+// instead of once per network chunk. Returns a stop function.
 export function streamSession(
   id: string,
-  onEvent: (e: SessionEvent) => void,
+  after: number,
+  onEvents: (e: SessionEvent[]) => void,
   onState: (s: "connecting" | "live" | "error") => void,
 ): () => void {
   let stopped = false;
-  let last = 0;
+  let last = after;
   let ctrl: AbortController | null = null;
   const run = async () => {
     let delay = 500;
@@ -332,6 +335,14 @@ export function streamSession(
         if (!res.ok || !res.body) throw new Error(String(res.status));
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buf = "";
+        let ready = false;
+        let batch: SessionEvent[] = [];
+        const flush = () => {
+          if (!batch.length) return;
+          for (const e of batch) if (e.id) last = Math.max(last, e.id);
+          onEvents(batch);
+          batch = [];
+        };
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -347,15 +358,16 @@ export function streamSession(
               else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
             }
             if (ev === "ready") {
+              ready = true;
+              flush();
               onState("live");
               delay = 500;
               continue;
             }
             if (!data.length) continue;
-            const e = JSON.parse(data.join("\n")) as SessionEvent;
-            if (e.id) last = Math.max(last, e.id);
-            onEvent(e);
+            batch.push(JSON.parse(data.join("\n")) as SessionEvent);
           }
+          if (ready) flush();
         }
       } catch (err) {
         if (stopped) return;
