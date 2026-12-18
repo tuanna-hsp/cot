@@ -687,6 +687,9 @@ func (s *Service) ownSession(ctx context.Context, actor *store.User, id string) 
 // GetSession returns one of the actor's sessions.
 func (s *Service) GetSession(ctx context.Context, actor *store.User, id string) (*store.Session, error) {
 	e, _, err := s.ownSession(ctx, actor, id)
+	if err == nil {
+		s.refreshPRs(e)
+	}
 	return e, err
 }
 

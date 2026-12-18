@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -252,6 +253,8 @@ func (s *Service) saveTotals(ctx context.Context, sessionID string, c Changes) j
 		}
 	}
 	b, _ := json.Marshal(t)
+	s.prChecks.save.Lock()
+	defer s.prChecks.save.Unlock()
 	if err := s.Store.SetSessionChanges(ctx, sessionID, b); err != nil {
 		s.Log.Warn("store change totals", "session", sessionID, "err", err)
 	}
@@ -318,6 +321,84 @@ func (s *Service) SessionChanges(ctx context.Context, actor *store.User, id, sco
 		s.saveTotals(ctx, e.ID, c)
 	}
 	return c, nil
+}
+
+// prCheckEvery is how often an open session asks GitHub about its pull
+// requests, so that one merged or closed outside Cot shows without a turn.
+const prCheckEvery = time.Minute
+
+type prChecks struct {
+	mu   sync.Mutex
+	last map[string]time.Time // by session
+	// save keeps the stored totals from going back to an older version.
+	save sync.Mutex
+}
+
+// openPR reports whether r has a pull request that may still change, or a
+// pushed branch that may get one.
+func openPR(r RepoChanges) bool {
+	return r.GitHub != "" && r.Pushed && !r.OnBase && (r.PR == nil || r.PR.State != "merged")
+}
+
+// refreshPRs looks up the pull requests of a session that someone reads, in
+// the background and at most every prCheckEvery.
+func (s *Service) refreshPRs(e *store.Session) {
+	var t Totals
+	if len(e.Changes) == 0 || json.Unmarshal(e.Changes, &t) != nil || !slices.ContainsFunc(t.Git, openPR) {
+		return
+	}
+	now := time.Now()
+	s.prChecks.mu.Lock()
+	if now.Sub(s.prChecks.last[e.ID]) < prCheckEvery {
+		s.prChecks.mu.Unlock()
+		return
+	}
+	if s.prChecks.last == nil {
+		s.prChecks.last = map[string]time.Time{}
+	}
+	for id, at := range s.prChecks.last {
+		if now.Sub(at) >= prCheckEvery {
+			delete(s.prChecks.last, id)
+		}
+	}
+	s.prChecks.last[e.ID] = now
+	s.prChecks.mu.Unlock()
+	go s.updatePRs(e.ID, e.OwnerUserID, slices.DeleteFunc(t.Git, func(r RepoChanges) bool { return !openPR(r) }))
+}
+
+func (s *Service) updatePRs(sessionID, ownerID string, repos []RepoChanges) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner, err := s.Store.GetUser(ctx, ownerID)
+	if err != nil {
+		return
+	}
+	s.findPRs(ctx, owner, repos)
+	s.prChecks.save.Lock()
+	defer s.prChecks.save.Unlock()
+	e, err := s.Store.GetSession(ctx, sessionID)
+	var t Totals
+	if err != nil || json.Unmarshal(e.Changes, &t) != nil {
+		return
+	}
+	changed := false
+	for i, r := range t.Git {
+		for _, n := range repos {
+			// A failed lookup finds nothing; keep what is known.
+			if n.Path == r.Path && n.Branch == r.Branch && n.PR != nil && (r.PR == nil || *r.PR != *n.PR) {
+				t.Git[i].PR, changed = n.PR, true
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	b, _ := json.Marshal(t)
+	if err := s.Store.SetSessionChanges(ctx, sessionID, b); err != nil {
+		s.Log.Warn("store change totals", "session", sessionID, "err", err)
+		return
+	}
+	s.publish(sessionID, &store.SessionEvent{TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: KindChanges, Payload: b})
 }
 
 // findPRs looks up the pull requests of the repositories' branches.
