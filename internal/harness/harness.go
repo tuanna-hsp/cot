@@ -145,7 +145,7 @@ var builtin = []Harness{
 		TokenEnv:   "CURSOR_API_KEY",
 		LoginHint:  "Create a user API key in the Cursor dashboard (cursor.com/dashboard) and add it here. It uses your Cursor plan.",
 		StatusCmd:  []string{"cursor-agent", "status"},
-		ACPCommand: []string{"cursor-agent", "acp"},
+		ACPCommand: []string{"cursor-agent", "acp", "--trust"}, // the workspace is the session's own sandbox; without it session/new fails with "Workspace Trust Required"
 		SkillsDir:  "/home/dev/.agents/skills", // the shared folder, which cursor-agent reads too
 		Egress:     []string{"cursor.com", "*.cursor.com", "cursor.sh", "*.cursor.sh"},
 	},
