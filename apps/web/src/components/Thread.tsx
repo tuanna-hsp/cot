@@ -46,9 +46,10 @@ type State = {
   planKey?: string;
   usage?: Usage;
   commands: Command[];
+  perms: Map<string, number[]>; // where in items the permission cards of each tool call are
 };
 
-const initial: State = { commands: [], items: [], live: { agent: "", thought: "" }, lastId: 0 };
+const initial: State = { commands: [], items: [], perms: new Map(), live: { agent: "", thought: "" }, lastId: 0 };
 
 function mergeTool(a: Tool, b: Tool): Tool {
   return {
@@ -61,13 +62,44 @@ function mergeTool(a: Tool, b: Tool): Tool {
   };
 }
 
-function reduce(s: State, e: SessionEvent | "reset"): State {
-  if (e === "reset") return initial;
+// Copies the items once per batch, not once per event: a long session replays
+// thousands of them.
+function reduceAll(s: State, events: SessionEvent[]): State {
+  let next: State = { ...s, items: s.items.slice(), perms: new Map(s.perms) };
+  for (const e of events) next = reduce(next, e);
+  return next;
+}
+
+function lastIndex(items: Item[], ok: (it: Item) => boolean) {
+  for (let i = items.length - 1; i >= 0; i--) if (ok(items[i])) return i;
+  return -1;
+}
+
+// The sessions viewed lately, so that switching back shows them at once and
+// only asks for newer events.
+const viewed = new Map<string, State>();
+const VIEWED = 10;
+
+function remember(id: string, s: State) {
+  viewed.delete(id);
+  viewed.set(id, s);
+  if (viewed.size > VIEWED) viewed.delete(viewed.keys().next().value!);
+}
+
+function recall(id: string): State {
+  const s = viewed.get(id);
+  // Status and streamed text are not stored, so they may be out of date.
+  return s ? { ...s, status: undefined, live: { agent: "", thought: "" } } : initial;
+}
+
+// Changes s.items and s.perms in place: reduceAll owns those copies.
+function reduce(s: State, e: SessionEvent): State {
   if (e.id && e.id <= s.lastId) return s;
   const p = e.payload ?? {};
   const key = e.id ? `e${e.id}` : `x${Math.random()}`;
   const next: State = { ...s, lastId: Math.max(s.lastId, e.id || 0) };
-  const push = (it: Item) => (next.items = [...s.items, it]);
+  const items = s.items;
+  const push = (it: Item) => items.push(it);
   switch (e.kind) {
     case "session.status":
       next.status = p.status;
@@ -99,7 +131,8 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
     case "agent.plan": {
       const entries = (p.entries ?? []) as PlanEntry[];
       if (s.planKey) {
-        next.items = s.items.map((it) => (it.key === s.planKey ? { ...it, entries } as Item : it));
+        const i = lastIndex(items, (it) => it.key === s.planKey);
+        if (i >= 0) items[i] = { ...items[i], entries } as Item;
       } else {
         push({ t: "plan", key, entries });
         next.planKey = key;
@@ -109,28 +142,34 @@ function reduce(s: State, e: SessionEvent | "reset"): State {
     case "tool.start":
     case "tool.update": {
       const tool = p as Tool;
-      const idx = s.items.findIndex((it) => it.t === "tool" && it.tool.tool_call_id === tool.tool_call_id);
+      // Updates are for recent calls: look from the end.
+      const idx = lastIndex(items, (it) => it.t === "tool" && it.tool.tool_call_id === tool.tool_call_id);
       if (idx >= 0) {
-        const items = s.items.slice();
         const it = items[idx] as Extract<Item, { t: "tool" }>;
         items[idx] = { ...it, tool: mergeTool(it.tool, tool) };
-        next.items = items;
       } else {
         push({ t: "tool", key, tool });
       }
       // Keep permission cards in sync with their tool call.
-      next.items = next.items.map((it) =>
-        it.t === "permission" && it.tool.tool_call_id === tool.tool_call_id ? { ...it, tool: mergeTool(it.tool, tool) } : it,
-      );
+      for (const i of s.perms.get(tool.tool_call_id) ?? []) {
+        const it = items[i] as Permission;
+        items[i] = { ...it, tool: mergeTool(it.tool, tool) };
+      }
       return next;
     }
-    case "permission.requested":
+    case "permission.requested": {
+      const call = (p.tool as Tool | undefined)?.tool_call_id ?? "";
+      s.perms.set(call, [...(s.perms.get(call) ?? []), items.length]);
       push({ t: "permission", key, requestId: p.request_id, tool: p.tool ?? {}, options: p.options ?? [] });
       return next;
+    }
     case "permission.resolved":
-      next.items = s.items.map((it) =>
-        it.t === "permission" && it.requestId === p.request_id ? { ...it, resolved: { option_id: p.option_id, outcome: p.outcome } } : it,
-      );
+      for (const at of s.perms.values()) {
+        for (const i of at) {
+          const it = items[i] as Permission;
+          if (it.requestId === p.request_id) items[i] = { ...it, resolved: { option_id: p.option_id, outcome: p.outcome } };
+        }
+      }
       return next;
     case "session.agent":
       next.live = { agent: "", thought: "" };
@@ -512,22 +551,27 @@ export function SessionBadge({ s }: { s: string }) {
 export function Thread({ id }: { id: string }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [st, dispatch] = useReducer(reduce, initial);
+  const [st, dispatch] = useReducer(reduceAll, id, recall);
   const [conn, setConn] = useState<"connecting" | "live" | "error">("connecting");
+  const [loaded, setLoaded] = useState(() => viewed.has(id));
+  useEffect(() => remember(id, st), [id, st]);
+  useEffect(() => { if (conn === "live") setLoaded(true); }, [conn]);
+  const from = useRef(st.lastId);
   const sess = useQuery({ queryKey: ["session", id], queryFn: () => get<Session>(`/sessions/${id}`) });
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [away, setAway] = useState(false); // scrolled up
 
   useEffect(() => {
-    dispatch("reset");
     return streamSession(
       id,
-      (e) => {
-        dispatch(e);
-        if (e.kind === "agent.quota") qc.invalidateQueries({ queryKey: ["auth"] });
-        if (e.kind === "session.changes") for (const k of ["changes", "tree", "file"]) qc.invalidateQueries({ queryKey: [k, id] });
-        if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes", "session.queue"].includes(e.kind)) {
+      from.current,
+      (events) => {
+        dispatch(events);
+        const kinds = new Set(events.map((e) => e.kind));
+        if (kinds.has("agent.quota")) qc.invalidateQueries({ queryKey: ["auth"] });
+        if (kinds.has("session.changes")) for (const k of ["changes", "tree", "file"]) qc.invalidateQueries({ queryKey: [k, id] });
+        if (["session.status", "session.started", "session.mode_changed", "session.config", "session.changes", "session.queue"].some((k) => kinds.has(k))) {
           qc.invalidateQueries({ queryKey: ["session", id] });
           qc.invalidateQueries({ queryKey: ["sessions"] });
         }
@@ -701,7 +745,7 @@ export function Thread({ id }: { id: string }) {
         <div className="mx-auto w-full max-w-3xl px-3 pt-1 sm:px-5">
           {offline && (
             <p className="flex items-center gap-1.5 pb-2 text-caption text-ink-soft">
-              {conn === "error" ? "This session no longer exists." : <><Spinner className="size-3" /> Reconnecting…</>}
+              {conn === "error" ? "This session no longer exists." : <><Spinner className="size-3" /> {loaded ? "Reconnecting…" : "Loading the conversation…"}</>}
             </p>
           )}
           {pendingPerm && <Approval item={pendingPerm} busy={answer.isPending} onAnswer={(o) => answer.mutate({ request_id: pendingPerm.requestId, option_id: o })} />}
