@@ -82,6 +82,7 @@ type Service struct {
 	Updater     func(ctx context.Context, version string) error
 	ReleasesAPI string
 	updates     updates
+	prChecks    prChecks
 
 	liveOnce    sync.Once
 	live        *live

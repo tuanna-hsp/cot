@@ -220,6 +220,20 @@ func TestPickedReposToPullRequest(t *testing.T) {
 	g.mu.Lock()
 	g.prs[0]["state"], g.prs[0]["merged_at"] = "closed", "2026-12-18T10:00:00Z"
 	g.mu.Unlock()
+	// Merged on GitHub, without a turn: reading the session finds out.
+	if _, err := g.svc.GetSession(ctx, g.alice, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		var t2 Totals
+		if e, err := g.svc.Store.GetSession(ctx, s.ID); err == nil && json.Unmarshal(e.Changes, &t2) == nil && t2.Git[0].PR != nil && t2.Git[0].PR.State == "merged" {
+			break
+		}
+		if i == 100 {
+			t.Fatal("reading the session did not update the pull request")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if c = g.changes(s.ID, "all"); c.Repos[0].PR == nil || c.Repos[0].PR.State != "merged" || c.Repos[0].PR.Head != head || c.Repos[0].Head != head {
 		t.Fatalf("after merge: %+v %+v", c.Repos[0], c.Repos[0].PR)
 	}
