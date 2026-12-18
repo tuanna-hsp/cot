@@ -30,7 +30,7 @@ var DefaultRules = []Rule{
 	{Glob: ".claude/.credentials.json", Why: "Claude Code OAuth credentials"},
 	{Glob: ".codex/auth.json", Why: "Codex credentials"},
 	{Glob: ".config/cursor/auth.json", Why: "Cursor credentials"},
-	{Glob: ".gemini/antigravity-cli/antigravity-oauth-token", Why: "Antigravity credentials"},
+	{Glob: ".gemini/antigravity-cli/antigravity-oauth-token-unified", Why: "Antigravity credentials"},
 	{Glob: ".gemini/oauth_creds.json", Why: "Gemini CLI credentials"},
 	{Glob: ".local/share/opencode/auth.json", Why: "OpenCode credentials"},
 	{Glob: ".local/share/opencode/opencode.db", Why: "OpenCode conversations and logins"},

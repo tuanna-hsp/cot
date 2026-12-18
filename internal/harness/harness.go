@@ -163,7 +163,7 @@ var builtin = []Harness{
 		// install-agents.sh links it to this one.
 		ID: "antigravity", DisplayName: "Antigravity", Strategy: DirMountRW,
 		ConfigDirEnv: "COT_ANTIGRAVITY_DIR",
-		LoginFile:    "antigravity-oauth-token",
+		LoginFile:    "antigravity-oauth-token-unified",
 		KeyEnv:       "GEMINI_API_KEY",
 		KeyMethod:    "gemini-api-key",
 		LoginHint:    "Sign in with your Google account. The login is kept in your vault for all your sessions. Or connect a Gemini API key instead.",
