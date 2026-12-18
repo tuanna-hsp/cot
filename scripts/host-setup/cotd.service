@@ -1,7 +1,8 @@
 [Unit]
 Description=Cot control plane (embedded local Incus runner)
 Wants=network-online.target
-After=network-online.target incus.service
+# After Docker, which creates the DOCKER-USER chain cotd adds rules to.
+After=network-online.target incus.service docker.service
 Requires=incus.service
 
 [Service]

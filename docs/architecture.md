@@ -125,6 +125,7 @@ flowchart TB
 
 - **Bridge & Firewall Isolation:**
   - Sandboxes attach to a dedicated bridge (`twbxbr0`) with NIC port isolation (`security.port_isolation=true`), an Incus network ACL blocking all host IPs and Tailscale ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), and a host `nftables` input guard dropping non-DHCP/DNS traffic from the bridge.
+  - On a host that runs Docker, whose FORWARD policy is DROP, `cotd` keeps its own iptables chain `COT-FORWARD`, jumped to from the top of `DOCKER-USER`. It accepts replies, and new IPv4 connections from `twbxbr0` and the environment bridge (`incusbr0`) to public addresses. Private ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `169.254/16`, plus `--deny-cidrs`) fall through to Docker's drop, so sandboxes reach neither the LAN nor Docker's networks. The chain is refreshed with the ACL; hosts without Docker are unaffected.
   - Environment build containers use the normal bridge (`incusbr0`) during builds and never hold user credentials.
 - **Per-Sandbox Egress Proxy (`internal/egress`):**
   - Every sandbox gets an Incus proxy device listening on `127.0.0.1:3128` inside the container, backed by a dedicated per-sandbox Unix socket on the runner host.

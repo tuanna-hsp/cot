@@ -376,6 +376,9 @@ func (d *Driver) EnsureNetworkPolicy(ctx context.Context) error {
 	if err := d.ensureInputGuard(); err != nil {
 		return err
 	}
+	if err := d.ensureDockerForward(); err != nil {
+		return err
+	}
 	// Idempotent; the proxies of running Sandboxes did not survive a restart.
 	return d.serveRunningEgress()
 }

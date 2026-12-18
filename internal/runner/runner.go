@@ -30,7 +30,7 @@ type Runner interface {
 	// Capabilities reports static labels and live capacity.
 	Capabilities(ctx context.Context) (Info, error)
 	// EnsureNetworkPolicy (re)creates the sandbox bridge, its ACL and the
-	// host input guard.
+	// host input guard, and lets its traffic past Docker's forward policy.
 	EnsureNetworkPolicy(ctx context.Context) error
 	// ListInstances reports every Cot-managed instance, to reconcile the
 	// store with reality.
