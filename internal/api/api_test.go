@@ -98,6 +98,9 @@ func TestErrorMapping(t *testing.T) {
 		{"POST", "/api/v1/environments", map[string]string{"name": "Bad Name"}, http.StatusBadRequest},
 		{"POST", "/api/v1/environments", map[string]string{"bogus": "x"}, http.StatusBadRequest},
 		{"POST", "/api/v1/sandboxes/x/shell", nil, http.StatusNotFound},
+		{"POST", "/api/v1/harness-options/nope", map[string]string{}, http.StatusBadRequest},
+		{"POST", "/api/v1/harness-options/gh", map[string]string{}, http.StatusBadRequest},
+		{"POST", "/api/v1/harness-options/echo", map[string]string{"environment": "missing"}, http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		err := c.Do(ctx, tc.method, tc.path, tc.body, nil)
