@@ -4,10 +4,13 @@
 // Unix socket on the host.
 //
 // It reports health and, in sandboxes, runs ACP harness sessions (package
-// agentd). Every call except /healthz needs the per-sandbox bearer token
+// agentd). Every call except /healthz and /v1/tool needs the per-sandbox bearer token
 // from proto.AgentTokenPath, which cotd writes before the first boot.
+// /v1/tool serves `cot-agent mcp` with a token of one session.
 //
 // `cot-agent acp-echo` runs a scripted ACP agent for tests and demos.
+// `cot-agent mcp` is cot's own MCP server, which agents use to read and
+// propose changes to their environment (see agentd.ServeMCP).
 package main
 
 import (
@@ -50,6 +53,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		// cot's own MCP server, which the harness starts as the session's user.
+		if err := agentd.ServeMCP(os.Stdin, os.Stdout, os.Getenv("COT_AGENT_ADDR"), os.Getenv("COT_TOOL_TOKEN"), version); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	addr := os.Getenv("COT_AGENT_ADDR")
 	if addr == "" {
@@ -63,6 +73,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("sessions: %v", err)
 	}
+	mgr.ToolAddr = addr
 	srv := &agentd.Server{Manager: mgr, Token: readTrim(proto.AgentTokenPath), Version: version}
 	if srv.Token == "" {
 		log.Printf("no agent token at %s: session API disabled (environments have none)", proto.AgentTokenPath)

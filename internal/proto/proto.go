@@ -73,7 +73,45 @@ type StartSessionReq struct {
 	// MCPServers are passed to the harness in session/new and session/load.
 	// ${NAME} in an env or header value is filled in from Env.
 	MCPServers []MCPServer `json:"mcp_servers,omitempty"`
+	// Environment is the session's environment. With it, the agent gets cot's
+	// own MCP server, whose tools read it and propose changes to it.
+	Environment *EnvironmentInfo `json:"environment,omitempty"`
 }
+
+// EnvironmentInfo is what an agent may know of its session's environment.
+type EnvironmentInfo struct {
+	Name          string   `json:"name"`
+	SetupScript   string   `json:"setup_script"`
+	StartupScript string   `json:"startup_script"`
+	EgressMode    string   `json:"egress_mode"` // open | allowlist
+	EgressAllow   []string `json:"egress_allow"`
+	// AlwaysAllowed are hosts that every allowlist includes, such as the agents'.
+	AlwaysAllowed []string `json:"always_allowed,omitempty"`
+	// Editable says whether the session's owner may change the environment.
+	Editable bool `json:"editable"`
+}
+
+// EnvironmentChange is a change to the session's environment that the agent
+// proposes. Fields that are nil stay as they are.
+type EnvironmentChange struct {
+	Environment   string    `json:"environment"`
+	SetupScript   *string   `json:"setup_script,omitempty"`
+	StartupScript *string   `json:"startup_script,omitempty"`
+	EgressMode    *string   `json:"egress_mode,omitempty"`
+	EgressAllow   *[]string `json:"egress_allow,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+}
+
+// Empty reports whether the change changes nothing.
+func (c *EnvironmentChange) Empty() bool {
+	return c.SetupScript == nil && c.StartupScript == nil && c.EgressMode == nil && c.EgressAllow == nil
+}
+
+// Options of an environment change request.
+const (
+	OptionApply  = "apply"
+	OptionReject = "reject"
+)
 
 // MCPServer is an MCP server that the agent connects to: a program it starts
 // (stdio) or a URL (http).
@@ -118,6 +156,10 @@ type Image struct {
 type PermissionReq struct {
 	RequestID string `json:"request_id"`
 	OptionID  string `json:"option_id"`
+	// Message and Environment answer an environment change: what became of
+	// it, and the environment as it is now.
+	Message     string           `json:"message,omitempty"`
+	Environment *EnvironmentInfo `json:"environment,omitempty"`
 }
 
 // ModeReq switches the session mode.
@@ -198,6 +240,9 @@ type PermissionRequestedPayload struct {
 	RequestID string             `json:"request_id"`
 	Tool      ToolPayload        `json:"tool"`
 	Options   []PermissionOption `json:"options"`
+	// Environment is set when the agent asks, through cot's own tool, to
+	// change its environment. cotd applies it when the user picks OptionApply.
+	Environment *EnvironmentChange `json:"environment,omitempty"`
 }
 
 // PermissionOption is an ACP permission option.

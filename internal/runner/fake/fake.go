@@ -428,3 +428,15 @@ func (r *Runner) Attach(ctx context.Context, ref string, req runner.AttachReq, s
 	}
 	return 0, nil
 }
+
+// AgentSession returns a session of the agent in a sandbox, so tests can act
+// as the agent's harness.
+func (r *Runner) AgentSession(ref, id string) (*agentd.Session, error) {
+	r.mu.Lock()
+	i, ok := r.Instances[ref]
+	r.mu.Unlock()
+	if !ok || i.agent == nil {
+		return nil, fmt.Errorf("sandbox %s has no agent", ref)
+	}
+	return i.agent.mgr.Get(id)
+}

@@ -26,6 +26,10 @@ type Manager struct {
 	Dir string // outbox directory; "" keeps events in memory only
 	// Prepare, if set, adjusts start requests (tests run harnesses locally).
 	Prepare func(*proto.StartSessionReq)
+	// ToolAddr and ToolCommand reach cot's own MCP server; empty means the
+	// defaults of a sandbox.
+	ToolAddr    string
+	ToolCommand []string
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -65,7 +69,7 @@ func NewManager(dir string) (*Manager, error) {
 }
 
 func (m *Manager) newSession(id, harness string) *Session {
-	return &Session{ID: id, Harness: harness, state: StateStarting, subs: map[chan proto.Event]struct{}{}, perms: map[string]chan string{}, dir: m.Dir}
+	return &Session{ID: id, Harness: harness, state: StateStarting, subs: map[chan proto.Event]struct{}{}, perms: map[string]chan proto.PermissionReq{}, dir: m.Dir}
 }
 
 func (m *Manager) recover(id string) (*Session, error) {
@@ -144,6 +148,7 @@ func (m *Manager) Start(req proto.StartSessionReq) (*Session, error) {
 		}
 		s.file = f
 	}
+	m.withTools(s, &req)
 	if err := s.start(req); err != nil {
 		s.emit(proto.KindSystemNotice, proto.TextPayload{Text: err.Error(), Level: "error"}, true)
 		s.emit(proto.KindSessionEnded, map[string]string{"error": err.Error()}, true)

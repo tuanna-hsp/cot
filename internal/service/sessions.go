@@ -649,7 +649,8 @@ func (s *Service) startAgentSession(ctx context.Context, owner *store.User, x *s
 	}
 	req := proto.StartSessionReq{ID: e.AgentRef, Harness: h.ID, Command: h.ACPCommand, Env: s.sandboxEnv(ctx, owner, x),
 		Cwd: e.Cwd, UID: 1000, ProviderSessionID: e.ProviderSessionID,
-		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks, MCPServers: s.sessionMCP(ctx, owner.ID)}
+		AdditionalDirs: dirs, ModeID: e.ModeID, Config: e.Picks, MCPServers: s.sessionMCP(ctx, owner.ID),
+		Environment: s.environmentInfo(ctx, owner, x)}
 	if h.KeyEnv != "" && req.Env[h.KeyEnv] != "" {
 		req.AuthMethod = h.KeyMethod
 	}
@@ -763,7 +764,24 @@ func (s *Service) ResolvePermission(ctx context.Context, actor *store.User, id s
 	if err != nil {
 		return err
 	}
+	req.Message, req.Environment = "", nil // cotd's to say
+	change, err := s.environmentChange(ctx, e.ID, req.RequestID)
+	if err != nil {
+		return err
+	}
+	var applyErr error
+	if change != nil {
+		if req.OptionID != proto.OptionApply && req.OptionID != proto.OptionReject {
+			return invalid("answer a change to the environment with %s or %s", proto.OptionApply, proto.OptionReject)
+		}
+		if req, applyErr = s.answerEnvironmentChange(ctx, actor, e, x, change, req); applyErr != nil && req.OptionID == proto.OptionApply {
+			return applyErr
+		}
+	}
 	err = s.agentDo(ctx, x, "POST", "/v1/sessions/"+e.AgentRef+"/permission", req, nil)
+	if applyErr != nil {
+		return applyErr
+	}
 	var ae *agentError
 	if errors.As(err, &ae) && ae.Code == http.StatusBadRequest {
 		return invalid("%s", ae.Msg)
