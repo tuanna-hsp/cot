@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { get, imageURL, post, streamSession, type Command, type Session, type SessionEvent, type Usage } from "../lib/api";
+import { get, imageURL, post, streamSession, type Command, type Environment, type Session, type SessionEvent, type Usage } from "../lib/api";
 import { changedLines, diffTotals } from "../lib/diff";
 import { Badge, Button, Caution, Chevron, CopyButton, cx, Empty, ErrorText, floatCls, Spinner, useToast } from "./ui";
 import { PanelBar } from "./SidePanel";
@@ -26,6 +26,8 @@ type Tool = {
   raw_input?: unknown;
 };
 type PermOption = { option_id: string; name: string; kind: string };
+// A change to the session's environment that the agent asks for through Cot's own tool.
+type EnvChange = { environment: string; setup_script?: string; startup_script?: string; egress_mode?: "open" | "allowlist"; egress_allow?: string[]; reason?: string };
 type PlanEntry = { content: string; status: string; priority?: string };
 
 type Item =
@@ -34,7 +36,7 @@ type Item =
   | { t: "thought"; key: string; text: string }
   | { t: "plan"; key: string; entries: PlanEntry[] }
   | { t: "tool"; key: string; tool: Tool }
-  | { t: "permission"; key: string; requestId: string; tool: Tool; options: PermOption[]; resolved?: { option_id?: string; outcome: string } }
+  | { t: "permission"; key: string; requestId: string; tool: Tool; options: PermOption[]; env?: EnvChange; resolved?: { option_id?: string; outcome: string } }
   | { t: "notice"; key: string; text: string; level?: string }
   | { t: "turn"; key: string; stop?: string; error?: string }
   | { t: "switched"; key: string; from: string; to: string; reason?: string; limit?: string; resent?: boolean };
@@ -161,7 +163,7 @@ function reduce(s: State, e: SessionEvent): State {
     case "permission.requested": {
       const call = (p.tool as Tool | undefined)?.tool_call_id ?? "";
       s.perms.set(call, [...(s.perms.get(call) ?? []), items.length]);
-      push({ t: "permission", key, requestId: p.request_id, tool: p.tool ?? {}, options: p.options ?? [] });
+      push({ t: "permission", key, requestId: p.request_id, tool: p.tool ?? {}, options: p.options ?? [], env: p.environment });
       return next;
     }
     case "permission.resolved":
@@ -391,6 +393,27 @@ function Steps({ items }: { items: Item[] }) {
 
 type Permission = Extract<Item, { t: "permission" }>;
 
+const network = (mode: string, allow: string[]) => (mode === "allowlist" ? ["Only these hosts:", ...allow].join("\n") : "Any host");
+
+// What a change to the environment does, against the environment as it is now.
+function EnvChangeBody({ change }: { change: EnvChange }) {
+  const cur = useQuery({ queryKey: ["environment", change.environment], queryFn: () => get<Environment>(`/environments/${encodeURIComponent(change.environment)}`) });
+  if (cur.isPending) return <p className="flex items-center gap-2 text-machine-ink-soft"><Spinner className="size-3.5" /> Reading the environment…</p>;
+  if (cur.isError) return <p className="text-machine-ink-soft">Could not read the environment {change.environment}: {(cur.error as Error).message}</p>;
+  const t = cur.data;
+  const net = change.egress_mode !== undefined || change.egress_allow !== undefined;
+  return (
+    <>
+      {change.setup_script !== undefined && <Diff c={{ type: "diff", path: "Setup script", old_text: t.setup_script, new_text: change.setup_script }} />}
+      {change.startup_script !== undefined && <Diff c={{ type: "diff", path: "Startup script", old_text: t.startup_script, new_text: change.startup_script }} />}
+      {net && (
+        <Diff c={{ type: "diff", path: "Network access", old_text: network(t.egress_mode, t.egress_allow),
+          new_text: network(change.egress_mode ?? t.egress_mode, change.egress_allow ?? t.egress_allow) }} />
+      )}
+    </>
+  );
+}
+
 const chosen = (it: Permission) => it.options.find((o) => o.option_id === it.resolved?.option_id);
 const rejected = (it: Permission) => !!chosen(it)?.kind.startsWith("reject");
 
@@ -454,12 +477,21 @@ function Approval({ item, onAnswer, busy, planShown, onShowPlan }: {
         <Badge status="waiting_permission">Needs approval</Badge>
         {command !== undefined ? <span className="min-w-0">{typeof raw?.description === "string" && raw.description ? raw.description : "Run this command"}</span>
           : plan ? <span>Review the plan</span>
+          : item.env ? <span className="min-w-0">Change the environment <span className="font-mono text-code">{item.env.environment}</span></span>
           : <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">{item.tool.title || "Tool call"}</span>}
         {plan && !planShown && onShowPlan && (
           <Button size="sm" variant="ghost" className="ml-auto" onClick={onShowPlan}>Open in panel</Button>
         )}
       </div>
-      {plan && planShown ? planTitle && <p className="mt-2 px-1 text-lead">{planTitle}</p>
+      {item.env ? (
+        <>
+          {item.env.reason && <p className="mt-2 px-1 [overflow-wrap:anywhere]">{item.env.reason}</p>}
+          <div className="on-machine mt-2.5 max-h-96 space-y-3 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine">
+            <EnvChangeBody change={item.env} />
+          </div>
+          <p className="mt-2 text-caption text-ink-soft">Applies to every session of this environment. A new setup script is built when the next session starts.</p>
+        </>
+      ) : plan && planShown ? planTitle && <p className="mt-2 px-1 text-lead">{planTitle}</p>
         : plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
         : hasBody && (
           <div className="on-machine mt-2.5 max-h-60 space-y-3 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine">
@@ -474,7 +506,7 @@ function Approval({ item, onAnswer, busy, planShown, onShowPlan }: {
             <Button key={o.option_id} size="sm" variant={o.kind === "allow_once" ? "primary" : "secondary"} disabled={busy} onClick={() => onAnswer(o.option_id)}
               className={short ? undefined : "h-auto! min-h-7 max-w-full py-1 text-left whitespace-normal!"}
               title={short ? o.name : undefined} aria-keyshortcuts={key && ariaKeys(key)}>
-              {short ? shortName[o.kind] : o.name}
+              {short && !item.env ? shortName[o.kind] : o.name}
               {key && <span aria-hidden className={keyCls}>{keyCaps(shortcuts[key].keys)[0].join(mac ? "" : " ")}</span>}
             </Button>
           );
@@ -671,6 +703,8 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
 
   const answer = useMutation({
     mutationFn: (v: { request_id: string; option_id: string }) => post(`/sessions/${id}/permission`, v),
+    // An approved change to the environment changed it.
+    onSettled: () => { qc.invalidateQueries({ queryKey: ["environments"] }); qc.invalidateQueries({ queryKey: ["environment"] }); },
     onError: (e) => toast((e as Error).message, "error"),
   });
   const cancel = useMutation({

@@ -113,10 +113,11 @@ flowchart TB
 
 `cot-agent` is a static Go binary (`CGO_ENABLED=0`) installed into every build and updated automatically in stopped sandboxes whenever the host binary's hash changes.
 
-- **Network-free transport:** Listens only on loopback (`127.0.0.1:7701`) inside the sandbox. The Incus driver attaches a host-bound proxy device publishing it as a `0600` Unix socket on the runner host. All endpoints except `/healthz` require a per-sandbox bearer token written root-only to `/etc/cot/agent-token` before first boot (never stored in Incus instance config).
+- **Network-free transport:** Listens only on loopback (`127.0.0.1:7701`) inside the sandbox. The Incus driver attaches a host-bound proxy device publishing it as a `0600` Unix socket on the runner host. All endpoints except `/healthz` and `/v1/tool` require a per-sandbox bearer token written root-only to `/etc/cot/agent-token` before first boot (never stored in Incus instance config).
 - **ACP Harness Runtime (`internal/agentd`, `internal/acp`):**
   - Spawns the requested coding agent CLI (defined in `internal/harness`) as the unprivileged `dev` user, speaking ACP JSON-RPC 2.0 over stdio.
   - Passes runtime environment variables, credentials, and MCP server definitions (expanding `${NAME}` placeholders from the in-memory environment) directly on session start.
+  - Adds Cot's own MCP server, `cot-agent mcp`, when cotd sends the session's environment. It reaches `/v1/tool/environment` with a random token of that session, which only reads the environment and asks for a change as a `permission.requested` event. cotd applies the change stored with that event when the owner picks Apply, as the owner, so `authz.Can` decides and the audit log records it (`environment.agent_change`).
   - Translates ACP notifications into normalized `proto.Event` records (`user.message`, `agent.message`, `agent.thought`, `agent.plan`, `tool.start`/`tool.update`, `permission.requested`/`resolved`, `turn.*`, `session.*`, `agent.quota`, `system.notice`).
   - Includes a built-in `cot-agent acp-echo` harness for testing without external AI accounts, which cotd offers only with `--test-agent` (the end-to-end tests pass it).
 - **Durable Outbox:** Assigns monotonically increasing sequence numbers to durable events and appends them to an on-disk JSONL outbox under `/var/lib/cot-agent/sessions`. Events are compacted only after `cotd` confirms persistence in SQLite; ephemeral deltas stream live with `seq: 0`.

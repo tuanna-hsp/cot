@@ -407,3 +407,16 @@ func (s *Store) GetSandboxByID(ctx context.Context, id string) (*Sandbox, error)
 	}
 	return out[0], nil
 }
+
+// PermissionEvent returns the payload of a session's permission.requested or
+// permission.resolved event for a request.
+func (s *Store) PermissionEvent(ctx context.Context, sessionID, kind, requestID string) (json.RawMessage, error) {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM session_events
+		WHERE session_id=? AND kind=? AND json_extract(payload_json, '$.request_id')=?
+		ORDER BY id DESC LIMIT 1`, sessionID, kind, requestID).Scan(&p)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return json.RawMessage(p), nil
+}

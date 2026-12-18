@@ -114,7 +114,7 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		opErr(w, sess.ResolvePermission(req.RequestID, req.OptionID))
+		opErr(w, sess.ResolvePermission(req))
 	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/mode", withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
 		var req proto.ModeReq
@@ -147,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 		opErr(w, err)
 	}))
 	mux.HandleFunc("GET /v1/sessions/{id}/events", withSession(s.events))
+	s.toolRoutes(mux)
 	return mux
 }
 

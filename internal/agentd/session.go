@@ -57,7 +57,9 @@ type Session struct {
 	dir        string
 	msgBuf     strings.Builder
 	thoughtBuf strings.Builder
-	perms      map[string]chan string // request id -> option id ("" = cancelled)
+	perms      map[string]chan proto.PermissionReq // request id -> answer (no option = cancelled)
+	env        *proto.EnvironmentInfo              // the session's environment, for cot's own tools
+	toolToken  string                              // authenticates cot's own MCP server
 	loading    bool
 	images     bool                // the harness accepts images
 	usage      *proto.UsagePayload // latest, not yet stored durably
@@ -710,7 +712,7 @@ func (s *Session) Cancel() error {
 	s.mu.Lock()
 	sid := s.providerID
 	for id := range s.perms {
-		s.settleLocked(id, "")
+		s.settleLocked(proto.PermissionReq{RequestID: id})
 	}
 	s.mu.Unlock()
 	if s.conn == nil {
@@ -720,11 +722,14 @@ func (s *Session) Cancel() error {
 }
 
 // ResolvePermission answers a pending permission request.
-func (s *Session) ResolvePermission(reqID, optionID string) error {
+func (s *Session) ResolvePermission(req proto.PermissionReq) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.settleLocked(reqID, optionID) {
-		return fmt.Errorf("no pending permission request %q", reqID)
+	if req.Environment != nil {
+		s.env = req.Environment
+	}
+	if !s.settleLocked(req) {
+		return fmt.Errorf("no pending permission request %q", req.RequestID)
 	}
 	return nil
 }
@@ -732,21 +737,21 @@ func (s *Session) ResolvePermission(reqID, optionID string) error {
 // settleLocked ends a permission request; no option means cancelled. State and
 // event change before the agent hears of it: afterwards it may end the turn at
 // any moment, and a late change would mark the finished session as running.
-func (s *Session) settleLocked(reqID, optionID string) bool {
-	ch, ok := s.perms[reqID]
+func (s *Session) settleLocked(ans proto.PermissionReq) bool {
+	ch, ok := s.perms[ans.RequestID]
 	if !ok {
 		return false
 	}
-	delete(s.perms, reqID)
+	delete(s.perms, ans.RequestID)
 	if s.state == StateWaiting {
 		s.state = StateRunning
 	}
 	outcome := "selected"
-	if optionID == "" {
+	if ans.OptionID == "" {
 		outcome = "cancelled"
 	}
-	s.emitLocked(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: reqID, OptionID: optionID, Outcome: outcome}, true)
-	ch <- optionID
+	s.emitLocked(proto.KindPermissionRes, proto.PermissionResolvedPayload{RequestID: ans.RequestID, OptionID: ans.OptionID, Outcome: outcome}, true)
+	ch <- ans
 	return true
 }
 
@@ -933,30 +938,44 @@ func (s *Session) onPermission(ctx context.Context, params json.RawMessage) (any
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: err.Error()}
 	}
-	reqID := randomID()
-	ch := make(chan string, 1)
-	pl := proto.PermissionRequestedPayload{RequestID: reqID, Tool: p.ToolCall.payload()}
+	pl := proto.PermissionRequestedPayload{Tool: p.ToolCall.payload()}
 	for _, o := range p.Options {
 		pl.Options = append(pl.Options, proto.PermissionOption{OptionID: o.OptionID, Name: o.Name, Kind: o.Kind})
 	}
-	s.mu.Lock()
-	s.perms[reqID] = ch
-	s.state = StateWaiting
-	s.emitLocked(proto.KindPermissionReq, pl, true)
-	s.mu.Unlock()
-
-	var opt string
-	select {
-	case opt = <-ch:
-	case <-ctx.Done():
-		s.mu.Lock()
-		s.settleLocked(reqID, "")
-		s.mu.Unlock()
-	}
+	opt := s.ask(ctx, pl).OptionID
 	if opt == "" {
 		return map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}, nil
 	}
 	return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": opt}}, nil
+}
+
+// ask asks the user and waits for the answer, which has no option if the
+// request was cancelled.
+func (s *Session) ask(ctx context.Context, pl proto.PermissionRequestedPayload) proto.PermissionReq {
+	pl.RequestID = randomID()
+	ch := make(chan proto.PermissionReq, 1)
+	s.mu.Lock()
+	if s.state == StateEnded {
+		s.mu.Unlock()
+		return proto.PermissionReq{RequestID: pl.RequestID}
+	}
+	s.perms[pl.RequestID] = ch
+	if s.state == StateRunning {
+		s.state = StateWaiting
+	}
+	s.emitLocked(proto.KindPermissionReq, pl, true)
+	s.mu.Unlock()
+	select {
+	case ans, ok := <-ch:
+		if ok {
+			return ans
+		}
+	case <-ctx.Done():
+		s.mu.Lock()
+		s.settleLocked(proto.PermissionReq{RequestID: pl.RequestID})
+		s.mu.Unlock()
+	}
+	return proto.PermissionReq{RequestID: pl.RequestID}
 }
 
 // tailBuffer keeps the last max bytes written.

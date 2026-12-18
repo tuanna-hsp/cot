@@ -53,6 +53,7 @@ Environments define the baseline software every session starts with—toolchains
 - **Credential-free builds:** Setup scripts receive no secrets, and every build snapshot is scanned on the host for stray credentials (agent logins, SSH keys, Git/Docker/cloud tokens, shell history). Builds that leave credentials behind are refused and deleted.
 - **Startup script:** Runs inside the session's repository on every new session and after every resume (with `$COT_FIRST_START=1` on first boot) and has access to the session's secrets. Failures show the tail of the output in the thread and save full logs to `/tmp/cot-startup.log`.
 - **Governance:** Every server includes a `default` environment. Any user can create environments; only an environment's **maintainers** and **admins** can edit its scripts, network access, secrets, or maintainers, or delete it.
+- **Changes proposed by agents:** An agent can read its session's environment and propose a new setup script, startup script or network allowlist through Cot's own MCP server (`get_environment`, `propose_environment_change`). The change shows as an approval card with a diff against the environment as it is now. Nothing changes until you pick **Apply**, and only if you may edit the environment; the agent hears what happened. A new setup script is built when the next session starts.
 
 ## Credentials, Secrets & Security
 
