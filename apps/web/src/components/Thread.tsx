@@ -46,6 +46,7 @@ type State = {
   live: { agent: string; thought: string };
   lastId: number;
   status?: string;
+  setupOutput?: string; // the last lines of a running setup or startup script; not stored
   planKey?: string;
   usage?: Usage;
   commands: Command[];
@@ -92,7 +93,7 @@ function remember(id: string, s: State) {
 function recall(id: string): State {
   const s = viewed.get(id);
   // Status and streamed text are not stored, so they may be out of date.
-  return s ? { ...s, status: undefined, live: { agent: "", thought: "" } } : initial;
+  return s ? { ...s, status: undefined, setupOutput: undefined, live: { agent: "", thought: "" } } : initial;
 }
 
 // Changes s.items and s.perms in place: reduceAll owns those copies.
@@ -106,6 +107,9 @@ function reduce(s: State, e: SessionEvent): State {
   switch (e.kind) {
     case "session.status":
       next.status = p.status;
+      return next;
+    case "session.setup_output":
+      next.setupOutput = p.text;
       return next;
     case "session.usage":
       next.usage = { used: p.used, size: p.size };
@@ -849,8 +853,13 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
           {st.live.agent && <AgentText session={id} text={st.live.agent} streaming />}
           {unsent && <UserText session={id} text={unsent.text} images={unsent.images} unsent />}
           {status === "starting" && (
-            <div className="flex items-center gap-2 text-ink-soft" data-testid="setting-up">
-              <Spinner className="size-3.5" /> {progress ?? "Setting up the session…"}
+            <div className="flex flex-col gap-2" data-testid="setting-up">
+              <div className="flex items-center gap-2 text-ink-soft">
+                <Spinner className="size-3.5" /> {progress ?? "Setting up the session…"}
+              </div>
+              {st.setupOutput && (
+                <pre className="on-machine max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-tile bg-machine px-3 py-2.5 text-code text-machine-ink-soft" aria-label="Output of the script">{st.setupOutput}</pre>
+              )}
             </div>
           )}
           {running && !st.live.agent && !pendingPerm && (

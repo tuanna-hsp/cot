@@ -76,6 +76,8 @@ func (s *Service) runStartup(ctx context.Context, owner *store.User, x *store.Sa
 	if e.AgentRef == "" {
 		env["COT_FIRST_START"] = "1"
 	}
+	stop := s.followLog(ctx, x.DriverRef, 1000, startupLog, func(m string) { s.publishSetupOutput(e.ID, m) }, func(m string) string { return s.redact(env, m) })
+	defer stop()
 	// A little longer than the script's own limit, which ends it cleanly.
 	rctx, cancel := context.WithTimeout(ctx, time.Duration(t.StartupTimeout)*time.Second+time.Minute)
 	defer cancel()

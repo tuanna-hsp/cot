@@ -231,7 +231,8 @@ func (s *Service) launchAgent(ctx context.Context, owner *store.User, x *store.S
 	var dirs []string
 	if x.Status == store.SandboxProvisioning {
 		say := func(m string) { s.record(ctx, e.ID, proto.KindSystemNotice, proto.TextPayload{Text: m, Level: "info"}) }
-		if err := s.provision(ctx, owner, x, e.HarnessID, say); err != nil {
+		lctx := withLive(ctx, func(m string) { s.publishSetupOutput(e.ID, m) })
+		if err := s.provision(lctx, owner, x, e.HarnessID, say); err != nil {
 			return err
 		}
 	}
