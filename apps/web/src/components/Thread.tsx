@@ -526,7 +526,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-const pre = ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock>;
+const markdownParts = { pre: ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock> };
 
 // A path of a file in the sandbox, or null for a URL of a web site. Markdown
 // percent-encodes some characters of a link.
@@ -567,7 +567,7 @@ function SandboxImage({ session, src, alt }: { session: string; src?: string; al
 // The last text of a turn is the answer: it can be copied.
 function AgentText({ session, text, streaming, answer }: { session: string; text: string; streaming?: boolean; answer?: boolean }) {
   const parts = useMemo(() => ({
-    pre,
+    ...markdownParts,
     img: ({ src, alt }: { src?: string | Blob; alt?: string }) => <SandboxImage session={session} src={typeof src === "string" ? src : undefined} alt={alt} />,
   }), [session]);
   return (
