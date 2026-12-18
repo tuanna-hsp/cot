@@ -208,12 +208,20 @@ func TestPickedReposToPullRequest(t *testing.T) {
 		t.Fatalf("after commit: %+v", c.Repos[0])
 	}
 	g.sh(`git push -q `+g.hub+`/acme/app.git HEAD; git update-ref refs/remotes/origin/`+s.Branch+` HEAD`, "app")
-	g.prs = append(g.prs, map[string]any{"number": 12, "html_url": "https://github.com/acme/app/pull/12", "title": "Fix login", "state": "open"})
+	head := g.sh(`git rev-parse HEAD`, "app")
+	g.prs = append(g.prs, map[string]any{"number": 12, "html_url": "https://github.com/acme/app/pull/12", "title": "Fix login", "state": "open", "head": map[string]any{"sha": head}})
 	if g.sh(`git rev-parse refs/heads/`+s.Branch, g.hub, "acme/app.git") == "" {
 		t.Fatal("not pushed")
 	}
 	if c = g.changes(s.ID, "all"); c.Repos[0].PR == nil || c.Repos[0].PR.State != "open" || c.Repos[0].Unpushed != 0 {
 		t.Fatalf("after pull request: %+v", c.Repos[0])
+	}
+	// The UI offers no new pull request for a merged one at the same commit.
+	g.mu.Lock()
+	g.prs[0]["state"], g.prs[0]["merged_at"] = "closed", "2026-12-18T10:00:00Z"
+	g.mu.Unlock()
+	if c = g.changes(s.ID, "all"); c.Repos[0].PR == nil || c.Repos[0].PR.State != "merged" || c.Repos[0].PR.Head != head || c.Repos[0].Head != head {
+		t.Fatalf("after merge: %+v %+v", c.Repos[0], c.Repos[0].PR)
 	}
 	// The session remembers it, without the diff, for the button in the chat.
 	var left Totals

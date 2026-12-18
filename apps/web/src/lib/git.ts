@@ -6,8 +6,11 @@ export type GitAction = "pr" | "push" | "commit";
 
 export const hasOpenPR = (r: RepoChanges) => r.pr?.state === "open" || r.pr?.state === "draft";
 
+// Until the sandbox fetches the base branch, merged commits still count as ahead.
+const merged = (r: RepoChanges) => r.pr?.state === "merged" && !!r.head && r.pr.head === r.head && r.uncommitted === 0;
+
 const possible: Record<GitAction, (r: RepoChanges) => boolean> = {
-  pr: (r) => !!r.github && !!r.base && !hasOpenPR(r) && (r.uncommitted > 0 || r.ahead > 0),
+  pr: (r) => !!r.github && !!r.base && !hasOpenPR(r) && !merged(r) && (r.uncommitted > 0 || r.ahead > 0),
   push: (r) => !!r.remote && (r.uncommitted > 0 || r.unpushed > 0),
   commit: (r) => r.uncommitted > 0,
 };

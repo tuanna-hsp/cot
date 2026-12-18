@@ -42,6 +42,8 @@
   --color-warning-tint: #dc802424;
   --color-danger-text: #8c2c1c;
   --color-danger-tint: #e86c5224;
+  --color-merged-text: #6639a6;
+  --color-merged-tint: #8957e524;
   --color-diff-add: #6ed488;
   --color-diff-add-tint: #56c27124;
   --color-diff-del: #f08a75;
@@ -129,6 +131,8 @@
   --color-warning-tint: #dc80242e;
   --color-danger-text: #f2a08f;
   --color-danger-tint: #e86c522e;
+  --color-merged-text: #c3a6f2;
+  --color-merged-tint: #a371f72e;
 }
 
 /* The sidebar toggle and search stay in the top-left corner. `railless:` makes

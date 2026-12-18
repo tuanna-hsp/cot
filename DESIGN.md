@@ -32,6 +32,8 @@ colors:
   warning-tint: "#dc802424"
   danger-text: "#8c2c1c"
   danger-tint: "#e86c5224"
+  merged-text: "#6639a6"
+  merged-tint: "#8957e524"
   diff-add: "#6ed488"
   diff-add-tint: "#56c27124"
   diff-del: "#f08a75"
@@ -188,7 +190,7 @@ People work with sessions. Never show or name the sandbox behind one.
 - `canvas` is the page: the thread, the side panel and settings pages sit on it. `ground` is the sidebar that floats over it. `raised` is what comes forward: the selected row, the composer, approvals, menus and dialogs. They are the same white in light and opposite ends in dark, so never swap them.
 - Every neutral has an olive tint. Do not mix in blue-grey or pure grey.
 - `ink` is the only action colour. Links are `ink` with an underline. Selection is a `raised` fill with a `line` hairline, not a hue.
-- Hue means status, and only these: green for live or passed, amber for waiting on the user or asking for their care before they go on, red for failed or destructive, orange (`machine-working`) for activity on machine panels.
+- Hue means status, and only these: green for live or passed, amber for waiting on the user or asking for their care before they go on, red for failed or destructive, purple (`merged-text`) for a merged pull request, orange (`machine-working`) for activity on machine panels.
 - Never signal status by colour alone; keep the word next to the dot.
 - Put `ink-soft` on `canvas`, `ground` or `raised` only. On `fill` and tints use `ink-medium` or the matching `-text` colour. On machine panels the dimmest text is `machine-ink-soft`.
 - `live` and `machine-live` are for dots, not text.
@@ -224,6 +226,8 @@ Light is the default token set above. Dark replaces these values and changes not
 | `warning-tint` | `#dc80242e` |
 | `danger-text` | `#f2a08f` |
 | `danger-tint` | `#e86c522e` |
+| `merged-text` | `#c3a6f2` |
+| `merged-tint` | `#a371f72e` |
 
 - **Depth is lightness.** `canvas` is the darkest, panels are lighter, raised things lighter again. Machine panels go the other way: they are cut into the panel, darker than it, with a `machine-line` edge.
 - Primary buttons turn light with dark text. Do not introduce a coloured button for dark.
@@ -272,12 +276,12 @@ Light is the default token set above. Dark replaces these values and changes not
 
 - **Buttons:** one primary per view or decision. Everything else is secondary: `raised` with a 1px `edge` and `ink` text, so it never reads as disabled. Pickers outside a box look the same; inside a box with its own edge, such as the composer, they are only text and a chevron, with a `fill` on hover. Inputs and the composer also take the `edge`. Use danger only for the confirming button of a destructive action. Pressing scales to 0.97.
 - **Focus:** a thin 1px `ink-soft` outline with a 1px offset on every control, `machine-ink` on machine panels. On the composer the line runs along the box's own edge. Never remove it without a replacement.
-- **Session row:** two lines. First the name, with an amber dot while it waits on the user or a pulsing `live` dot while it works. Then the request or the current step in mono, or else the repository ("app +2" with several), and the age. The group heading carries the status in words. A check mark after the name marks a session that finished since the user last looked; it is not a dot, so that it is not mistaken for one that works. The tooltip has the full name and all repositories. The session header shows the name and status only; repositories, branch and folder are in its "⋯" menu. Search appears from eight sessions. A session that just waits for the next message, paused or not, shows no status.
+- **Session row:** two lines. First the name, with an amber dot while it waits on the user or a pulsing `live` dot while it works. Then the request or the current step in mono, or else the repository ("app +2" with several), and the age. The group heading carries the status in words. A check mark after the name marks a session that finished since the user last looked; it is not a dot, so that it is not mistaken for one that works. A session with a pull request shows its number after the name, with a merge icon in `merged-text` once it is merged and a pull-request icon in `ink-soft` before; the tooltip says the state in words. The tooltip has the full name and all repositories. The session header shows the name and status only; repositories, branch and folder are in its "⋯" menu. Search appears from eight sessions. A session that just waits for the next message, paused or not, shows no status.
 - **Tool card:** a quiet line on `ground` with a status dot, action and target on the left and counts in mono on the right. Opening it shows the output in a machine tile. Edits and failures start open. Show commands and edits as such, never as raw JSON. Never truncate output without a way to see the rest. Three or more finished steps in a row that only read, search, fetch or run something fold into one line that counts them. Edits and failures never fold.
 - **Diff:** tint the whole line and keep the `+` and `-` signs. In the thread, show three unchanged lines around a change and fold the rest into a line that says how many.
 - **Approval:** show the exact command or file in mono, once. Put it directly above the composer with Deny as secondary and Allow as primary. Use our short names for the options and write out what "Always allow" covers; keep the agent's names where ours would hide a difference. Ctrl or ⌘ with Enter allows and with Backspace denies, unless a message is being written.
 - **File editor:** the list of files sits on `ground`, the file itself on `machine`. Syntax colours are the hues of the terminal (`ansi` in `apps/web/src/lib/theme.ts`), the one place besides it where hue does not mean status. Say "Unsaved" in words. When the file changed underneath, keep both versions until the user chooses.
-- **Git actions:** one pill floating over the end of the chat, just above the composer, only while the agent rests and there is something to commit, push or open a pull request for. It names the furthest step, such as "Commit & create PR"; the arrow has the smaller ones. A click sends the agent a message that says what to do in each repository; there are no forms. Open pull requests are linked next to it. The diff view is for reading and commenting.
+- **Git actions:** one pill floating over the end of the chat, just above the composer, only while the agent rests and there is something to commit, push or open a pull request for. A merged pull request at the branch's commit leaves nothing to open. It names the furthest step, such as "Commit & create PR"; the arrow has the smaller ones. A click sends the agent a message that says what to do in each repository; there are no forms. Open pull requests are linked next to it. The diff view is for reading and commenting.
 - **Tooltip:** a small floating label under the control, or above it where there is no room, with the control's keys after it in `ink-soft`, like "Open Files ⇧⌘E". It shows after the pointer rests for half a second, at once while another one is shown, and on keyboard focus. Give one to every icon-only button and every control with a key, through `tip()` in `apps/web/src/lib/keys.ts`; it also sets `aria-keyshortcuts`. Don't use the browser's `title` for these.
 - **Keyboard:** every action can be reached from the keyboard, at least through the command palette (⌘K or Ctrl+K), which offers what the page can do now. Frequent actions get a key of their own in `apps/web/src/lib/keys.ts`, which also feeds the list under **?**. Single keys (`n`, `j`, `k`, `c`) wait while the user types; keys meant to work while typing use ⌘ or Ctrl. The terminal and the file editor keep their keys, apart from the ones that switch panels: ⌘⇧G, ⌘⇧E (Ctrl+Shift elsewhere, which terminals leave to the window) and Ctrl+`. Avoid keys the browser keeps (⌘N, ⌘T, ⌘W, ⌘,). Show a key in the tooltip of its control and in the palette (`Kbd` keycaps); never on the control itself, except in approvals.
 - **Dialog:** it takes the keyboard and gives it back. Focus starts on the first field, or on Cancel when the action is destructive. Never use the browser's own `confirm`.

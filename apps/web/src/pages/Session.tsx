@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
-import { del, get, post, type Session, type Work } from "../lib/api";
+import { del, get, post, type PullRequest, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
 import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo, useToast } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
@@ -337,11 +337,28 @@ const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // The repository the agent works in, or else the environment.
 const place = (s: Session) => (s.repos?.length ? baseName(s.repos[0]) : s.cwd && s.cwd !== "/home/dev" ? baseName(s.cwd) : s.environment);
 
+// The shape tells merged from the rest, so the colour is not the only sign.
+function PRMark({ pr }: { pr: PullRequest }) {
+  const merged = pr.state === "merged";
+  const label = `Pull request #${pr.number} ${pr.state}`;
+  return (
+    <span className={cx("inline-flex shrink-0 items-center gap-1 text-caption tabular-nums", merged ? "text-merged-text" : "text-ink-soft")} title={label} aria-label={label} data-testid="pr-mark">
+      <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <circle cx="3" cy="2.5" r="1.3" /><circle cx="3" cy="9.5" r="1.3" />
+        {merged ? <><circle cx="9" cy="6.5" r="1.3" /><path d="M3 3.8v4.4M3 3.8C3 5.4 4.4 6.5 6 6.5h1.7" /></>
+          : <><circle cx="9" cy="9.5" r="1.3" /><path d="M3 3.8v4.4M9 8.2V5.5a2 2 0 0 0-2-2H5.3m1.2-1.2L5.3 3.5l1.2 1.2" /></>}
+      </svg>
+      #{pr.number}
+    </span>
+  );
+}
+
 function SessionRow({ s }: { s: Session }) {
   const waiting = s.status === "waiting_permission";
   const busy = s.status === "running" || s.status === "starting";
   const title = s.title || "New session";
   const more = (s.repos?.length ?? 0) - 1;
+  const pr = s.changes?.git?.find((r) => r.pr)?.pr;
   return (
     <NavLink
       to={`/sessions/${s.id}`} title={[title, ...(s.repos?.length ? s.repos : [place(s)])].join("\n")}
@@ -350,6 +367,7 @@ function SessionRow({ s }: { s: Session }) {
       {({ isActive }) => <>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-label">{title}</span>
+        {pr && <PRMark pr={pr} />}
         {waiting || busy ? <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", waiting ? "bg-warning-text" : "animate-live bg-live")} />
           : s.unread && !isActive && <DoneMark />}
       </div>

@@ -28,6 +28,7 @@ type RepoChanges struct {
 	Branch      string     `json:"branch"` // "" if detached
 	Base        string     `json:"base"`   // base branch, "" if unknown
 	OnBase      bool       `json:"on_base"`
+	Head        string     `json:"head,omitempty"`
 	Uncommitted int        `json:"uncommitted"` // files
 	Ahead       int        `json:"ahead"`       // commits since the base
 	Unpushed    int        `json:"unpushed"`    // commits not on the remote branch
@@ -100,7 +101,7 @@ git add -N . 2>/dev/null || true
 start=${from:-$empty}
 [ "$4" != uncommitted ] || start=${head:-$empty}
 d() { git -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color -M "$@" "$start" --; }
-printf 'branch\t%s\nbase\t%s\n' "$branch" "$base"
+printf 'branch\t%s\nbase\t%s\nhead\t%s\n' "$branch" "$base" "$head"
 printf 'remote\t%s\n' "$(git config --get remote.origin.url || true)"
 printf 'ahead\t%d\nunpushed\t%d\npushed\t%d\nuncommitted\t%d\n' "$ahead" "$unpushed" "$pushed" "$dirty"
 d --numstat | awk -F '\t' '{f++; a+=$1; r+=$2} END {printf "files\t%d\nadditions\t%d\ndeletions\t%d\n", f, a, r}'
@@ -130,6 +131,8 @@ func parseChanges(out string, limit int) (RepoChanges, bool) {
 			c.Branch = v
 		case "base":
 			c.Base = v
+		case "head":
+			c.Head = v
 		case "remote":
 			c.Remote = cleanRemote(v)
 			c.GitHub = github.RepoOf(c.Remote)

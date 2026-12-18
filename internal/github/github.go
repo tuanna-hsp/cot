@@ -172,7 +172,8 @@ type PR struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 	Title  string `json:"title"`
-	State  string `json:"state"` // open | draft | merged | closed
+	State  string `json:"state"`          // open | draft | merged | closed
+	Head   string `json:"head,omitempty"` // the commit it was opened or merged at
 	Checks Checks `json:"checks"`
 }
 
@@ -202,7 +203,7 @@ func (p apiPR) pr() *PR {
 	} else if st == "open" && p.Draft {
 		st = "draft"
 	}
-	return &PR{Number: p.Number, URL: p.HTMLURL, Title: p.Title, State: st}
+	return &PR{Number: p.Number, URL: p.HTMLURL, Title: p.Title, State: st, Head: p.Head.SHA}
 }
 
 // FindPR returns the newest PR from branch (in the same repository), or nil.

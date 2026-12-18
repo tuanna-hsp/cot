@@ -116,7 +116,7 @@ function FileDiff({ f, repo, session, review }: { f: DiffFile; repo: string; ses
   );
 }
 
-const prTone = { open: "success", draft: "neutral", merged: "success", closed: "neutral" } as const;
+const prTone = { open: "success", draft: "neutral", merged: "merged", closed: "neutral" } as const;
 
 export function PRBadge({ pr }: { pr: PullRequest }) {
   const c = pr.checks;
