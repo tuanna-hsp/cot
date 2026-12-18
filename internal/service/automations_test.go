@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tuanna-hsp/cot/internal/proto"
 	"github.com/tuanna-hsp/cot/internal/store"
 )
 
@@ -70,6 +71,9 @@ func TestAutomations(t *testing.T) {
 	if err != nil || run.Error != "" || run.SessionID == "" || run.Trigger != "manual" {
 		t.Fatalf("%+v %v", run, err)
 	}
+	// Its first turn ends before it is marked waiting, or the turn's end
+	// would set it idle again.
+	waitEvent(t, e.svc, e.alice, run.SessionID, 0, proto.KindTurnCompleted)
 	s := waitStatus(t, e, run.SessionID, store.SessionIdle)
 	if s.OwnerUserID != e.alice.ID || s.Title != "Nightly" {
 		t.Fatalf("session %+v", s)
