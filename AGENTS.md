@@ -68,6 +68,7 @@ sudo make e2e             # both
 - Never log credentials, put them in instance configuration or a command line, or bake them into an environment or snapshot.
 - Sandboxes must not reach the host, each other or the tailnet. Do not loosen the ACL, the nftables guard or port isolation to make something work.
 - The web UI listens on loopback and, through `tsnet`, in the tailnet. Never on the host's other interfaces. Keep its Host, Origin and `X-Cot-Request` checks and the content security policy; load no scripts, styles or fonts from other hosts.
+- Apps in previews are untrusted. Serve them on the preview ports only (`internal/preview`), never on Cot's own origin, and never pass them Cot's or another session's cookies.
 - Only `/hooks/` may reach the internet (Tailscale Funnel or a proxy). Hook requests carry no user: check each one's signature before anything else, and act only as the automation's owner.
 - The one exception is `--public-listen`, for a TLS proxy in front of a cotd in a cloud. There, only a Google sign-in session cookie identifies the caller: no header, socket or tailnet identity may stand in for it (`auth.WithWebSession`). A Google account signs in only as the user an admin gave its verified email.
 - Cot tells the agent never to commit to the base branch and never to force-push. Keep that in the commit request.

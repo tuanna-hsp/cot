@@ -364,7 +364,8 @@ EOF
 elif [ -n "$FRESH" ]; then
   cat <<EOF
 Open http://localhost:7780 on this machine, or from your computer through
-  ssh -L 7780:localhost:7780 $(hostname)
+  ssh -L 7780:localhost:7780 -L 7801:localhost:7801 $(hostname)
+(7801 to 7810 show previews of the web apps in your sessions.)
 To use it from anywhere in your tailnet, run this again with --tailscale-hostname cot.
 EOF
 fi

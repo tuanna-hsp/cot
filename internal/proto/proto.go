@@ -275,3 +275,13 @@ type TurnPayload struct {
 	Code       int             `json:"code,omitempty"` // the ACP error code of a failed turn
 	Data       json.RawMessage `json:"data,omitempty"` // its data, such as the limit that ran out
 }
+
+// Ports in the sandbox (GET /v1/ports, GET /v1/dial?port=N). A dial answers
+// 101 with "Upgrade: tcp"; from then on the connection is the one to the port.
+// It answers 502 if nothing listens there.
+const DialUpgrade = "tcp"
+
+// PortsInfo lists the TCP ports that programs in the sandbox listen on.
+type PortsInfo struct {
+	Ports []int `json:"ports"`
+}

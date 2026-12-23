@@ -41,12 +41,13 @@ type live struct {
 	pumps  map[string]*pump                                 // session id -> pump
 	agents map[string]*http.Client                          // sandbox driver ref -> client
 
-	locks    map[string]*sync.Mutex        // sandbox id -> lifecycle lock
-	shells   map[string]*shell             // session id -> its terminal
-	attached map[string]int                // sandbox id -> open terminals and running git actions
-	envUsed  map[string]time.Time          // environment id -> last use
-	setups   map[string]context.CancelFunc // session id -> cancels its setup
-	sendNext map[string]string             // session id -> queued message to send when its turn stops
+	locks     map[string]*sync.Mutex        // sandbox id -> lifecycle lock
+	shells    map[string]*shell             // session id -> its terminal
+	attached  map[string]int                // sandbox id -> open terminals and running git actions
+	envUsed   map[string]time.Time          // environment id -> last use
+	setups    map[string]context.CancelFunc // session id -> cancels its setup
+	previewed map[string]time.Time          // session id -> when its preview last counted as activity
+	sendNext  map[string]string             // session id -> queued message to send when its turn stops
 }
 
 type pump struct {
@@ -57,7 +58,7 @@ type pump struct {
 func (s *Service) state() *live {
 	s.liveOnce.Do(func() {
 		s.live = &live{subs: map[string]map[chan *store.SessionEvent]struct{}{}, pumps: map[string]*pump{}, agents: map[string]*http.Client{},
-			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, envUsed: map[string]time.Time{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}}
+			locks: map[string]*sync.Mutex{}, shells: map[string]*shell{}, attached: map[string]int{}, envUsed: map[string]time.Time{}, setups: map[string]context.CancelFunc{}, sendNext: map[string]string{}, previewed: map[string]time.Time{}}
 	})
 	return s.live
 }

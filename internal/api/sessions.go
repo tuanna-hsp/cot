@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tuanna-hsp/cot/internal/auth"
 	"github.com/tuanna-hsp/cot/internal/proto"
 	"github.com/tuanna-hsp/cot/internal/service"
 	"github.com/tuanna-hsp/cot/internal/store"
@@ -66,6 +67,9 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 		}
 		// Do not stop halfway if the browser goes away.
 		return svc.WriteFile(context.WithoutCancel(r.Context()), u, r.PathValue("id"), req)
+	}))
+	m.HandleFunc("GET "+v+"/sessions/{id}/ports", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
+		return svc.SessionPorts(r.Context(), u, r.PathValue("id"))
 	}))
 	m.HandleFunc("GET "+v+"/sessions/{id}/work", s.wrap(func(w http.ResponseWriter, r *http.Request, u *store.User) (any, error) {
 		return svc.SessionWork(r.Context(), u, r.PathValue("id"))
@@ -125,6 +129,18 @@ func (s *Server) sessionRoutes(m *http.ServeMux, v string) {
 			return svc.SwitchAgent(context.WithoutCancel(ctx), u, id, req.Harness)
 		case "stop":
 			return nil, svc.StopSession(context.WithoutCancel(ctx), u, id)
+		case "preview":
+			var req struct {
+				Port int `json:"port"`
+			}
+			if err := decode(r, &req); err != nil {
+				return nil, err
+			}
+			// Behind the public proxy there are no ports to show it on.
+			if auth.SignedIn(ctx) {
+				return nil, fmt.Errorf("%w: previews work at Cot's address in your tailnet or on the machine that runs it, not at this public address", service.ErrInvalid)
+			}
+			return svc.OpenPreview(context.WithoutCancel(ctx), u, id, req.Port)
 		case "resume":
 			return svc.ResumeSession(context.WithoutCancel(ctx), u, id)
 		}

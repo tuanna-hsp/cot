@@ -22,6 +22,11 @@ portForwards:
     guestPort: 7780
     hostIP: 127.0.0.1
     hostPort: 7780
+  # Previews of web apps (cotd --preview-ports).
+  - guestIP: 127.0.0.1
+    guestPortRange: [7801, 7810]
+    hostIP: 127.0.0.1
+    hostPortRange: [7801, 7810]
 provision:
   - mode: system
     script: |

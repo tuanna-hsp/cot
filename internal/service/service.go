@@ -68,6 +68,9 @@ type Service struct {
 	PublicURL func() string
 	// HooksURL is where GitHub and Slack reach cotd's /hooks/, if anywhere.
 	HooksURL func() string
+	// Previews lends the ports that sessions' web apps are shown on; nil if
+	// previews are turned off.
+	Previews PreviewPorts
 	// NoSandboxes is set when the embedded runner runs no sandboxes (package
 	// hub): every environment is on a remote runner.
 	NoSandboxes bool

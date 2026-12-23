@@ -148,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /v1/sessions/{id}/events", withSession(s.events))
 	s.toolRoutes(mux)
+	s.portRoutes(mux, auth)
 	return mux
 }
 
