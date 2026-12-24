@@ -68,6 +68,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | `internal/auth`, `internal/tailnet`, `internal/webauth` | Caller identity: Unix socket/TCP uid, embedded `tsnet` WhoIs, Google OIDC sign-in |
 | `internal/authz`, `internal/audit` | Centralized authorization policy (`authz.Can`) and append-only audit log |
 | `internal/store` | SQLite persistence (WAL mode) and embedded schema migrations |
+| `internal/preview` | Shows sessions' web apps on ports of their own: reverse proxy, port leases, cookie renaming |
 | `internal/runner` | `Runner` interface, `pool` router, `remote` HTTP/WebSocket+yamux transport, `hub` vault runner, `fake` test runner |
 | `internal/driver/incus` | Incus driver (btrfs/ZFS CoW, nested Docker, isolated idmaps, network ACLs, nftables) |
 | `internal/egress` | Per-sandbox HTTP/HTTPS egress proxy, allowlists, local CA, and token injection |

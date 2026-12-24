@@ -3,7 +3,7 @@
 # alice (the UI knows her by the uid owning the loopback connection). Uses the
 # built-in echo agent, so no AI account is needed, and a fake GitHub.
 # Covers starting, approving, queueing, the terminal, repositories and pull
-# requests, files, pause and resume, skills, MCP servers, automations, secrets, the environment's page and startup script, the web
+# requests, files, previews, pause and resume, skills, MCP servers, automations, secrets, the environment's page and startup script, the web
 # guards, and that bob and the admin cannot see alice's sessions.
 #
 # Usage: sudo e2e/sessions.sh   (see e2e/README.md)
@@ -50,7 +50,7 @@ section "environment $ENV_NAME: git, and the fake GitHub's repositories"
   proxy_setup
   cat <<'EOS'
 set -euo pipefail
-apt-get update -qq && apt-get install -y -qq git >/dev/null
+apt-get update -qq && apt-get install -y -qq git python3 >/dev/null
 su dev -c 'set -e; mkdir -p /home/dev/.hub/acme && cd /home/dev/.hub
 git config --global user.name T; git config --global user.email t@example.com; git config --global init.defaultBranch main
 git config --global url./home/dev/.hub/.insteadOf https://github.com/
@@ -149,6 +149,23 @@ refuse "the agent does not get bob's MCP server" bash -c "printf '%s' '$MCPGOT' 
 refuse "a server whose secret is missing is left out" bash -c "printf '%s' '$MCPGOT' | grep -q e2e-needs"
 check "the session says why a server is left out" bash -c "runuser -u alice -- curl -sN --max-time 3 'http://$WEB/api/v1/sessions/$SID/events' | grep -q E2E_NOBODY_HAS"
 check "the MCP secret is not in the daemon's log" bash -c "! grep -q mcp-hunter3 $LOG"
+
+section "previews"
+preview() { runuser -u "$1" -- curl -s -X POST -H 'X-Cot-Request: 1' "http://$WEB/api/v1/sessions/$SID/preview" -d '{"port":3000}'; }
+incus file push -q e2e/lib/preview-app.py "$REF/tmp/preview-app.py"
+incus exec "$REF" --user 1000 -- sh -c 'setsid python3 /tmp/preview-app.py >/tmp/preview-app.log 2>&1 </dev/null &'
+if browse preview; then ok "a web app and its API on another port work in the panel"; else bad "a web app and its API on another port work in the panel"; fi
+PORT=$(preview alice | sed -n 's/.*"port": *\([0-9]*\).*/\1/p')
+http_is "alice opens the app" 200 alice "http://127.0.0.1:$PORT/"
+http_is "bob cannot open alice's app" 404 bob "http://127.0.0.1:$PORT/"
+http_is "an admin cannot open it either" 404 root "http://127.0.0.1:$PORT/"
+http_is "nobody (unmapped uid) is rejected" 401 nobody "http://127.0.0.1:$PORT/"
+check "bob cannot lend alice's app a port" bash -c "$(declare -f preview); WEB=$WEB SID=$SID; preview bob | grep -q not_found"
+http_is "bob cannot list the ports of alice's session" 404 bob "http://$WEB/api/v1/sessions/$SID/ports"
+http_is "a preview refuses a foreign Host header" 421 alice -H 'Host: evil.example' "http://127.0.0.1:$PORT/"
+http_is "a preview refuses another preview's requests" 403 alice -X POST -H 'Origin: http://127.0.0.1:1' "http://127.0.0.1:$PORT/"
+http_is "Cot refuses a preview's requests" 403 alice -H 'Sec-Fetch-Site: same-site' "http://$WEB/api/v1/whoami"
+http_is "the agent's own port cannot be previewed" 502 alice "http://127.0.0.1:$PORT/__cot/port/7701/healthz"
 
 section "automations"
 api() { local u=$1; shift; runuser -u "$u" -- curl -s -H 'X-Cot-Request: 1' "$@"; }

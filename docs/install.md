@@ -50,7 +50,7 @@ To build it yourself instead, you need [Rust](https://rustup.rs), Node 22 and Xc
 
 Enter `cot` as the address. The app remembers it and connects by itself the next time. **Server > Change Server…** switches to another one, such as `http://localhost:7780` for Cot on the Mac itself. Turn on notifications in the menu under your name.
 
-A browser works too, at `https://cot.<tailnet>.ts.net` (or on the box itself at `http://localhost:7780`, or via `ssh -L 7780:127.0.0.1:7780 you@host`).
+A browser works too, at `https://cot.<tailnet>.ts.net` (or on the box itself at `http://localhost:7780`, or via `ssh -L 7780:127.0.0.1:7780 you@host`). Previews of web apps use ports 7801–7810 on the same address: with `ssh -L`, forward those too (`-L 7801:127.0.0.1:7801` and so on), or choose others with `--preview-ports`.
 
 Then connect your credentials and optionally customize an environment:
 

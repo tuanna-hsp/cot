@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -109,8 +110,19 @@ func TestServe(t *testing.T) {
 	go func() {
 		done <- Serve(sctx, Config{
 			Hostname: "cot", Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler), controlURL: control.HTTPTestServer.URL,
-			cert:  func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
-			ready: func(s *tsnet.Server) { ready <- s },
+			cert:         func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
+			ready:        func(s *tsnet.Server) { ready <- s },
+			PreviewPorts: []int{7801},
+			Preview: func(port int, h []string) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					u, err := auth.Resolve(r, st)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusUnauthorized)
+						return
+					}
+					fmt.Fprintf(w, "preview %d of %s for %s", port, h[0], u.ID)
+				})
+			},
 			Handler: func(h []string) http.Handler {
 				hosts = h
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +185,9 @@ func TestServe(t *testing.T) {
 	// Plain HTTP goes on to HTTPS.
 	if code, body, url := get("http://cot/x?y=1"); code != 200 || body != "hello alice" || url != "https://cot.tail-scale.ts.net/x?y=1" {
 		t.Fatalf("got %d %q at %s", code, body, url)
+	}
+	if code, body, _ := get("https://cot.tail-scale.ts.net:7801/"); code != 200 || body != "preview 7801 of cot for alice" {
+		t.Fatalf("preview: %d %q", code, body)
 	}
 
 	stop()

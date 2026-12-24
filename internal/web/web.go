@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/tuanna-hsp/cot/internal/auth"
@@ -43,6 +44,9 @@ type Config struct {
 	Auth http.Handler
 	// Port is the loopback listener's port. Empty: no loopback Host names.
 	Port string
+	// PreviewPorts lists the ports of this host that show the web apps of
+	// sessions (package preview), if any. The UI may frame them.
+	PreviewPorts func() []int
 }
 
 // Handler returns the guarded UI and API handler.
@@ -83,6 +87,11 @@ func Handler(cfg Config) http.Handler {
 			http.Error(w, "cross-site request refused", http.StatusForbidden)
 			return
 		}
+		// The apps in previews are the same site, on other ports.
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Sec-Fetch-Site") == "same-site" {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
 		hd := w.Header()
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
@@ -101,9 +110,33 @@ func Handler(cfg Config) http.Handler {
 			cfg.API.ServeHTTP(w, r)
 			return
 		}
-		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; frame-src "+frames(cfg, r)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		static.ServeHTTP(w, r)
 	})
+}
+
+// frames lists what the UI may frame: the previews, on this host.
+func frames(cfg Config, r *http.Request) string {
+	var out []string
+	if cfg.PreviewPorts != nil {
+		scheme, host := "http://", r.Host
+		if r.TLS != nil {
+			scheme = "https://"
+		}
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+			if strings.Contains(h, ":") {
+				host = "[" + h + "]"
+			}
+		}
+		for _, p := range cfg.PreviewPorts() {
+			out = append(out, scheme+host+":"+strconv.Itoa(p))
+		}
+	}
+	if len(out) == 0 {
+		return "'none'"
+	}
+	return strings.Join(out, " ")
 }
 
 // UIConfig is served at /ui-config.json so the UI can adapt to the build.

@@ -92,6 +92,17 @@ flowchart TB
   - **Server-Sent Events (`GET /api/v1/sessions/{id}/events`):** Replays stored `session_events` after `?after=N` (or `Last-Event-ID`) followed by live durable and ephemeral events (streaming deltas, status changes, change totals). It is gzip-compressed when the client accepts it. The web UI keeps the last ten sessions it showed in memory, so switching back to one asks only for newer events.
   - **WebSockets:** Used for interactive browser PTYs (session terminals and temporary agent sign-in terminals), carrying binary PTY I/O and JSON resize frames.
 
+#### Previews
+
+A session's web app is untrusted code that runs in the user's browser, so it must not share an origin with Cot. `internal/preview` gives each app a port of its own next to the web UI (`--preview-ports`, default `7801-7810`), on loopback and in the tailnet, with the same caller identity as the UI. The public listener has none.
+
+- **Path of a request:** the panel's iframe → preview port → `cotd` (Host, Origin and `Sec-Fetch-Site` checks, then the lease's owner) → `DialAgent` → `GET /v1/dial?port=N` of `cot-agent`, which turns the connection into one to the sandbox's loopback. `cot-agent` refuses its own port and the egress proxy's.
+- **Leases:** an app keeps its port while it is used. When all are taken, one that nobody has used for a minute goes to the next app; the browser is then told to clear what the last app stored there (`Clear-Site-Data`).
+- **Cookies:** browsers share cookies between the ports of a host. The proxy stores each session's as `cot_<session hash>_<name>` and passes an app only its own, never Cot's.
+- **`localhost` in the page:** the app sees requests to `localhost:<its port>`. A script that the proxy adds to HTML pages (`preview.js`) sends `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` calls to another `localhost` port through `/__cot/port/<port>/`, on the same origin, so CORS does not apply. It also renames cookies in `document.cookie`.
+- **What does not work:** `localhost` addresses of another port in links, forms, images and web workers; dev servers that only speak HTTPS; and sign-ins that return to `localhost:<app port>` or refuse to be framed (use **Open in a browser tab** for the latter).
+- **Cot's side:** the UI's content security policy allows frames from the preview ports only, the iframe may not navigate the page around it, and the API refuses requests from other ports of its host. Renaming keeps apps from disturbing each other; it does not hide one preview's script-readable cookies from another preview of the same user.
+
 ### 2.2 Runner Seam & Compute Layer (`internal/runner`, `cmd/cot-runner`, `internal/driver/incus`)
 
 `cotd` never calls Incus directly. Every compute and vault operation flows through the `runner.Runner` interface (`internal/runner/runner.go`). Callers pass only user IDs and harness IDs—never host filesystem paths—so each runner derives vault locations itself and cannot be tricked into mounting another user's credentials.
@@ -170,7 +181,7 @@ flowchart TB
 
 | Boundary | Enforcement |
 | --- | --- |
-| **Client → `cotd`** | Unix socket (`SO_PEERCRED`), loopback TCP uid, `tsnet` `WhoIs` (no tagged nodes, no host-originated tailnet calls), or Google OIDC cookie on `--public-listen`. Web guards enforce `Host`, `Origin`, `Sec-Fetch-Site`, `X-Cot-Request`, and CSP. |
+| **Client → `cotd`** | Unix socket (`SO_PEERCRED`), loopback TCP uid, `tsnet` `WhoIs` (no tagged nodes, no host-originated tailnet calls), or Google OIDC cookie on `--public-listen`. Previews are checked in the same way, for the owner alone. Web guards enforce `Host`, `Origin`, `Sec-Fetch-Site`, `X-Cot-Request`, and CSP. |
 | **User → User** | `authz.Can` enforces strict owner-only access to sandboxes, sessions, terminals, and credentials (`404` for others, including admins). |
 | **Sandbox → Sandbox / Host / Tailnet** | Dedicated bridge (`twbxbr0`), NIC port isolation, Incus network ACL + host `nftables` guard, isolated Linux idmaps (`security.idmap.isolated`), and runner-derived vault paths. |
 | **Sandbox → Internet & Credentials** | Optional host allowlist (`eth0: none` + per-sandbox proxy); injectable tokens and network secrets replaced by placeholders in sandbox and swapped by the host egress proxy only on allowed hosts. |

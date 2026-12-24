@@ -32,6 +32,11 @@ type Config struct {
 	// Handler serves requests for the given Host values.
 	Handler func(hosts []string) http.Handler
 
+	// Preview serves a session's web app on a port of its own, for each of
+	// PreviewPorts.
+	PreviewPorts []int
+	Preview      func(port int, hosts []string) http.Handler
+
 	// For tests.
 	controlURL string
 	cert       func(*tls.ClientHelloInfo) (*tls.Certificate, error)
@@ -113,6 +118,18 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	if err := serve(":80", plain, (*http.Server).Serve); err != nil {
 		return err
+	}
+	for _, port := range cfg.PreviewPorts {
+		h := identify(lc.WhoIs, isOwnAddr, cfg.Preview(port, hosts))
+		if err := serve(fmt.Sprintf(":%d", port), h, func(s *http.Server, ln net.Listener) error {
+			if cert == nil {
+				return s.Serve(ln)
+			}
+			s.TLSConfig = &tls.Config{GetCertificate: cert, MinVersion: tls.VersionTLS12}
+			return s.ServeTLS(ln, "", "")
+		}); err != nil {
+			return err
+		}
 	}
 	if cfg.Funnel != nil {
 		if cert == nil {

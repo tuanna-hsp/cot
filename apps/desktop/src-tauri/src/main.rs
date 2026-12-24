@@ -153,9 +153,11 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         .initialization_script(TITLE_BAR)
         // Keep following the sessions while the window is hidden.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        // Frames ask here too: the server shows previews on other ports.
+        // Only its own origin may call the app (see `connect`).
         .on_navigation(move |url| {
             let current = nav.state::<Current>().0.lock().unwrap().clone();
-            if is_own_page(url) || url.scheme() == "about" || current.is_some_and(|c| c.origin() == url.origin()) {
+            if is_own_page(url) || url.scheme() == "about" || current.is_some_and(|c| address::same_host(&c, url)) {
                 return true;
             }
             open_outside(&nav, url);

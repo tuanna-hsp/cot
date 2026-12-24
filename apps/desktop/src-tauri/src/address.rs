@@ -29,6 +29,11 @@ pub fn parse(input: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Whether the address is on the server's host, on any port.
+pub fn same_host(server: &Url, url: &Url) -> bool {
+    server.scheme() == url.scheme() && server.host() == url.host()
+}
+
 /// Whether traffic to the host stays on this machine or inside a tailnet.
 fn private(url: &Url) -> bool {
     match url.host() {
@@ -52,7 +57,15 @@ fn private_ip(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{parse, same_host};
+
+    #[test]
+    fn previews_are_on_the_servers_host() {
+        let server = parse("http://localhost:7780").unwrap();
+        for (url, want) in [("http://localhost:7801/a", true), ("https://localhost:7801/", false), ("http://localhost.evil.example/", false), ("http://127.0.0.1:7801/", false)] {
+            assert_eq!(same_host(&server, &url.parse().unwrap()), want, "{url}");
+        }
+    }
 
     #[test]
     fn addresses() {
