@@ -11,9 +11,7 @@ import { PreviewPanel } from "../components/Preview";
 import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
-import { BrandMark } from "../components/BrandIcon";
 import { Details, useCopyBranch } from "../components/Details";
-import { BranchIcon } from "../components/rows";
 import { useAgentName } from "../components/Options";
 import { environmentLink } from "./Environments";
 
@@ -415,18 +413,10 @@ function SessionRow({ s }: { s: Session }) {
   const title = s.title || "New session";
   const more = (s.repos?.length ?? 0) - 1;
   const pr = s.changes?.git?.find((r) => r.pr)?.pr;
-  const branch = s.changes?.branch;
   const step = (waiting || busy) && s.step;
-  // The last line has what else there is to know; without one, the title does.
-  const marks = (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-ink-soft">
-      {pr && <PRMark pr={pr} />}
-      <BrandMark id={s.harness} className="size-3.5 opacity-70" />
-    </span>
-  );
   return (
     <NavLink
-      to={`/sessions/${s.id}`} title={[title, ...(s.repos?.length ? s.repos : [place(s)])].join("\n")}
+      to={`/sessions/${s.id}`} title={[title, ...(step ? [step] : []), ...(s.repos?.length ? s.repos : [place(s)])].join("\n")}
       className={({ isActive }) => cx("block rounded-control px-2 py-2 transition-colors duration-150", isActive ? "bg-selected" : "hover:bg-fill")}
     >
       {({ isActive }) => {
@@ -439,33 +429,20 @@ function SessionRow({ s }: { s: Session }) {
                 <span className="truncate">{place(s)}</span>
                 {more > 0 && <span className="shrink-0 tabular-nums" aria-label={`and ${more} more`}>+{more}</span>}
               </span>
-              {waiting ? <span className="flex shrink-0 items-center gap-1 font-medium text-warning-text"><ShieldIcon />Approval</span>
-                : busy ? <span className="flex shrink-0 items-center gap-1.5 text-success-text"><span aria-hidden className="size-1.5 animate-live rounded-full bg-live" />{s.status === "starting" ? "Setting up" : "Working"}</span>
-                : done ? <span className="flex shrink-0 items-center gap-1 font-medium text-success-text"><DoneMark />Done</span>
-                : <span className="shrink-0 tabular-nums">{timeAgo(s.active_at).replace(" ago", "")}</span>}
+              <span className="shrink-0 tabular-nums">{timeAgo(s.active_at).replace(" ago", "")}</span>
+              {/* Only a mark: the group's heading says it in words. */}
+              {waiting || busy ? <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", waiting ? "bg-warning-text" : "animate-live bg-live")} /> : done && <DoneMark />}
             </div>
             <div className="mt-0.5 flex items-center gap-2">
-              <span className={cx("min-w-0 truncate text-body", isActive || done || waiting ? "font-medium" : "text-ink-medium")}>{title}</span>
-              {!step && !branch && marks}
+              <span className={cx("min-w-0 flex-1 truncate text-body", isActive || done || waiting ? "font-medium" : "text-ink-medium")}>{title}</span>
+              {pr && <PRMark pr={pr} />}
             </div>
-            {(step || branch) && (
-              <div className="mt-0.5 flex items-center gap-1.5 text-caption text-ink-soft">
-                {/* What it wants or does says more than where it is. */}
-                {step ? <span className={cx("min-w-0 truncate font-mono text-code-small leading-4", waiting && "text-warning-text")} data-testid="step">{step}</span>
-                  : <><BranchIcon className="size-3 shrink-0" /><span className="min-w-0 truncate">{branch}</span></>}
-                {marks}
-              </div>
-            )}
             {s.workspace_status === "error" && <div className="mt-1"><Badge status="error">Broken</Badge></div>}
           </>
         );
       }}
     </NavLink>
   );
-}
-
-function ShieldIcon() {
-  return <svg {...icon} className="size-3.5"><path d="M8 1.8 13 3.6v3.9c0 3.2-2.2 5.5-5 6.7-2.8-1.2-5-3.5-5-6.7V3.6z" /><path d="M8 5.2v3M8 10.4h.01" /></svg>;
 }
 
 const groups: { name: string; has: (s: Session) => boolean }[] = [
