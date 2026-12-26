@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { del, get, post, type PullRequest, type Session, type Work } from "../lib/api";
 import { useVisible } from "../lib/alerts";
-import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo, useToast } from "../components/ui";
+import { Badge, barCls, Button, Caution, cx, DoneMark, Empty, ErrorText, Field, inputCls, menuItemCls, Modal, Popover, Spinner, timeAgo } from "../components/ui";
 import { ChangesPanel, Totals } from "../components/Changes";
 import { PlanPanel, SessionBadge, Thread, type PlanDoc } from "../components/Thread";
 import { FilesPanel } from "../components/Files";
@@ -11,6 +11,9 @@ import { PreviewPanel } from "../components/Preview";
 import { PanelBar, SidePanel, useSidePanelWidth } from "../components/SidePanel";
 import { tip, useCommands, useShortcut, type ShortcutId } from "../lib/keys";
 import { Terminal } from "../components/Terminal";
+import { BrandMark } from "../components/BrandIcon";
+import { Details, useCopyBranch } from "../components/Details";
+import { BranchIcon } from "../components/rows";
 import { useAgentName } from "../components/Options";
 import { environmentLink } from "./Environments";
 
@@ -152,10 +155,20 @@ function TerminalIcon() {
   return <svg {...icon}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></svg>;
 }
 
-// Under the title: where the agent works, and the branch to copy. The
-// environment links to its settings, where its scripts can be changed.
+function DetailsIcon() {
+  return <svg {...icon}><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M5 6h6M5 8h6M5 10h4" /></svg>;
+}
+
+const toggleCls = (open: boolean) => cx(
+  "inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-control px-2 transition-colors duration-150",
+  open ? "bg-selected text-ink" : "text-ink-soft hover:bg-fill hover:text-ink",
+);
+
+// Under the title while the details are not shown: where the agent works, and
+// the branch to copy. The environment links to its settings, where its scripts
+// can be changed.
 function Where({ s }: { s: Session }) {
-  const toast = useToast();
+  const copy = useCopyBranch();
   const repo = s.repos?.[0];
   const branch = s.changes?.branch;
   if (!s.environment && !repo && !branch) return null;
@@ -167,18 +180,22 @@ function Where({ s }: { s: Session }) {
           {s.environment}
         </Link>
       )}
-      {s.environment && (repo || branch) && <span aria-hidden>·</span>}
-      {repo && <span className="truncate" title={s.repos!.join("\n")}>{repo}{s.repos!.length > 1 && ` +${s.repos!.length - 1}`}</span>}
-      {repo && branch && <span aria-hidden>·</span>}
+      {s.environment && (repo || branch) && <span aria-hidden className={cx(!branch && "sm:hidden")}>·</span>}
+      {/* Wide enough, the title has it. */}
+      {repo && <span className="truncate sm:hidden" title={s.repos!.join("\n")}>{repo}{s.repos!.length > 1 && ` +${s.repos!.length - 1}`}</span>}
+      {repo && branch && <span aria-hidden className="sm:hidden">·</span>}
       {branch && (
         <button type="button" className="min-w-0 truncate font-mono text-code-small transition-colors duration-150 hover:text-ink" {...tip("Copy the branch name")}
-          onClick={() => navigator.clipboard?.writeText(branch).then(() => toast("Branch name copied"), () => toast("Could not copy the branch name", "error"))}>
+          onClick={() => copy(branch)}>
           {branch}
         </button>
       )}
     </p>
   );
 }
+
+const DETAILS = "cot.details";
+const ROOMY = 1000; // px: the details and a comfortable chat
 
 export function SessionPage() {
   const agentName = useAgentName();
@@ -211,11 +228,22 @@ export function SessionPage() {
   // the change totals make them.
   const navRef = useRef<HTMLElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  // The details need room beside the chat, and give way to a side panel.
+  const [roomy, setRoomy] = useState(() => innerWidth >= ROOMY + 272); // the sidebar
+  const [wantDetails, setWantDetails] = useState(() => localStorage.getItem(DETAILS) !== "hidden");
+  useEffect(() => localStorage.setItem(DETAILS, wantDetails ? "shown" : "hidden"), [wantDetails]);
+  const panelOpen = changes || files || terminal || preview || planOpen;
+  const canDetail = roomy && !panelOpen;
+  const details = canDetail && wantDetails;
   useLayoutEffect(() => {
     const nav = navRef.current, grid = gridRef.current;
     if (!nav || !grid) return;
-    const ro = new ResizeObserver(() => grid.style.setProperty("--panel-buttons", `${nav.offsetWidth}px`));
+    const ro = new ResizeObserver(() => {
+      grid.style.setProperty("--panel-buttons", `${nav.offsetWidth}px`);
+      setRoomy(grid.offsetWidth >= ROOMY);
+    });
     ro.observe(nav);
+    ro.observe(grid);
     return () => ro.disconnect();
   });
   // Side panels: the same key opens and closes one.
@@ -256,6 +284,7 @@ export function SessionPage() {
     ...panels.filter((p) => p.there).map((p) => ({ id: p.key, label: `${p.open ? "Close" : "Open"} ${p.label}`, group: "Session", keys: p.key as ShortcutId, run: () => flip(p) })),
     { id: "preview", label: `${preview ? "Close" : "Open"} Preview`, group: "Session", run: () => flip(previewPanel) },
     ...(planPanel.there ? [{ id: "plan", label: `${planOpen ? "Close" : "Open"} Plan`, group: "Session", run: () => flip(planPanel) }] : []),
+    ...(canDetail ? [{ id: "details", label: `${details ? "Hide" : "Show"} the details`, group: "Session", run: () => setWantDetails(!details) }] : []),
     { id: "rename", label: "Rename session…", group: "Session", run: () => setDialog("rename") },
     { id: "delete", label: "Delete session…", group: "Session", run: () => setDialog("delete") },
   ] : []);
@@ -274,22 +303,23 @@ export function SessionPage() {
     "aria-expanded": open,
     ...tip(open ? `Close ${label}` : `Open ${label}`, key),
     "aria-label": label,
-    className: cx(
-      "inline-flex h-7 min-w-8 items-center justify-center gap-1.5 rounded-code px-2 transition-colors duration-150",
-      open ? "bg-raised text-ink shadow-hairline" : "text-ink-soft hover:bg-fill hover:text-ink",
-    ),
+    className: toggleCls(open),
   });
-  const panelOpen = changes || files || terminal || preview || planOpen;
   // A grid, so that the side panel can take the full height beside the header
   // and the thread, or cover the thread under the header where there is no room.
   return (
-    <div ref={gridRef} className={cx("relative grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]")}
+    <div ref={gridRef} className={cx("relative grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]", panelOpen && "xl:grid-cols-[minmax(0,1fr)_var(--side)]", details && "grid-cols-[minmax(0,1fr)_18.5rem]!")}
       style={{ "--side": side.column } as React.CSSProperties}>
       {/* Part of the page, not a panel: in the Mac app it is the title bar. */}
-      <header data-tauri-drag-region="deep" className={cx(barCls.replace("flex-wrap", "flex-nowrap"), "col-start-1 row-start-1")}>
+      <header data-tauri-drag-region="deep" className={cx(barCls.replace("flex-wrap", "flex-nowrap"), "col-start-1 row-start-1", details && "col-span-2")}>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h1 className="truncate text-title" title={s.title}>{s.title || "New session"}</h1>
+            <span className="hidden min-w-0 shrink items-center gap-2 text-ink-soft sm:flex" title={s.repos?.join("\n")}>
+              <Monogram name={place(s)} /><span className="truncate">{place(s)}</span>
+              {(s.repos?.length ?? 0) > 1 && <span className="shrink-0 text-caption">+{s.repos!.length - 1}</span>}
+              <span aria-hidden className="mx-0.5">/</span>
+            </span>
+            <h1 className="min-w-12 shrink-[0.5] truncate text-title" title={s.title}>{s.title || "New session"}</h1>
             <Popover label="Session menu" tip="Rename, delete and details" panelClass="top-full left-0 mt-1 w-72 p-1.5"
               buttonClass="grid size-6 shrink-0 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink"
               button={<svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M3 4.5l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
@@ -307,13 +337,21 @@ export function SessionPage() {
                 </>
               )}
             </Popover>
-            <span className="ml-1 shrink-0"><SessionBadge s={s.status} /></span>
+            <span className="ml-1 hidden shrink-0 sm:block"><SessionBadge s={s.status} /></span>
           </div>
-          <Where s={s} />
+          {/* On a phone the status has no room beside the title. */}
+          <div className="flex items-center gap-1.5">
+            <span className="contents sm:hidden"><SessionBadge s={s.status} /></span>
+            {!details && <div className={cx("min-w-0", s.status !== "idle" && s.status !== "ended" && "hidden sm:block")}><Where s={s} /></div>}
+          </div>
         </div>
         {/* Beside a wide side panel the buttons stay in the top-right corner,
             where they are when it is closed. */}
-        <nav ref={navRef} aria-label="Side panel" className={cx("mt-1 flex shrink-0 gap-0.5 self-start", panelOpen && "xl:absolute xl:top-3 xl:right-3 xl:z-10 xl:mt-0")}>
+        <nav ref={navRef} aria-label="Side panel" className={cx("flex shrink-0 gap-0.5", panelOpen && "xl:absolute xl:top-2.5 xl:right-3 xl:z-10")}>
+          {canDetail && (
+            <button type="button" aria-label="Details" aria-expanded={details} {...tip(details ? "Hide the details" : "Show the details")}
+              className={toggleCls(details)} onClick={() => setWantDetails(!details)}><DetailsIcon /></button>
+          )}
           {hasRepos && (
             <Link {...toggle("/changes", changes, "changes", "Changes")}>
               <ChangesIcon />{s.changes && s.changes.files > 0 && <Totals c={s.changes} />}
@@ -329,8 +367,9 @@ export function SessionPage() {
         {s.workspace_status === "error" && (
           <div className="px-4"><ErrorText error="This session's copy of the environment is broken. You can still read the conversation." /></div>
         )}
-        <div className="min-h-0 flex-1"><Thread key={id} id={id} onPlan={setPlan} planShown={planOpen} onShowPlan={() => nav(`/sessions/${id}/plan`)} /></div>
+        <div className="min-h-0 flex-1"><Thread key={id} id={id} onPlan={setPlan} details={details} planShown={planOpen} onShowPlan={() => nav(`/sessions/${id}/plan`)} /></div>
       </div>
+      {details && <div className="col-start-2 row-start-2 min-h-0 overflow-y-auto pt-1 pr-3 pb-3"><Details s={s} resting={s.status === "idle" || s.status === "ended"} /></div>}
       {panelOpen && (
         <SidePanel width={side.width} change={side.change} className="col-start-1 row-start-2 xl:col-start-2 xl:row-span-2 xl:row-start-1">
           {changes ? <ChangesPanel key={id} s={s} /> : files ? <FilesPanel key={id} s={s} /> : preview ? <PreviewPanel key={id} s={s} /> : planOpen ? <PlanPanel plan={plan} /> : <SessionTerminal key={id} id={id} />}
@@ -345,6 +384,15 @@ export function SessionPage() {
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // The repository the agent works in, or else the environment.
 const place = (s: Session) => (s.repos?.length ? baseName(s.repos[0]) : s.cwd && s.cwd !== "/home/dev" ? baseName(s.cwd) : s.environment);
+
+// Tells projects apart at a glance: the hue comes from the name.
+function Monogram({ name }: { name: string }) {
+  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0]?.[0] ?? "") + (words[0]?.slice(1).at(-1) ?? "");
+  let hue = 0;
+  for (const c of name) hue = (hue * 31 + c.codePointAt(0)!) % 360;
+  return <span aria-hidden className="monogram" style={{ "--hue": hue } as React.CSSProperties}>{letters}</span>;
+}
 
 // The shape tells merged from the rest, so the colour is not the only sign.
 function PRMark({ pr }: { pr: PullRequest }) {
@@ -367,32 +415,57 @@ function SessionRow({ s }: { s: Session }) {
   const title = s.title || "New session";
   const more = (s.repos?.length ?? 0) - 1;
   const pr = s.changes?.git?.find((r) => r.pr)?.pr;
+  const branch = s.changes?.branch;
+  const step = (waiting || busy) && s.step;
+  // The last line has what else there is to know; without one, the title does.
+  const marks = (
+    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-ink-soft">
+      {pr && <PRMark pr={pr} />}
+      <BrandMark id={s.harness} className="size-3.5 opacity-70" />
+    </span>
+  );
   return (
     <NavLink
       to={`/sessions/${s.id}`} title={[title, ...(s.repos?.length ? s.repos : [place(s)])].join("\n")}
-      className={({ isActive }) => cx("block rounded-tile px-2.5 py-2 transition-colors duration-150", isActive ? "bg-raised shadow-hairline" : "hover:bg-fill")}
+      className={({ isActive }) => cx("block rounded-control px-2 py-2 transition-colors duration-150", isActive ? "bg-selected" : "hover:bg-fill")}
     >
-      {({ isActive }) => <>
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-label">{title}</span>
-        {pr && <PRMark pr={pr} />}
-        {waiting || busy ? <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", waiting ? "bg-warning-text" : "animate-live bg-live")} />
-          : s.unread && !isActive && <DoneMark />}
-      </div>
-      <div className="flex gap-2 text-caption text-ink-soft">
-        {/* What it wants or does says more than where it is. */}
-        {(waiting || busy) && s.step ? <span className={cx("min-w-0 flex-1 truncate font-mono", waiting && "text-warning-text")} data-testid="step">{s.step}</span>
-          : waiting || s.status === "starting" ? <span className="min-w-0 flex-1 truncate">{waiting ? "Needs approval" : "Setting up"}</span>
-          : <span className="flex min-w-0 flex-1 gap-1.5" data-testid="place">
-              <span className="truncate">{place(s)}</span>
-              {more > 0 && <span className="shrink-0 tabular-nums" aria-label={`and ${more} more`}>+{more}</span>}
-            </span>}
-        <span className="shrink-0 tabular-nums">{timeAgo(s.active_at).replace(" ago", "")}</span>
-      </div>
-      {s.workspace_status === "error" && <div className="mt-1"><Badge status="error">Broken</Badge></div>}
-      </>}
+      {({ isActive }) => {
+        const done = s.unread && !isActive;
+        return (
+          <>
+            <div className="flex items-center gap-2 text-caption text-ink-soft">
+              <Monogram name={place(s)} />
+              <span className="flex min-w-0 flex-1 gap-1.5" data-testid="place">
+                <span className="truncate">{place(s)}</span>
+                {more > 0 && <span className="shrink-0 tabular-nums" aria-label={`and ${more} more`}>+{more}</span>}
+              </span>
+              {waiting ? <span className="flex shrink-0 items-center gap-1 font-medium text-warning-text"><ShieldIcon />Approval</span>
+                : busy ? <span className="flex shrink-0 items-center gap-1.5 text-success-text"><span aria-hidden className="size-1.5 animate-live rounded-full bg-live" />{s.status === "starting" ? "Setting up" : "Working"}</span>
+                : done ? <span className="flex shrink-0 items-center gap-1 font-medium text-success-text"><DoneMark />Done</span>
+                : <span className="shrink-0 tabular-nums">{timeAgo(s.active_at).replace(" ago", "")}</span>}
+            </div>
+            <div className="mt-0.5 flex items-center gap-2">
+              <span className={cx("min-w-0 truncate text-body", isActive || done || waiting ? "font-medium" : "text-ink-medium")}>{title}</span>
+              {!step && !branch && marks}
+            </div>
+            {(step || branch) && (
+              <div className="mt-0.5 flex items-center gap-1.5 text-caption text-ink-soft">
+                {/* What it wants or does says more than where it is. */}
+                {step ? <span className={cx("min-w-0 truncate font-mono text-code-small leading-4", waiting && "text-warning-text")} data-testid="step">{step}</span>
+                  : <><BranchIcon className="size-3 shrink-0" /><span className="min-w-0 truncate">{branch}</span></>}
+                {marks}
+              </div>
+            )}
+            {s.workspace_status === "error" && <div className="mt-1"><Badge status="error">Broken</Badge></div>}
+          </>
+        );
+      }}
     </NavLink>
   );
+}
+
+function ShieldIcon() {
+  return <svg {...icon} className="size-3.5"><path d="M8 1.8 13 3.6v3.9c0 3.2-2.2 5.5-5 6.7-2.8-1.2-5-3.5-5-6.7V3.6z" /><path d="M8 5.2v3M8 10.4h.01" /></svg>;
 }
 
 const groups: { name: string; has: (s: Session) => boolean }[] = [
@@ -411,12 +484,12 @@ export function SessionList() {
     <>
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1" data-testid="session-list">
         <ErrorText error={q.error} />
-        {q.data?.length === 0 && <p className="px-2.5 py-2 text-ink-soft">No sessions yet.</p>}
+        {q.data?.length === 0 && <p className="px-2 py-2 text-ink-soft">No sessions yet.</p>}
         {groups.map((g) => {
           const list = found.filter(g.has);
           return list.length > 0 && (
-            <section key={g.name} className="mb-3">
-              <h2 className="px-2.5 pb-1 text-caption font-medium text-ink-soft">{g.name}</h2>
+            <section key={g.name} className="mb-2">
+              <h2 className="flex justify-between px-2 pt-1 pb-1 text-caption font-medium text-ink-soft">{g.name}<span className="tabular-nums" aria-hidden>{list.length}</span></h2>
               <div className="space-y-0.5">{list.map((s) => <SessionRow key={s.id} s={s} />)}</div>
             </section>
           );

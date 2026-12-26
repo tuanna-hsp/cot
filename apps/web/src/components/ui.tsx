@@ -14,10 +14,10 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ variant = "secondary", size = "md", busy, className, children, disabled, ...rest }: BtnProps) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 rounded-pill text-label whitespace-nowrap transition duration-150 enabled:active:scale-[0.97] disabled:opacity-45";
-  const sizes = { sm: "h-7 px-3", md: "h-8 px-3.5" };
+    "inline-flex items-center justify-center gap-1.5 rounded-control text-label whitespace-nowrap transition duration-150 enabled:active:scale-[0.97] disabled:opacity-45";
+  const sizes = { sm: "h-7 px-2.5", md: "h-8 px-3" };
   const variants = {
-    primary: "bg-ink text-on-ink enabled:hover:opacity-88",
+    primary: "bg-action text-on-action enabled:hover:opacity-90",
     secondary: "bg-raised font-medium text-ink shadow-edge enabled:hover:bg-fill",
     ghost: "font-normal text-ink-soft enabled:hover:bg-fill enabled:hover:text-ink",
     danger: "bg-danger-text text-on-ink enabled:hover:opacity-88",
@@ -28,6 +28,13 @@ export function Button({ variant = "secondary", size = "md", busy, className, ch
       {children}
     </button>
   );
+}
+
+// The round button that sends a message.
+export const sendCls = "grid size-8 shrink-0 place-items-center rounded-pill bg-action text-on-action transition duration-150 enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:bg-fill-hover disabled:text-ink-soft";
+
+export function SendIcon() {
+  return <svg className="size-3.5" viewBox="0 0 14 14" fill="none" aria-hidden><path d="M7 11.5v-9M3.2 6.2 7 2.4l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
 export function Spinner({ className }: { className?: string }) {
@@ -89,9 +96,9 @@ export function Inline({ text }: { text: string }) {
   return <>{text.split("`").map((t, i) => (i % 2 ? <code key={i} className="rounded-[4px] bg-fill px-1 py-px font-mono text-code-small text-ink-medium">{t}</code> : t))}</>;
 }
 
-// A rounded surface of the shell. The gap to the next one separates them.
+// A surface that stands alone on the page.
 export function Panel({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cx("min-w-0 rounded-card bg-ground", className)} {...rest}>{children}</div>;
+  return <div className={cx("min-w-0 rounded-card bg-raised shadow-hairline", className)} {...rest}>{children}</div>;
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
@@ -100,7 +107,7 @@ export function Card({ className, children }: { className?: string; children: Re
 
 // The row at the top of the main pane: a session's header, a shell's. It moves
 // the Mac app's window, and leaves room for the corner's buttons.
-export const barCls = "flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-3 pl-4 md:railless:pl-[92px] md:edge:pl-[160px]";
+export const barCls = "flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-3 pl-4 md:railless:pl-[84px] md:edge:pl-[158px]";
 
 // A page other than a session: it scrolls on the canvas.
 export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -130,18 +137,18 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-// Form fields are pills, like buttons; text that runs over lines is a tile.
-export const inputCls = "w-full rounded-pill bg-raised px-3.5 py-1.5 text-body text-ink shadow-edge";
-export const textareaCls = "block w-full rounded-tile bg-raised px-3 py-2 text-body text-ink shadow-edge";
+// Form fields have the shape of buttons.
+export const inputCls = "w-full rounded-control bg-raised px-3 py-1.5 text-body text-ink shadow-edge";
+export const textareaCls = "block w-full rounded-control bg-raised px-3 py-2 text-body text-ink shadow-edge";
 
-// A select that looks like a quiet pill.
+// A select that looks like a button.
 // As wide as the chosen option, not the longest one.
-const pillBase = "h-7 max-w-48 truncate rounded-pill px-2.5 [field-sizing:content] text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
+const pillBase = "h-7 max-w-48 truncate rounded-control px-2.5 [field-sizing:content] text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
 // Outlined, like a secondary button.
 export const pillSelectCls = cx(pillBase, "bg-raised shadow-edge");
 // Inside a box that has its own edge, such as the composer: text and a chevron.
 export const quietSelectCls = cx(pillBase, "bg-transparent");
-export const quietPillCls = "flex h-7 max-w-full items-center gap-1.5 rounded-pill px-2.5 text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
+export const quietPillCls = "flex h-7 max-w-full items-center gap-1.5 rounded-control px-2.5 text-caption text-ink transition-colors duration-150 enabled:hover:bg-fill disabled:opacity-60";
 
 export const floatCls = "rounded-card bg-raised text-ink shadow-float";
 
@@ -181,6 +188,14 @@ export function Popover({ button, label, buttonClass, panelClass, tip, disabled,
     (panel.current?.querySelector<HTMLElement>("[aria-checked=true]:not(:disabled)") ?? items()[0])?.focus();
   }, [open]);
   const close = () => { setOpen(false); trigger.current?.focus(); };
+  // Its button may sit anywhere in a row that wraps: keep the panel in the window.
+  useLayoutEffect(() => {
+    const p = panel.current;
+    if (!open || !p) return;
+    const r = p.getBoundingClientRect();
+    const by = r.right > innerWidth - 8 ? Math.max(8 - r.left, innerWidth - 8 - r.right) : Math.max(0, 8 - r.left);
+    if (by) p.style.translate = `${by}px`;
+  }, [open]);
   useShortcut(shortcut ?? "model", () => {
     if (open) close();
     else { byKey.current = true; setOpen(true); }
@@ -321,7 +336,7 @@ export function CopyButton({ text, label = "Copy", className }: { text: () => st
   const [done, setDone] = useState(false);
   const toast = useToast();
   return (
-    <button type="button" aria-label={label} className={cx("inline-flex h-6 items-center rounded-pill px-2 text-caption transition duration-150", className)}
+    <button type="button" aria-label={label} className={cx("inline-flex h-6 items-center rounded-control px-2 text-caption transition duration-150", className)}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text()); // missing on plain http
@@ -391,7 +406,7 @@ export function ConfirmModal({ title, children, action, run, onClose }: { title:
 // Only an icon: its label is its tooltip, unless tip says more.
 export function IconButton({ label, tip, keys, className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; tip?: string; keys?: ShortcutId }) {
   return (
-    <button type="button" aria-label={label} {...tipProps(tip ?? label, keys)} className={cx("grid size-7 shrink-0 place-items-center rounded-pill text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-45", className)} {...rest}>
+    <button type="button" aria-label={label} {...tipProps(tip ?? label, keys)} className={cx("grid size-7 shrink-0 place-items-center rounded-control text-ink-soft transition-colors duration-150 enabled:hover:bg-fill enabled:hover:text-ink disabled:opacity-45", className)} {...rest}>
       {children}
     </button>
   );

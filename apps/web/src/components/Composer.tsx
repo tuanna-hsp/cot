@@ -4,7 +4,7 @@ import { del, get, post, type Command, type ImageData, type QueuedMessage } from
 import { useDraft } from "../lib/draft";
 import { loadImages, useImages } from "../lib/images";
 import { AttachButton, Attachments } from "./Attachments";
-import { Button, cx, ErrorText, floatCls, Spinner, useToast } from "./ui";
+import { Button, cx, ErrorText, floatCls, sendCls, SendIcon, Spinner, useToast } from "./ui";
 import { ariaKeys, tip, useCommands, useShortcut } from "../lib/keys";
 
 type Suggestion = { insert: string; label: string; note?: string };
@@ -47,7 +47,7 @@ function Queue({ id, queue, running, onEdit }: { id: string; queue: QueuedMessag
   );
 }
 
-export function Composer({ id, status, running, commands, queue, onStop, stopping, children }: {
+export function Composer({ id, status, running, commands, queue, onStop, stopping, left, children }: {
   id: string;
   status?: string;
   running: boolean;
@@ -55,7 +55,8 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
   queue: QueuedMessage[];
   onStop: () => void;
   stopping: boolean;
-  children?: ReactNode; // options, left of the button
+  left?: ReactNode; // beside the attach button
+  children?: ReactNode; // options, left of the send button
 }) {
   const qc = useQueryClient();
   const [text, setText] = useDraft(id, "");
@@ -126,13 +127,13 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
             ))}
           </ul>
         )}
-        <div className="rounded-card bg-raised p-2 shadow-float has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
+        <div className="rounded-card bg-raised p-2 shadow-composer has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
           <Attachments images={img.images} onRemove={img.remove} />
           <textarea
             ref={box}
             aria-label="Message"
             aria-keyshortcuts={ariaKeys("compose")}
-            className="max-h-60 min-h-9 w-full resize-none px-2 py-1 text-prose outline-none"
+            className="max-h-60 min-h-14 w-full resize-none px-2 py-1.5 text-prose outline-none"
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
             placeholder={starting ? "Setting up…" : status === "ended" ? "Send a message to continue…" : running ? "Add a message for when the agent is done" : "Message the agent (@ file, / command)"}
             value={text}
@@ -161,15 +162,13 @@ export function Composer({ id, status, running, commands, queue, onStop, stoppin
               if (e.key === "Escape") e.currentTarget.blur();
             }}
           />
-          <div className="flex items-center gap-1">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1"><AttachButton onFiles={img.add} />{children}</div>
+          <div className="flex items-end gap-1">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1"><AttachButton onFiles={img.add} />{left}<span className="ml-auto" />{children}</div>
             {(running || starting) && <Button size="sm" variant="secondary" onClick={onStop} busy={stopping} {...(running && tip("Stop the agent"))}>Stop</Button>}
             {(!(running || starting) || (running && !empty)) && (
               <button type="button" aria-label={running ? "Send when the agent is done" : "Send"} onClick={submit} disabled={send.isPending || empty}
-                className="grid size-7 shrink-0 place-items-center rounded-pill bg-ink text-on-ink transition duration-150 enabled:hover:opacity-88 enabled:active:scale-[0.94] disabled:opacity-35">
-                {send.isPending ? <Spinner className="size-3.5" /> : (
-                  <svg className="size-3.5" viewBox="0 0 14 14" fill="none" aria-hidden><path d="M7 11.5v-9M3.2 6.2 7 2.4l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                )}
+                className={sendCls}>
+                {send.isPending ? <Spinner className="size-3.5" /> : <SendIcon />}
               </button>
             )}
           </div>

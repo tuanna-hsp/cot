@@ -38,7 +38,7 @@ export default async function ({ page, url, shot, step, writeState }) {
     const look = () => (document.documentElement.dataset.theme === "dark" ? ok(getComputedStyle(e).backgroundColor) : requestAnimationFrame(look));
     look();
   }));
-  if (bg !== "rgb(236, 236, 234)") throw new Error("the theme did not switch at once: " + bg);
+  if (bg !== "rgb(52, 107, 241)") throw new Error("the theme did not switch at once: " + bg);
   await shot("03-permission-dark");
   await page.emulateMedia({ colorScheme: "light" });
   // While the agent is busy, messages wait in a queue.

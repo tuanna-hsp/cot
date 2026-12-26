@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { get, type AuthStatus, type ConfigOption, type Harness, type Mode, type QuotaMeter, type Usage } from "../lib/api";
 import { Button, Chevron, cx, inputCls, menuItemCls, Popover, quietPillCls, quietSelectCls } from "./ui";
 import { useCommands } from "../lib/keys";
+import { BrandMark } from "./BrandIcon";
 import { meters, resets } from "./PlanLimits";
 
-const boxedPickerCls = "flex items-center gap-1.5 rounded-pill bg-raised px-3.5 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
+const boxedPickerCls = "flex items-center gap-1.5 rounded-control bg-raised px-3 py-1.5 text-body text-ink shadow-edge transition-colors duration-150 enabled:hover:bg-fill";
 
 // Model, effort, mode: whatever the agent offers.
 
@@ -49,7 +50,7 @@ export function AgentPicker({ harness, disabled, onPick }: { harness?: string; d
   return (
     <Popover label={`Agent: ${cur.display_name}`} tip={disabled ? "Stop the turn to switch agents" : "Switch agents"} disabled={disabled}
       panelClass="bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-3rem)] p-1.5" buttonClass={quietPillCls}
-      button={<><span className="truncate">{cur.display_name}</span><Chevron open={false} className="rotate-90" /></>}>
+      button={<><BrandMark id={cur.id} className="size-3.5 shrink-0" /><span className="truncate">{cur.display_name}</span><Chevron open={false} className="rotate-90" /></>}>
       {(close) => (
         <div role="radiogroup" aria-label="Continue with">
           <p className="px-2.5 pt-1 pb-1.5 text-caption text-ink-soft">Continue with</p>
@@ -103,7 +104,8 @@ function aboutModel({ name, description }: Choice) {
 
 // One button for the model and everything else, then the permission mode.
 // boxed: in a form, they look like its other fields.
-export function OptionSelects({ config, values, modes, mode, disabled, boxed, onConfig, onMode }: {
+export function OptionSelects({ config, values, modes, mode, disabled, boxed, part, onConfig, onMode }: {
+  part?: "options" | "mode"; // only the one, where they sit apart
   boxed?: boolean;
   config?: ConfigOption[];
   values?: Record<string, string>; // overrides current values
@@ -124,14 +126,14 @@ export function OptionSelects({ config, values, modes, mode, disabled, boxed, on
   const summary = [model && modelName(model), ...others.filter((x) => !/^(default|off)$/i.test(x.name)).map((x) => (/^on$/i.test(x.name) ? x.o.name : x.name))].filter(Boolean).join(" · ") || "Options";
   // Every choice but the current one, model first.
   useCommands(disabled ? [] : [
-    ...options.flatMap(({ o, value, choices }) => choices.filter((c) => c.value !== value).map((c) => ({
+    ...(part === "mode" ? [] : options).flatMap(({ o, value, choices }) => choices.filter((c) => c.value !== value).map((c) => ({
       id: `${o.id}=${c.value}`, label: `${o === model?.o ? "Model" : o.name}: ${c.name}`, group: "Options", run: () => onConfig(o.id, c.value),
     }))),
-    ...(modes ?? []).filter((m) => m.id !== mode).map((m) => ({ id: `mode=${m.id}`, label: `Mode: ${m.name}`, group: "Options", run: () => onMode(m.id) })),
+    ...(part === "options" ? [] : modes ?? []).filter((m) => m.id !== mode).map((m) => ({ id: `mode=${m.id}`, label: `Mode: ${m.name}`, group: "Options", run: () => onMode(m.id) })),
   ]);
   return (
     <>
-      {options.length > 0 && (
+      {part !== "mode" && options.length > 0 && (
         <Popover label={`Model and options: ${summary}`} shortcut="model" disabled={disabled} panelClass="bottom-full left-0 mb-2 max-h-[min(26rem,50vh)] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5"
           buttonClass={boxed ? boxedPickerCls : quietPillCls}
           button={<><span className="truncate">{summary}</span><Chevron open={false} className="rotate-90" /></>}>
@@ -167,7 +169,7 @@ export function OptionSelects({ config, values, modes, mode, disabled, boxed, on
           )}
         </Popover>
       )}
-      {modes && modes.length > 0 && (
+      {part !== "options" && modes && modes.length > 0 && (
         <select aria-label="Mode" className={boxed ? inputCls.replace("w-full", "w-auto") : quietSelectCls} disabled={disabled} value={mode} onChange={(e) => onMode(e.target.value)}>
           {modes.map((m) => <option key={m.id} value={m.id} title={m.description}>{m.name}</option>)}
         </select>
@@ -189,7 +191,7 @@ export function ContextMeter({ usage, onCompact, busy }: { usage?: Usage | null;
   const len = 2 * Math.PI * r;
   return (
     <Popover testId="context" label={`Context ${pct}% used`} panelClass="right-0 bottom-full mb-2 w-max max-w-72 p-3.5"
-      buttonClass="flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption text-ink-soft tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink"
+      buttonClass="flex items-center gap-1.5 rounded-control px-2 py-1 text-caption text-ink-soft tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink"
       button={<>
         <svg viewBox="0 0 18 18" className={cx("size-3.5 -rotate-90", color)} aria-hidden>
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />

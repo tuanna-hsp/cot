@@ -34,10 +34,10 @@ const theme = EditorView.theme({
   ".cm-activeLineGutter": { color: "var(--color-machine-ink)" },
   // Lies above the active line, or that would hide it.
   ".cm-selectionLayer": { zIndex: "-1" },
-  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "#8ab4f859" },
-  ".cm-activeLine": { backgroundColor: "#ececea0a" },
-  ".cm-selectionMatch, .cm-searchMatch": { backgroundColor: "#ecb77640" },
-  ".cm-searchMatch-selected": { backgroundColor: "#ecb77680" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "#60a5fa59" },
+  ".cm-activeLine": { backgroundColor: "var(--color-fill)" },
+  ".cm-selectionMatch, .cm-searchMatch": { backgroundColor: "#f59e0b40" },
+  ".cm-searchMatch-selected": { backgroundColor: "#f59e0b80" },
   "&.cm-focused .cm-matchingBracket": { backgroundColor: "var(--color-machine-line)", outline: "1px solid var(--color-machine-ink-soft)" },
   ".cm-foldPlaceholder": { backgroundColor: "var(--color-machine-raised)", border: "none", color: "var(--color-machine-ink-soft)", padding: "0 6px" },
   ".cm-panels, .cm-tooltip": { backgroundColor: "var(--color-machine-raised)", color: "var(--color-machine-ink)", border: "none" },
@@ -47,9 +47,9 @@ const theme = EditorView.theme({
   ".cm-panel.cm-search": { fontFamily: "var(--font-sans)", padding: "8px 28px 8px 10px" },
   ".cm-panel.cm-search label": { fontSize: "var(--text-caption)" },
   ".cm-textfield": { backgroundColor: "var(--color-machine)", border: "1px solid var(--color-machine-line)", borderRadius: "var(--radius-code)", color: "inherit", fontSize: "var(--text-label)", padding: "3px 8px" },
-  ".cm-button": { backgroundColor: "var(--color-machine)", backgroundImage: "none", border: "1px solid var(--color-machine-line)", borderRadius: "var(--radius-pill)", color: "inherit", fontSize: "var(--text-caption)", padding: "3px 10px" },
+  ".cm-button": { backgroundColor: "var(--color-machine)", backgroundImage: "none", border: "1px solid var(--color-machine-line)", borderRadius: "var(--radius-code)", color: "inherit", fontSize: "var(--text-caption)", padding: "3px 10px" },
   ".cm-panel.cm-search [name=close]": { color: "inherit", fontSize: "18px", right: "8px", top: "4px" },
-}, { dark: true });
+});
 
 const fromOutside = Annotation.define<boolean>();
 

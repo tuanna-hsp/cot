@@ -27,14 +27,17 @@ export function onThemeChange(f: () => void) {
 const role = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
 
 // Hues for what a machine prints or reads: the terminal and the editor.
-export const ansi = { yellow: "#ecb776", blue: "#8ab4f8", magenta: "#c8a8ee", cyan: "#7fcfc9" };
+export const ansi = { yellow: "var(--color-code-yellow)", blue: "var(--color-code-blue)", magenta: "var(--color-code-magenta)", cyan: "var(--color-code-cyan)" };
 
 // Colors for xterm, which cannot use CSS variables.
 export function terminalTheme() {
+  const hues = { red: role("diff-del"), green: role("diff-add"), yellow: role("code-yellow"), blue: role("code-blue"), magenta: role("code-magenta"), cyan: role("code-cyan") };
+  // Programs print black and white as text on either background: both stay readable.
+  const [black, white] = [role("machine-ink-soft"), role("ink-medium")];
   return {
     background: role("terminal"), foreground: role("machine-ink"), cursor: role("machine-ink"), cursorAccent: role("terminal"),
-    selectionBackground: role("machine-line"),
-    black: "#2b2a28", red: role("diff-del"), green: role("diff-add"), ...ansi, white: "#c2c0b6",
-    brightBlack: role("machine-ink-soft"), brightRed: "#f7ab9b", brightGreen: "#93e2a7", brightYellow: "#f4cd9a", brightBlue: "#adcbfb", brightMagenta: "#dcc6f5", brightCyan: "#a5e0dc", brightWhite: role("machine-ink"),
+    selectionBackground: role("fill-hover"),
+    black, white, ...hues,
+    brightBlack: black, brightWhite: role("machine-ink"), brightRed: hues.red, brightGreen: hues.green, brightYellow: hues.yellow, brightBlue: hues.blue, brightMagenta: hues.magenta, brightCyan: hues.cyan,
   };
 }

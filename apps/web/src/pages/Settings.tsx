@@ -75,16 +75,16 @@ export function SettingsNav() {
   return (
     <div data-tauri-drag-region className="flex min-h-0 flex-1 flex-col">
       <Link to={sessionStorage.getItem(returnKey) ?? "/"}
-        className="flex items-center gap-2.5 rounded-code px-2.5 py-1.5 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
+        className="flex h-8 items-center gap-2.5 rounded-control px-2 text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
         <BackIcon />Back
       </Link>
-      <h1 className="mt-4 mb-2 px-2.5 text-title">Settings</h1>
+      <h1 className="mt-3 mb-1.5 px-2 text-caption font-medium text-ink-soft">Settings</h1>
       <nav aria-label="Settings sections" className="min-h-0 flex-1 overflow-y-auto">
         {sections(admin).map((g, i) => (
           <div key={i} className={cx("flex flex-col gap-0.5", i > 0 && "mt-2 border-t border-line pt-2")}>
             {g.map((s) => (
               <NavLink key={s.id} to={settingsLink(s.id)}
-                className={({ isActive }) => cx("flex items-center gap-2.5 rounded-code px-2.5 py-1.5 transition-colors duration-150 hover:bg-fill", isActive && "bg-fill")}>
+                className={({ isActive }) => cx("flex h-8 items-center gap-2.5 rounded-control px-2 transition-colors duration-150", isActive ? "bg-selected text-ink" : "text-ink-medium hover:bg-fill hover:text-ink")}>
                 {icons[s.id]}{s.label}
               </NavLink>
             ))}

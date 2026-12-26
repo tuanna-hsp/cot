@@ -57,9 +57,9 @@ export function PlanMeter({ harness }: { harness?: string }) {
   const t = tone(top);
   return (
     <Popover testId="plan" label={`${a.display_name}: ${top.label ?? "limit"} ${Math.round(top.usedPercent!)}% used`} panelClass="right-0 bottom-full mb-2 w-96 max-w-[calc(100vw-2rem)] p-3.5"
-      buttonClass={cx("flex items-center gap-1.5 rounded-pill px-2 py-1 text-caption tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink",
+      buttonClass={cx("flex items-center gap-1.5 rounded-control px-2 py-1 text-caption tabular-nums transition-colors duration-150 hover:bg-fill hover:text-ink",
         t === "danger" ? "text-danger-text" : t === "warning" ? "text-warning-text" : "text-ink-soft")}
-      button={<><Bar m={top} />{top.label?.replace(/ limit$/, "") ?? "Plan"} {Math.round(top.usedPercent!)}%</>}>
+      button={<><span className="hidden sm:flex"><Bar m={top} /></span>{top.label?.replace(/ limit$/, "") ?? "Plan"} {Math.round(top.usedPercent!)}%</>}>
       {() => (
         <>
           <p className="text-label">{a.display_name} plan usage</p>
