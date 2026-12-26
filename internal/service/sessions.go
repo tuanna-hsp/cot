@@ -882,7 +882,10 @@ func (s *Service) DeleteSession(ctx context.Context, actor *store.User, id strin
 	if err != nil {
 		return err
 	}
-	s.cancelSetup(id)
+	// Once the agent is ready, cancelling would end a session that may be kept.
+	if e.Status == store.SessionStarting {
+		s.cancelSetup(id)
+	}
 	defer s.lockWorkspace(x.ID)()
 	if !s.sharedSandbox(ctx, x) {
 		if x, err = s.Store.GetSandboxByID(ctx, x.ID); err != nil {
