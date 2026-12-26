@@ -205,10 +205,24 @@ function reduce(s: State, e: SessionEvent): State {
 // ---------------------------------------------------------------------------
 // Rendering
 
-function StatusDot({ status }: { status?: string }) {
-  const c =
-    status === "completed" ? "bg-live" : status === "failed" ? "bg-danger-text" : status === "in_progress" ? "bg-live animate-live" : "bg-ink-soft";
-  return <span className={cx("size-1.5 shrink-0 rounded-full", c)} />;
+const kindIcons: Record<string, ReactNode> = {
+  read: <><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></>,
+  search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></>,
+  execute: <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M5 6.5 7 8 5 9.5M8.5 10H11" /></>,
+  fetch: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c4 4 4 8 0 12M8 2c-4 4-4 8 0 12" /></>,
+  edit: <path d="M11 2.8a1.4 1.4 0 0 1 2 2L5.5 12.5l-3 .8.8-3z" />,
+  other: <path d="M10 2.5a3.5 3.5 0 0 0-3.300 4.700L2.5 11.4l2.100 2.100 4.2-4.2A3.5 3.5 0 0 0 13.300 5l-2 2-1.900-.4L9 4.700l2-2a3.5 3.5 0 0 0-1-.2z" />,
+};
+
+// What kind of step it is. Its color follows the status, which the row also
+// says in words.
+function StepIcon({ kind, status }: { kind?: string; status?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={cx("size-3.5 shrink-0", status === "failed" ? "text-danger-text" : status === "in_progress" && "animate-live text-live")}
+      fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {kindIcons[kind ?? "other"] ?? kindIcons.other}
+    </svg>
+  );
 }
 
 const statusWord: Record<string, string> = { pending: "Waiting", in_progress: "Running", failed: "Failed" };
@@ -324,7 +338,7 @@ function ToolCard({ tool }: { tool: Tool }) {
         className={stepCls}
         aria-expanded={isOpen} disabled={empty} onClick={() => setOpen(!isOpen)}
       >
-        <StatusDot status={tool.status} />
+        <StepIcon kind={diffs.length ? "edit" : tool.kind} status={tool.status} />
         <span className="min-w-0 truncate">{toolTitle(tool)}</span>
         {!empty && <Chevron open={isOpen} />}
         <span className="ml-auto shrink-0 pl-2 text-caption">
@@ -381,7 +395,7 @@ function Steps({ items }: { items: Item[] }) {
   return (
     <div data-testid="steps">
       <button className={stepCls} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <StatusDot status="completed" />
+        <StepIcon kind={[...counts.keys()][0]} />
         <span className="min-w-0 truncate">{text.charAt(0).toUpperCase() + text.slice(1)}</span>
         <Chevron open={open} />
       </button>
@@ -476,7 +490,7 @@ function Approval({ item, onAnswer, busy, planShown, onShowPlan }: {
   useShortcut("deny", by(deny), !busy && !!deny);
 
   return (
-    <div role="group" aria-label="Approval needed" className="rounded-tile bg-raised p-3 shadow-hairline" data-testid="permission">
+    <div role="group" aria-label="Approval needed" className="rounded-card bg-raised p-3 shadow-composer" data-testid="permission">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Badge status="waiting_permission">Needs approval</Badge>
         {command !== undefined ? <span className="min-w-0">{typeof raw?.description === "string" && raw.description ? raw.description : "Run this command"}</span>
@@ -496,7 +510,7 @@ function Approval({ item, onAnswer, busy, planShown, onShowPlan }: {
           <p className="mt-2 text-caption text-ink-soft">Applies to every session of this environment. A new setup script is built when the next session starts.</p>
         </>
       ) : plan && planShown ? planTitle && <p className="mt-2 px-1 text-lead">{planTitle}</p>
-        : plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1">{<Markdown remarkPlugins={[remarkGfm]}>{plan}</Markdown>}</div>
+        : plan ? <div className="markdown mt-2.5 max-h-80 overflow-y-auto px-1"><Markdown remarkPlugins={[remarkGfm]} components={markdownParts}>{plan}</Markdown></div>
         : hasBody && (
           <div className="on-machine mt-2.5 max-h-60 space-y-3 overflow-y-auto rounded-code bg-machine px-3 py-2.5 text-machine-ink shadow-machine">
             {command !== undefined ? <><Command text={command} />{diffs.map((c, i) => <Diff key={i} c={c} />)}</> : <ToolBody tool={item.tool} />}
@@ -562,7 +576,11 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-const markdownParts = { pre: ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock> };
+const markdownParts = {
+  pre: ({ children }: { children?: ReactNode }) => <CodeBlock>{children}</CodeBlock>,
+  // As wide as the text; a wider table scrolls by itself.
+  table: ({ children }: { children?: ReactNode }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+};
 
 // A path of a file in the sandbox, or null for a URL of a web site. Markdown
 // percent-encodes some characters of a link.
@@ -618,7 +636,7 @@ function AgentText({ session, text, streaming, answer }: { session: string; text
 
 function UserText({ session, text, images, unsent }: { session: string; text: string; images?: string[]; unsent?: boolean }) {
   return (
-    <div className={cx("max-w-[85%] self-end rounded-tile bg-raised px-3.5 py-2 text-prose whitespace-pre-wrap shadow-hairline [overflow-wrap:anywhere]", unsent && "text-ink-soft")} data-testid={unsent ? undefined : "user-message"}>
+    <div className={cx("max-w-[80%] self-end rounded-card bg-message px-3.5 py-2 text-prose whitespace-pre-wrap [overflow-wrap:anywhere]", unsent && "text-ink-soft")} data-testid={unsent ? undefined : "user-message"}>
       {images && (
         <div className={cx("flex flex-wrap gap-2", text ? "mt-1 mb-2" : "my-1")}>
           {images.map((i, n) => (
@@ -661,8 +679,9 @@ export function PlanPanel({ plan }: { plan?: PlanDoc }) {
   );
 }
 
-export function Thread({ id, onPlan, planShown, onShowPlan }: {
+export function Thread({ id, onPlan, planShown, onShowPlan, details }: {
   id: string;
+  details?: boolean; // the details beside the chat have the Git actions
   // Told the newest plan, so that the page can show it beside the chat.
   onPlan?: (p: PlanDoc | undefined) => void;
   planShown?: boolean;
@@ -783,6 +802,16 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
     ...(canCompact ? [{ id: "compact", label: "Compact the conversation", group: "Message", run: () => compact.mutate() }] : []),
   ]);
 
+  const options = {
+    config: sess.data?.config,
+    values: setConfig.isPending ? { [setConfig.variables.id]: setConfig.variables.value } : undefined,
+    modes: sess.data?.modes?.availableModes,
+    mode: setMode.isPending ? setMode.variables : sess.data?.mode_id || sess.data?.modes?.currentModeId,
+    disabled: status === "starting" || setConfig.isPending || setMode.isPending,
+    onConfig: (id: string, value: string) => setConfig.mutate({ id, value }),
+    onMode: (m: string) => setMode.mutate(m),
+  };
+
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1">
@@ -879,7 +908,7 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
           Jump to latest <Chevron open className="-mr-0.5" />
         </button>
       )}
-      {!running && status !== "starting" && sess.data && <GitActions s={sess.data} />}
+      {!details && !running && status !== "starting" && sess.data && <GitActions s={sess.data} />}
       </div>
       </div>
       </div>
@@ -902,24 +931,16 @@ export function Thread({ id, onPlan, planShown, onShowPlan }: {
         queue={queue}
         onStop={() => cancel.mutate()}
         stopping={cancel.isPending}
+        left={<OptionSelects part="mode" {...options} />}
       >
-        <AgentPicker harness={sess.data?.harness} disabled={running || status === "starting" || switchAgent.isPending} onPick={(h) => switchAgent.mutate(h)} />
-        <OptionSelects
-          config={sess.data?.config}
-          values={setConfig.isPending ? { [setConfig.variables.id]: setConfig.variables.value } : undefined}
-          modes={sess.data?.modes?.availableModes}
-          mode={setMode.isPending ? setMode.variables : sess.data?.mode_id || sess.data?.modes?.currentModeId}
-          disabled={status === "starting" || setConfig.isPending || setMode.isPending}
-          onConfig={(id, value) => setConfig.mutate({ id, value })}
-          onMode={(m) => setMode.mutate(m)}
-        />
-        <span className="ml-auto" />
         <PlanMeter harness={sess.data?.harness} />
         <ContextMeter
           usage={st.usage ?? sess.data?.usage}
           busy={running || status === "starting" || compact.isPending}
           onCompact={st.commands.some((c) => c.name === "compact") ? () => compact.mutate() : undefined}
         />
+        <AgentPicker harness={sess.data?.harness} disabled={running || status === "starting" || switchAgent.isPending} onPick={(h) => switchAgent.mutate(h)} />
+        <OptionSelects part="options" {...options} />
       </Composer>
     </div>
   );

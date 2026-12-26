@@ -47,15 +47,16 @@ function ClockIcon() {
   );
 }
 
-function PlusIcon() {
+function ComposeIcon() {
   return (
-    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-      <path d="M8 3v10M3 8h10" strokeLinecap="round" />
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M8 3H4a1.5 1.5 0 0 0-1.5 1.5V12A1.5 1.5 0 0 0 4 13.5h7.5A1.5 1.5 0 0 0 13 12V8" />
+      <path d="M12.2 2.3a1.1 1.1 0 0 1 1.55 1.55L8.3 9.3l-2.1.55.55-2.1z" />
     </svg>
   );
 }
 
-const iconButtonCls = "grid size-7 place-items-center rounded-code text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink";
+const iconButtonCls = "grid size-8 shrink-0 place-items-center rounded-control text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink";
 
 export function Logo() {
   return (
@@ -109,7 +110,7 @@ export function App() {
   if (me.error?.code === "signin") return <SignInPage logo={<Logo />} />;
   if (me.error) {
     return (
-      <div data-tauri-drag-region className="flex h-full items-center justify-center p-1.5">
+      <div data-tauri-drag-region className="flex h-full items-center justify-center p-4">
         <Panel className="max-w-lg p-7">
           <Logo />
           <h1 className="mt-6 text-display">You are not signed in to this Cot</h1>
@@ -130,47 +131,59 @@ export function App() {
   const u = me.data!;
   return (
     // Empty space moves the window in the Mac app.
-    <div data-tauri-drag-region data-rail={shown ? "shown" : "hidden"} className="flex h-full flex-col gap-1.5 p-1.5 md:flex-row md:gap-0 md:p-0">
+    <div data-tauri-drag-region data-rail={shown ? "shown" : "hidden"} className="flex h-full flex-col md:flex-row">
       <Alerts />
       <Keyboard />
       <Tooltips />
       {/* Stays in the corner whether the sidebar is shown or not; in the Mac
           app, beside the window buttons. */}
-      <div data-tauri-drag-region className="fixed top-3 left-3.5 z-20 hidden gap-0.5 md:flex titlebar:left-[84px]">
+      <div data-tauri-drag-region className="fixed top-2.5 left-2.5 z-20 hidden md:flex titlebar:left-[84px]">
         <button type="button" className={iconButtonCls} aria-label={hidden ? "Show the sidebar" : "Hide the sidebar"} aria-expanded={!hidden}
           {...tip(hidden ? "Show the sidebar" : "Hide the sidebar", "sidebar")} onClick={() => setHidden(!hidden)}>
           <SidebarIcon />
         </button>
-        <button type="button" className={iconButtonCls} aria-label="Search" {...tip("Search and commands", "palette")}
-          onClick={() => runCommand("palette")}>
-          <SearchIcon />
-        </button>
+        {hidden && (
+          <button type="button" className={iconButtonCls} aria-label="Search" {...tip("Search and commands", "palette")}
+            onClick={() => runCommand("palette")}>
+            <SearchIcon />
+          </button>
+        )}
       </div>
-      <Panel data-tauri-drag-region="deep" className="flex items-center justify-between px-3 py-2 titlebar:pl-[78px] md:hidden">
+      <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-ground px-3 titlebar:pl-[78px] md:hidden">
         <Logo />
         <Button size="sm" aria-expanded={rail} {...tip(rail ? "Close the sidebar" : "Open the sidebar", "sidebar")} onClick={() => setRail(!rail)}>{rail ? "Close" : inSettings ? "Sections" : "Sessions"}</Button>
-      </Panel>
-      {/* Floats over the page; its top leaves room for the corner's buttons. */}
-      <aside data-tauri-drag-region className={cx("min-h-0 flex-1 flex-col rounded-card bg-ground p-2 md:m-2 md:mr-0 md:w-64 md:flex-none md:pt-11 md:shadow-float", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
+      </div>
+      {/* A column of its own; its top row leaves room for the corner's button. */}
+      <aside data-tauri-drag-region className={cx("min-h-0 flex-1 flex-col bg-ground px-2 pt-2 pb-2 md:w-68 md:flex-none md:border-r md:border-line md:pt-0", rail ? "flex" : "hidden", hidden ? "md:hidden" : "md:flex")}>
+        <div data-tauri-drag-region="deep" className="hidden h-13 shrink-0 items-center pl-10 md:flex titlebar:pl-[116px]">
+          <span className="text-title">Cot</span>
+        </div>
         {inSettings ? <SettingsNav /> : (
           <>
-            <Link to="/" {...tip("New session", "newSession")}
-              className={cx("mb-2 flex items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill", loc.pathname === "/" && "bg-fill")}>
-              <PlusIcon />New session
-            </Link>
-            <Link to="/automations"
-              className={cx("-mt-1.5 mb-2 flex items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill", loc.pathname.startsWith("/automations") && "bg-fill")}>
-              <ClockIcon />Automations
-            </Link>
+            <div className="mb-1 flex items-center">
+              <button type="button" {...tip("Search and commands", "palette")} onClick={() => runCommand("palette")}
+                className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-2 text-left text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink">
+                <SearchIcon />Search
+              </button>
+              <Link to="/" aria-label="New session" {...tip("New session", "newSession")} className={cx(iconButtonCls, loc.pathname === "/" && "bg-fill text-ink")}>
+                <ComposeIcon />
+              </Link>
+            </div>
             <SessionList />
           </>
         )}
-        <Link to={settingsLink("general")} data-testid="me" title={u.display_name || u.id} {...tip("Settings", "settings")}
-          className="mt-1 flex w-full items-center gap-2.5 rounded-tile px-2.5 py-1.5 text-label transition-colors duration-150 hover:bg-fill">
-          <GearIcon />Settings
-        </Link>
+        <nav aria-label="Pages" className="flex shrink-0 items-center gap-1 pt-1.5">
+          <Link to={settingsLink("general")} data-testid="me" title={u.display_name || u.id} aria-label="Settings" {...tip("Settings", "settings")}
+            className={cx(iconButtonCls, inSettings && "bg-fill text-ink")}>
+            <GearIcon />
+          </Link>
+          <Link to="/automations" aria-label="Automations" {...tip("Automations")}
+            className={cx(iconButtonCls, loc.pathname.startsWith("/automations") && "bg-fill text-ink")}>
+            <ClockIcon />
+          </Link>
+        </nav>
       </aside>
-      <main className={cx("min-h-0 min-w-0 flex-1 md:block md:pl-2", rail && "hidden", hidden && "md:pl-0")}>
+      <main className={cx("min-h-0 min-w-0 flex-1 md:block", rail && "hidden")}>
         <Routes>
           <Route path="/" element={<NewSessionPage />} />
           <Route path="/sessions/:id" element={<SessionPage />} />

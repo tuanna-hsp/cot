@@ -18,7 +18,7 @@ function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first
   });
   const listId = `branches-${pickKey(pick)}`;
   return (
-    <span className="inline-flex h-7 max-w-full items-center gap-1 rounded-pill pr-0.5 pl-3 shadow-hairline" data-testid="picked-repo">
+    <span className="inline-flex h-7 max-w-full items-center gap-1 rounded-control pr-0.5 pl-3 shadow-hairline" data-testid="picked-repo">
       <span className="truncate text-label" title={first && many ? "The agent starts in this repository" : undefined}>{label(pick)}</span>
       {editing ? (
         <>
@@ -31,7 +31,7 @@ function Chip({ pick, first, many, onChange, onRemove }: { pick: RepoPick; first
           <datalist id={listId}>{branches.data?.map((b) => <option key={b} value={b} />)}</datalist>
         </>
       ) : (
-        <button type="button" className="truncate rounded-pill px-1.5 font-mono text-code-small text-ink-soft hover:bg-fill hover:text-ink" title="Start from another branch" onClick={() => setEditing(true)}>
+        <button type="button" className="truncate rounded-control px-1.5 font-mono text-code-small text-ink-soft hover:bg-fill hover:text-ink" title="Start from another branch" onClick={() => setEditing(true)}>
           {pick.branch ?? "default branch"} ▾
         </button>
       )}

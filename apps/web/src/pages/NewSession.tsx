@@ -7,7 +7,8 @@ import { useImages } from "../lib/images";
 import { AttachButton, Attachments } from "../components/Attachments";
 import { choosable, OptionSelects } from "../components/Options";
 import { RepoPicker } from "../components/RepoPicker";
-import { Button, cx, ErrorText, Inline, pillSelectCls, quietPillCls, quietSelectCls, Spinner } from "../components/ui";
+import { cx, ErrorText, Inline, pillSelectCls, quietPillCls, quietSelectCls, sendCls, SendIcon, Spinner } from "../components/ui";
+import { tip } from "../lib/keys";
 import { environmentLink } from "./Environments";
 import { settingsLink } from "./Settings";
 
@@ -97,7 +98,7 @@ export function NewSessionPage() {
     <div className="h-full overflow-y-auto">
       <div data-tauri-drag-region className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-7">
         <>
-            <h1 className="mb-7 text-display text-balance">What should the agent work on?</h1>
+            <h1 className="mb-7 text-center text-display text-balance">What should the agent work on?</h1>
             <ErrorText error={environments.error ?? harnesses.error ?? auth.error} />
             <form
               className="space-y-3"
@@ -106,24 +107,11 @@ export function NewSessionPage() {
                 submit();
               }}
             >
-              {/* Where it works: the environment, and the repositories. */}
-              <div className="relative flex flex-wrap items-center gap-2">
-                {envs.length > 1 && (
-                  <label className="flex items-center gap-1.5 text-caption text-ink-soft">
-                    Environment
-                    <select className={cx(pillSelectCls, "text-label")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
-                      {envs.map((t) => <option key={t}>{t}</option>)}
-                    </select>
-                  </label>
-                )}
-                {envs.length === 1 && env && <Link to={environmentLink(env)} className="text-caption text-ink-soft hover:text-ink">Environment {env}</Link>}
-                <RepoPicker value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
-              </div>
-              <div className="rounded-tile bg-raised p-2 shadow-edge has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
+              <div className="rounded-card bg-raised p-2 shadow-composer has-[textarea:focus-visible]:outline-1 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink-soft" {...img.drop}>
                 <Attachments images={img.images} onRemove={img.remove} />
                 <textarea
                   aria-label="First message"
-                  className="min-h-28 w-full resize-y px-2 py-1.5 text-prose outline-none"
+                  className="min-h-24 w-full resize-none [field-sizing:content] max-h-[50vh] px-2 py-1.5 text-prose outline-none"
                   placeholder="Describe a task, or leave this empty to start with a blank session"
                   value={prompt}
                   autoFocus
@@ -158,10 +146,22 @@ export function NewSessionPage() {
                       <span className={cx(quietPillCls, "text-ink-soft")}>Models load after you start the session.</span>
                     )}
                   </div>
-                  <Button type="submit" variant="primary" busy={start.isPending} disabled={!ready}>
-                    {start.isPending ? "Preparing…" : "Start session"}
-                  </Button>
+                  <button type="submit" aria-label={start.isPending ? "Preparing…" : "Start session"} {...tip("Start session")} disabled={!ready || start.isPending}
+                    className={sendCls}>{start.isPending ? <Spinner className="size-3.5" /> : <SendIcon />}</button>
                 </div>
+              </div>
+              {/* Where it works: the environment, and the repositories. */}
+              <div className="relative flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+                {envs.length > 1 && (
+                  <label className="flex items-center gap-1.5 text-caption text-ink-soft">
+                    Environment
+                    <select className={cx(pillSelectCls, "text-label")} value={env ?? ""} onChange={(e) => setEnv(e.target.value)}>
+                      {envs.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </label>
+                )}
+                {envs.length === 1 && env && <Link to={environmentLink(env)} className="text-caption text-ink-soft hover:text-ink">Environment {env}</Link>}
+                <RepoPicker value={repos} onChange={setRepos} github={!!auth.data?.find((a) => a.id === "gh")?.connection} inRow />
               </div>
               {agent && !connected(agent) && (
                 <p className="px-1 text-warning-text">

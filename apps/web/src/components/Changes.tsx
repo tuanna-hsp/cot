@@ -68,7 +68,7 @@ function FileDiff({ f, repo, session, review }: { f: DiffFile; repo: string; ses
       </button>
       {f.status !== "deleted" && !f.binary && (
         <Link to={`/sessions/${session}/files?file=${encodeURIComponent(`${repo}/${f.path}`)}`} aria-label={`Edit ${f.path}`}
-          className="mr-1.5 shrink-0 rounded-pill px-2 py-0.5 text-caption text-machine-ink-soft transition-colors duration-150 hover:bg-machine-raised hover:text-machine-ink">Edit</Link>
+          className="mr-1.5 shrink-0 rounded-control px-2 py-0.5 text-caption text-machine-ink-soft transition-colors duration-150 hover:bg-machine-raised hover:text-machine-ink">Edit</Link>
       )}
       </div>
       {open && (
@@ -121,7 +121,7 @@ const prTone = { open: "success", draft: "neutral", merged: "merged", closed: "n
 export function PRBadge({ pr }: { pr: PullRequest }) {
   const c = pr.checks;
   return (
-    <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex flex-wrap items-center gap-1.5 rounded-pill hover:underline" title={pr.title} data-testid="pull-request">
+    <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex flex-wrap items-center gap-1.5 rounded-control hover:underline" title={pr.title} data-testid="pull-request">
       <Badge status={pr.state} tone={prTone[pr.state]}>#{pr.number} {pr.state}</Badge>
       {c.failed > 0 ? <Badge status="failed" tone="danger">{c.failed} failing</Badge> : c.pending > 0 ? <Badge status="pending" tone="busy">{c.pending} running</Badge> : c.passed > 0 ? <span className="text-caption text-ink-soft">checks passed</span> : null}
     </a>

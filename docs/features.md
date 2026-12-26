@@ -40,6 +40,7 @@ Cot drives coding agents through the **Agent Client Protocol (ACP)** in one unif
 
 Every session includes side panels alongside the chat thread:
 
+- **Details:** On wide windows, a card beside the chat shows the agent, environment, repositories and branch, with the Git actions, open pull requests and the size of the changes. Hide it with its button in the header; it gives way to an open side panel.
 - **Changes (`⌘⇧G`):** Inspect diffs per repository relative to the base branch (including uncommitted and untracked files), leave line comments and send them to the agent, and ask the agent to commit, push, and open a pull request. Cot instructs the agent never to commit directly to the base branch or force-push, and displays GitHub PR and check status. While a session is open, Cot checks its pull requests again every minute, so one merged or closed on GitHub shows without another turn.
 - **Files (`⌘⇧E`):** Browse non-ignored repository files and edit text files up to 1 MB in a CodeMirror editor. Saves check content hashes so you never accidentally overwrite a file the agent modified since you opened it.
 - **Terminal (``Ctrl+` ``):** Open a full interactive shell (`xterm.js` with resize) inside the session's repository. The shell stays alive when you navigate away and closes only when the session pauses or `cotd` restarts.

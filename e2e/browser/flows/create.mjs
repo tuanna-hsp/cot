@@ -29,7 +29,7 @@ export default async function ({ page, url, shot, step, writeState }) {
   const box = page.getByLabel("Message", { exact: true });
   await page.getByTestId("permission").getByRole("button", { name: "Allow", exact: true }).waitFor({ timeout: 60000 });
   step("permission requested");
-  await page.getByTestId("session-list").getByTestId("step").filter({ hasText: "Write echo-1.txt" }).waitFor({ timeout: 15000 });
+  await page.getByTestId("session-list").getByTitle("Write echo-1.txt").waitFor({ timeout: 15000 });
   await shot("03-permission");
   await page.emulateMedia({ colorScheme: "dark" });
   const allow = page.getByRole("button", { name: "Allow", exact: true });
@@ -38,7 +38,7 @@ export default async function ({ page, url, shot, step, writeState }) {
     const look = () => (document.documentElement.dataset.theme === "dark" ? ok(getComputedStyle(e).backgroundColor) : requestAnimationFrame(look));
     look();
   }));
-  if (bg !== "rgb(236, 236, 234)") throw new Error("the theme did not switch at once: " + bg);
+  if (bg !== "rgb(52, 107, 241)") throw new Error("the theme did not switch at once: " + bg);
   await shot("03-permission-dark");
   await page.emulateMedia({ colorScheme: "light" });
   // While the agent is busy, messages wait in a queue.

@@ -94,7 +94,7 @@ function Row({ h, c, signIn, replace }: { h: AuthStatus; c: Conn; signIn: () => 
       </div>
       {/* Only a broken one asks for it; otherwise it waits in the menu. */}
       {broken(c) && <Button size="sm" variant="primary" onClick={h.login_cmd ? signIn : replace}>Reconnect</Button>}
-      <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-pill text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
+      <Popover label={`More for ${h.display_name}`} panelClass="top-full right-0 mt-1 w-44 p-1.5" buttonClass="grid size-7 place-items-center rounded-control text-ink-soft transition-colors duration-150 hover:bg-fill hover:text-ink" button={<Dots />}>
         {(close) => (
           <>
             {!broken(c) && <button className={menuItemCls} onClick={() => { close(); (h.login_cmd ? signIn : replace)(); }}>Reconnect</button>}

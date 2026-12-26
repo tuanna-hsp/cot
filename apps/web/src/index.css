@@ -15,83 +15,92 @@
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  --color-canvas: #ffffff;
-  --color-ground: #f2f2f1;
+  --color-canvas: #fcfcfc;
+  --color-ground: #fafafa;
   --color-raised: #ffffff;
-  --color-ink: #181d16;
-  --color-ink-soft: #6b6f6a;
-  --color-ink-medium: #474c45;
-  --color-on-ink: #f5f5f4;
-  --color-line: #181d1626;
-  --color-edge: #181d1633;
-  --color-fill: #181d160e;
-  --color-fill-hover: #181d161a;
-  --color-scrim: #0b0d0a66;
-  --color-machine: #191b18;
-  --color-machine-raised: #252924;
-  --color-terminal: #0d1117;
-  --color-machine-ink: #ececea;
-  --color-machine-ink-soft: #8c9489;
-  --color-machine-line: #ececea24;
-  --color-live: #2b8a3f;
-  --color-machine-live: #56c271;
-  --color-machine-working: #e89c6c;
-  --color-success-text: #195c28;
-  --color-success-tint: #2ea04324;
-  --color-warning-text: #8c4d0f;
-  --color-warning-tint: #dc802424;
-  --color-danger-text: #8c2c1c;
-  --color-danger-tint: #e86c5224;
-  --color-merged-text: #6639a6;
-  --color-merged-tint: #8957e524;
-  --color-diff-add: #6ed488;
-  --color-diff-add-tint: #56c27124;
-  --color-diff-del: #f08a75;
-  --color-diff-del-tint: #f08a751f;
+  --color-selected: #e9e9ec;
+  --color-message: #eeeef0;
+  --color-action: #1b4ed8;
+  --color-on-action: #ffffff;
+  --color-link: #1d4ed8;
+  --color-ink: #18181b;
+  --color-ink-soft: #63636c;
+  --color-ink-medium: #3f3f46;
+  --color-on-ink: #fafafa;
+  --color-line: #e4e4e7;
+  --color-edge: #d4d4d8;
+  --color-fill: #18181b0a;
+  --color-fill-hover: #18181b14;
+  --color-scrim: #09090b52;
+  --color-machine: #f6f6f7;
+  --color-machine-raised: #ebebee;
+  --color-terminal: #fcfcfc;
+  --color-machine-ink: #18181b;
+  --color-machine-ink-soft: #63636c;
+  --color-machine-line: #e4e4e7;
+  --color-live: #10b981;
+  --color-success-text: #047857;
+  --color-success-tint: #10b9811f;
+  --color-warning-text: #a8460b;
+  --color-warning-tint: #f59e0b21;
+  --color-danger-text: #b91c1c;
+  --color-danger-tint: #ef44441a;
+  --color-merged-text: #6d28d9;
+  --color-merged-tint: #8b5cf61f;
+  --color-diff-add: #047857;
+  --color-diff-add-tint: #10b9811a;
+  --color-diff-del: #b91c1c;
+  --color-diff-del-tint: #ef444417;
+  --color-code-yellow: #92600a;
+  --color-code-blue: #1d4ed8;
+  --color-code-magenta: #7c3aed;
+  --color-code-cyan: #0e7490;
 
-  --text-display: 34px;
-  --text-display--line-height: 40px;
+  --text-display: 30px;
+  --text-display--line-height: 36px;
   --text-display--letter-spacing: -0.022em;
   --text-display--font-weight: 400;
-  --text-heading: 22px;
+  --text-heading: 20px;
   --text-heading--line-height: 28px;
-  --text-heading--letter-spacing: -0.018em;
+  --text-heading--letter-spacing: -0.015em;
   --text-heading--font-weight: 600;
-  --text-lead: 21px;
-  --text-lead--line-height: 28px;
+  --text-lead: 18px;
+  --text-lead--line-height: 26px;
   --text-lead--letter-spacing: -0.01em;
-  --text-title: 15px;
+  --text-title: 14px;
   --text-title--line-height: 20px;
-  --text-title--letter-spacing: -0.014em;
-  --text-title--font-weight: 600;
+  --text-title--letter-spacing: 0;
+  --text-title--font-weight: 500;
   --text-prose: 15px;
   --text-prose--line-height: 24px;
-  --text-prose--letter-spacing: -0.005em;
+  --text-prose--letter-spacing: 0;
   --text-body: 14px;
   --text-body--line-height: 20px;
-  --text-body--letter-spacing: -0.005em;
-  --text-label: 13px;
-  --text-label--line-height: 18px;
-  --text-label--letter-spacing: -0.012em;
+  --text-body--letter-spacing: 0;
+  --text-label: 14px;
+  --text-label--line-height: 20px;
+  --text-label--letter-spacing: 0;
   --text-label--font-weight: 500;
-  --text-caption: 11.5px;
+  --text-caption: 12px;
   --text-caption--line-height: 16px;
   --text-code: 13px;
   --text-code--line-height: 21px;
   --text-code--letter-spacing: 0;
-  --text-code-small: 11.5px;
+  --text-code-small: 12px;
   --text-code-small--line-height: 18px;
   --text-code-small--letter-spacing: 0;
 
-  --radius-code: 8px;
-  --radius-tile: 11px;
-  --radius-card: 14px;
+  --radius-code: 6px;
+  --radius-control: 8px;
+  --radius-tile: 10px;
+  --radius-card: 16px;
   --radius-pill: 999px;
 
   --shadow-hairline: inset 0 0 0 1px var(--color-line);
   --shadow-edge: inset 0 0 0 1px var(--color-edge);
   --shadow-machine: inset 0 0 0 1px var(--color-machine-line);
-  --shadow-float: 0 0 0 1px var(--color-line), 0 14px 36px var(--float);
+  --shadow-composer: inset 0 0 0 1px var(--color-line), 0 1px 2px var(--float);
+  --shadow-float: 0 0 0 1px var(--color-line), 0 12px 32px -8px var(--float);
 
   --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
   --animate-live: live 1200ms infinite;
@@ -101,42 +110,58 @@
   }
 }
 
-:root { color-scheme: light; --float: rgba(24, 29, 22, 0.14); --scroll: #181d164d; }
+:root { color-scheme: light; --float: rgb(0 0 0 / 0.16); --scroll: #18181b40; --monogram: 0.48 0.15; }
 
 /* public/theme.js sets data-theme before the first paint. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --float: rgba(0, 0, 0, 0.5);
-  --scroll: #ececea4d;
-  --color-canvas: #1f1e1d;
-  --color-ground: #262624;
-  --color-raised: #30302e;
-  --color-ink: #ececea;
-  --color-ink-soft: #9c9a92;
-  --color-ink-medium: #c2c0b6;
-  --color-on-ink: #1f1e1d;
-  --color-line: #ececea29;
-  --color-edge: #ececea33;
-  --color-fill: #ececea12;
-  --color-fill-hover: #ececea21;
-  --color-scrim: #1a1918b3;
-  --color-machine: #1a1918;
-  --color-machine-raised: #262624;
-  --color-terminal: #1a1918;
-  --color-machine-line: #ececea1f;
-  --color-live: #56c271;
-  --color-success-text: #86d99b;
-  --color-success-tint: #56c27126;
-  --color-warning-text: #ecb776;
-  --color-warning-tint: #dc80242e;
-  --color-danger-text: #f2a08f;
-  --color-danger-tint: #e86c522e;
-  --color-merged-text: #c3a6f2;
-  --color-merged-tint: #a371f72e;
+  --float: rgb(0 0 0 / 0.75);
+  --scroll: #ffffff40;
+  --monogram: 0.78 0.14;
+  --color-canvas: #000000;
+  --color-ground: #000000;
+  --color-raised: #111111;
+  --color-selected: #222222;
+  --color-message: #1e1e1e;
+  --color-action: #346bf1;
+  --color-on-action: #ffffff;
+  --color-link: #60a5fa;
+  --color-ink: #f5f5f5;
+  --color-ink-soft: #a3a3a3;
+  --color-ink-medium: #d4d4d4;
+  --color-on-ink: #0a0a0a;
+  --color-line: #ffffff1a;
+  --color-edge: #ffffff29;
+  --color-fill: #ffffff12;
+  --color-fill-hover: #ffffff1f;
+  --color-scrim: #000000a6;
+  --color-machine: #0c0c0c;
+  --color-machine-raised: #1c1c1c;
+  --color-terminal: #000000;
+  --color-machine-ink: #f5f5f5;
+  --color-machine-ink-soft: #a3a3a3;
+  --color-machine-line: #ffffff1a;
+  --color-live: #34d399;
+  --color-success-text: #34d399;
+  --color-success-tint: #10b98126;
+  --color-warning-text: #fbbf24;
+  --color-warning-tint: #f59e0b29;
+  --color-danger-text: #f87171;
+  --color-danger-tint: #ef444429;
+  --color-merged-text: #c4b5fd;
+  --color-merged-tint: #8b5cf633;
+  --color-diff-add: #34d399;
+  --color-diff-add-tint: #10b98121;
+  --color-diff-del: #f87171;
+  --color-diff-del-tint: #ef444421;
+  --color-code-yellow: #fbbf24;
+  --color-code-blue: #60a5fa;
+  --color-code-magenta: #c4b5fd;
+  --color-code-cyan: #22d3ee;
 }
 
-/* The sidebar toggle and search stay in the top-left corner. `railless:` makes
-   room for them when the sidebar is hidden. In the Mac app the page also runs
+/* The sidebar toggle stays in the top-left corner, joined by search when the
+   sidebar is hidden. `railless:` makes room for them when the sidebar is hidden. In the Mac app the page also runs
    under the title bar (main.rs): `titlebar:` makes room for the window buttons,
    and `edge:` for both when the sidebar is hidden. */
 @custom-variant railless (&:where([data-rail="hidden"] *));
@@ -150,14 +175,13 @@
   /* Scrollbars show only where the pointer or the keyboard is. */
   * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
   :is(:hover, :focus-visible) { scrollbar-color: var(--scroll) transparent; }
-  :is(.on-machine, .markdown pre, .xterm) { --scroll: #ececea4d; }
   button, select, summary, input[type="checkbox"] { cursor: pointer; }
   button:disabled, select:disabled { cursor: not-allowed; }
   ::placeholder { color: var(--color-ink-soft); opacity: 1; }
   :focus-visible { outline: 1px solid var(--color-ink-soft); outline-offset: 1px; }
   .on-machine :focus-visible { outline-color: var(--color-machine-ink); outline-offset: -1px; }
   .on-machine .off-machine :focus-visible { outline-color: var(--color-ink-soft); outline-offset: 1px; }
-  input[type="checkbox"] { accent-color: var(--color-ink); }
+  input:is([type="checkbox"], [type="radio"]) { accent-color: var(--color-action); }
   :root[data-switching] * { transition: none !important; }
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation: none !important; transition: none !important; }
@@ -175,7 +199,8 @@
   .markdown :is(p, ul, ol) { margin: 0.5em 0; }
   .markdown ul { list-style: disc; padding-left: 1.4em; }
   .markdown ol { list-style: decimal; padding-left: 1.6em; }
-  .markdown a { text-decoration: underline; text-underline-offset: 2px; }
+  .markdown a { color: var(--color-link); text-underline-offset: 2px; }
+  .markdown a:is(:hover, :focus-visible) { text-decoration: underline; }
   .markdown :is(h1, h2, h3, h4) { font-weight: 600; text-wrap: balance; }
   .markdown :is(strong, th) { font-weight: 600; }
   .markdown :is(h1, h2, h3, h4) { margin: 1em 0 0.3em; }
@@ -185,8 +210,15 @@
   .markdown code { @apply font-mono; font-size: 0.87em; letter-spacing: 0; background: var(--color-fill); padding: 0.1em 0.35em; border-radius: 4px; }
   .markdown pre { @apply rounded-tile bg-machine text-machine-ink shadow-machine text-code; padding: 11px 13px; overflow-x: auto; margin: 0.7em 0; }
   .markdown pre code { background: none; padding: 0; font-size: inherit; }
-  .markdown table { border-collapse: collapse; margin: 0.7em 0; display: block; overflow-x: auto; }
-  .markdown :is(th, td) { border: 1px solid var(--color-line); padding: 0.3em 0.6em; text-align: left; }
+  .markdown table { @apply text-body; width: 100%; border-collapse: collapse; margin: 0.7em 0; }
+  .markdown :is(th, td) { border-bottom: 1px solid var(--color-line); padding: 0.6em 1em 0.6em 0; text-align: left; }
+
+  /* The initials of a project. Only the hue differs from one to the next. */
+  .monogram {
+    display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px;
+    font-size: 8px; line-height: 1; font-weight: 700; text-transform: uppercase;
+    color: oklch(var(--monogram) var(--hue)); background: oklch(var(--monogram) var(--hue) / 0.16);
+  }
 }
 
 .xterm { padding: 14px; height: 100%; }

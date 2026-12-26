@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 // Provider marks, drawn in the text colour. Paths from Simple Icons (CC0,
 // simpleicons.org); a provider without one gets its initials.
 const paths: Record<string, string> = {
@@ -11,6 +13,13 @@ const paths: Record<string, string> = {
 
 // Without a mark: a prompt for an agent, a key for an API key.
 const glyphs: Record<string, string> = { codex: "M4 7l4 4-4 4M11 16h8", openai: "M14.5 9.5a3.5 3.5 0 1 1-1.2 2.6L5 20.5M7.5 18l2 2M9.5 16l1.5 1.5" };
+
+// The bare mark, for a line of text. An agent without one gets the fallback.
+export function BrandMark({ id, className, fallback = null }: { id: string; className?: string; fallback?: ReactNode }) {
+  return paths[id] ? <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden><path d={paths[id]} /></svg>
+    : glyphs[id] ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden><path d={glyphs[id]} /></svg>
+    : fallback;
+}
 
 export function BrandIcon({ id, name, size = "md" }: { id: string; name: string; size?: "sm" | "md" | "lg" }) {
   const box = { sm: "size-6 rounded-[6px]", md: "size-8 rounded-code", lg: "size-10 rounded-tile" }[size];
